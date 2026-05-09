@@ -1,49 +1,45 @@
 <script lang="ts">
-import type { Snippet } from "svelte";
-import Modal from "@/components/Modal.svelte";
-import TaskRerunEditor from "@/components/Tasks/TaskRerunEditor.svelte";
-import TTSPlayback from "@/components/TTSComponent.svelte";
-import type { Task, TaskComponentProps } from "@/types/taskRunner.types";
+	import type { Snippet } from 'svelte';
+	import Modal from '@/components/Modal.svelte';
+	import TaskRerunEditor from '@/components/Tasks/TaskRerunEditor.svelte';
+	import TTSPlayback from '@/components/TTSComponent.svelte';
+	import type { Task, TaskComponentProps } from '@/types/taskRunner.types';
 
-type Props = {
-	runId?: string;
-	task: Task;
-	children?: Snippet;
-	componentProps?: TaskComponentProps;
-	autoplayTTS?: boolean;
-};
+	type Props = {
+		runId?: string;
+		task: Task;
+		children?: Snippet;
+		componentProps?: TaskComponentProps;
+		autoplayTTS?: boolean;
+	};
 
-let {
-	runId = undefined,
-	task,
-	children,
-	componentProps = {},
-	autoplayTTS = false,
-}: Props = $props();
+	let {
+		runId = undefined,
+		task,
+		children,
+		componentProps = {},
+		autoplayTTS = false
+	}: Props = $props();
 
-let showModal = $state(false);
+	let showModal = $state(false);
 
-const playbackId = $derived(runId ? `${runId}:${task.id}` : `task:${task.id}`);
-const playbackText = $derived(
-	typeof task.data === "string" ? task.data.trim() : ""
-);
-const resolvedAutoplayTTS = $derived(
-	typeof componentProps.autoplayTTS === "boolean"
-		? componentProps.autoplayTTS
-		: autoplayTTS
-);
+	const playbackId = $derived(runId ? `${runId}:${task.id}` : `task:${task.id}`);
+	const playbackText = $derived(typeof task.data === 'string' ? task.data.trim() : '');
+	const resolvedAutoplayTTS = $derived(
+		typeof componentProps.autoplayTTS === 'boolean' ? componentProps.autoplayTTS : autoplayTTS
+	);
 </script>
 
 <div class="task-shell">
-		<div class="task-header">
-			<span class="title">{task.name}</span>
-		</div>
+	<div class="task-header">
+		<span class="title">{task.name}</span>
+	</div>
 
 	<div class="task-content">
 		{@render children?.()}
 	</div>
 	<div class="task-footer is">
-		<div class="toolbar">		
+		<div class="toolbar">
 			{#if playbackText}
 				<TTSPlayback id={playbackId} text={playbackText} autoplay={resolvedAutoplayTTS} />
 			{/if}
@@ -67,7 +63,7 @@ const resolvedAutoplayTTS = $derived(
 		box-sizing: border-box;
 
 		&:hover .task-footer .toolbar {
-			 visibility: visible;	
+			visibility: visible;
 		}
 	}
 
@@ -79,19 +75,16 @@ const resolvedAutoplayTTS = $derived(
 		border-bottom: 1px solid rgba(255, 255, 255, 0.05);
 
 		.title {
-			font-family: "Bitstream Vera Sans";
+			font-family: 'Bitstream Vera Sans';
 			font-size: 1.1rem;
 			margin-right: auto;
-			color: var(--primary-color)
+			color: var(--primary-color);
 		}
-
 	}
-	
 
 	.toolbar {
-		  visibility: hidden;
+		visibility: hidden;
 	}
-
 
 	.task-footer {
 		width: 100%;
@@ -100,7 +93,6 @@ const resolvedAutoplayTTS = $derived(
 		align-items: center;
 		padding: 0.6em 0;
 	}
-
 
 	.task-content {
 		min-width: 0;
@@ -113,6 +105,4 @@ const resolvedAutoplayTTS = $derived(
 		max-width: 100%;
 		overflow-y: auto;
 	}
-
-
 </style>

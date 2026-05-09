@@ -6,7 +6,7 @@
 export function removeYTPpParam(url: string): string {
 	try {
 		const urlObj = new URL(url);
-		urlObj.searchParams.delete("pp");
+		urlObj.searchParams.delete('pp');
 		return urlObj.toString();
 	} catch {
 		// If not a valid URL, return as is

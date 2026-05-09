@@ -1,11 +1,11 @@
-import { derived, writable } from "svelte/store";
-import type { ChatMessageUI } from "@/types/chat.types";
+import { derived, writable } from 'svelte/store';
+import type { ChatMessageUI } from '@/types/chat.types';
 
 // Store para los mensajes en UI
 export const messages = writable<ChatMessageUI[]>([]);
 
 // Store para el contenido que se está streameando
-export const streamingContent = writable<string>("");
+export const streamingContent = writable<string>('');
 
 // Store para saber si está cargando
 export const isStreaming = writable<boolean>(false);
@@ -24,7 +24,7 @@ export function addMessage(message: ChatMessageUI) {
 
 export function clearMessages() {
 	messages.set([]);
-	streamingContent.set("");
+	streamingContent.set('');
 }
 
 export function setMessages(newMessages: ChatMessageUI[]) {
@@ -41,7 +41,7 @@ export function startStreaming() {
 
 export function stopStreaming() {
 	isStreaming.set(false);
-	streamingContent.set("");
+	streamingContent.set('');
 }
 
 // Derived store para combinar mensajes + streaming
@@ -49,10 +49,7 @@ export const allMessages = derived(
 	[messages, streamingContent],
 	([$messages, $streamingContent]) => {
 		if ($streamingContent) {
-			return [
-				...$messages,
-				{ role: "assistant" as const, content: $streamingContent },
-			];
+			return [...$messages, { role: 'assistant' as const, content: $streamingContent }];
 		}
 		return $messages;
 	}

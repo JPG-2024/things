@@ -1,7 +1,4 @@
-import {
-	createTaskRunner,
-	type TaskRunnerStore,
-} from "@/runners/taskRunner.svelte";
+import { createTaskRunner, type TaskRunnerStore } from '@/runners/taskRunner.svelte';
 import type {
 	Task,
 	TaskMapBase,
@@ -10,33 +7,30 @@ import type {
 	TaskRunSummary,
 	WorkflowRunOptions,
 	WorkflowRunStatus,
-	WorkflowRunSummary,
-} from "@/types/taskRunner.types";
+	WorkflowRunSummary
+} from '@/types/taskRunner.types';
 
 type WorkflowTaskStackEntry<TMap extends TaskMapBase = TaskMapBase> = {
 	runId: string;
 	task: Task<TMap>;
 };
 
-type WorkflowRunRecord<TMap extends TaskMapBase = TaskMapBase> =
-	WorkflowRunSummary<TMap> & {
-		runner: TaskRunnerStore<TMap>;
-		promise?: Promise<TaskRunSummary<TMap>>;
-	};
+type WorkflowRunRecord<TMap extends TaskMapBase = TaskMapBase> = WorkflowRunSummary<TMap> & {
+	runner: TaskRunnerStore<TMap>;
+	promise?: Promise<TaskRunSummary<TMap>>;
+};
 
 function toErrorMessage(error: unknown): string {
 	if (error instanceof Error) return error.message;
-	if (typeof error === "string") return error;
+	if (typeof error === 'string') return error;
 	try {
 		return JSON.stringify(error);
 	} catch {
-		return "Unknown error";
+		return 'Unknown error';
 	}
 }
 
-function isSuccessfulSummary(
-	summary: Pick<TaskRunSummary, "failed" | "blocked">
-): boolean {
+function isSuccessfulSummary(summary: Pick<TaskRunSummary, 'failed' | 'blocked'>): boolean {
 	return summary.failed === 0 && summary.blocked === 0;
 }
 
@@ -62,9 +56,7 @@ export class WorkflowManager {
 		});
 	}
 
-	getRunner<TMap extends TaskMapBase = TaskMapBase>(
-		id: string
-	): TaskRunnerStore<TMap> | undefined {
+	getRunner<TMap extends TaskMapBase = TaskMapBase>(id: string): TaskRunnerStore<TMap> | undefined {
 		return this.runs.get(id)?.runner as TaskRunnerStore<TMap> | undefined;
 	}
 
@@ -81,7 +73,7 @@ export class WorkflowManager {
 			summary: run.summary,
 			error: run.error,
 			startedAt: run.startedAt,
-			endedAt: run.endedAt,
+			endedAt: run.endedAt
 		} as WorkflowRunSummary<TMap>;
 	}
 
@@ -91,7 +83,7 @@ export class WorkflowManager {
 
 	getTaskData<
 		TMap extends TaskMapBase = TaskMapBase,
-		TId extends keyof TMap & string = keyof TMap & string,
+		TId extends keyof TMap & string = keyof TMap & string
 	>(runId: string, taskId: TId): TMap[TId] | undefined {
 		return this.getRunner<TMap>(runId)?.getTaskData(taskId);
 	}
@@ -140,7 +132,7 @@ export class WorkflowManager {
 		options?: WorkflowRunOptions
 	): Promise<TaskRunSummary<TMap>> {
 		const existing = this.runs.get(id) as WorkflowRunRecord<TMap> | undefined;
-		if (existing?.status === "running" && existing.promise) {
+		if (existing?.status === 'running' && existing.promise) {
 			this.syncRunStack(existing.id, options);
 			if (options?.makeActive ?? true) {
 				this.setActiveRun(id);
@@ -151,7 +143,7 @@ export class WorkflowManager {
 		const record = this.ensureRun<TMap>(id);
 		this.syncRunStack(record.id, options);
 		record.dependencies = [...(options?.dependencies ?? [])];
-		record.status = "pending";
+		record.status = 'pending';
 		record.error = undefined;
 		record.summary = undefined;
 		record.startedAt = Date.now();
@@ -179,16 +171,16 @@ export class WorkflowManager {
 			throw new Error(`Unknown workflow run: ${id}`);
 		}
 
-		if (record.status === "running" && record.promise) {
+		if (record.status === 'running' && record.promise) {
 			throw new Error(`Workflow run is already running: ${id}`);
 		}
 
 		this.syncRunStack(record.id, {
 			makeActive: true,
-			parentRunId: undefined,
+			parentRunId: undefined
 		});
 		this.setActiveRun(id);
-		record.status = "pending";
+		record.status = 'pending';
 		record.error = undefined;
 		record.summary = undefined;
 		record.startedAt = Date.now();
@@ -200,9 +192,7 @@ export class WorkflowManager {
 		return promise;
 	}
 
-	private ensureRun<TMap extends TaskMapBase>(
-		id: string
-	): WorkflowRunRecord<TMap> {
+	private ensureRun<TMap extends TaskMapBase>(id: string): WorkflowRunRecord<TMap> {
 		const existing = this.runs.get(id) as WorkflowRunRecord<TMap> | undefined;
 		if (existing) {
 			return existing;
@@ -210,9 +200,9 @@ export class WorkflowManager {
 
 		const record: WorkflowRunRecord<TMap> = {
 			id,
-			status: "idle",
+			status: 'idle',
 			dependencies: [],
-			runner: createTaskRunner<TMap>(id),
+			runner: createTaskRunner<TMap>(id)
 		};
 
 		this.runs.set(id, record as unknown as WorkflowRunRecord<TaskMapBase>);
@@ -221,20 +211,16 @@ export class WorkflowManager {
 
 	private syncRunStack(
 		runId: string,
-		options?: Pick<WorkflowRunOptions, "makeActive" | "parentRunId">
+		options?: Pick<WorkflowRunOptions, 'makeActive' | 'parentRunId'>
 	) {
 		const shouldMakeActive = options?.makeActive ?? true;
 
 		if (shouldMakeActive) {
-			this.stackRunIds =
-				this.stackRunIds[0] === runId ? [...this.stackRunIds] : [runId];
+			this.stackRunIds = this.stackRunIds[0] === runId ? [...this.stackRunIds] : [runId];
 			return;
 		}
 
-		if (
-			!options?.parentRunId ||
-			!this.stackRunIds.includes(options.parentRunId)
-		) {
+		if (!options?.parentRunId || !this.stackRunIds.includes(options.parentRunId)) {
 			return;
 		}
 
@@ -251,24 +237,22 @@ export class WorkflowManager {
 	): Promise<TaskRunSummary<TMap>> {
 		try {
 			await this.waitForDependencies(record.dependencies);
-			record.status = "running";
+			record.status = 'running';
 
 			const summary = await record.runner.run({
 				Rebuild: options?.Rebuild,
-				stream: options?.stream,
+				stream: options?.stream
 			});
 			record.summary = summary;
 			record.endedAt = Date.now();
-			record.status = isSuccessfulSummary(summary) ? "done" : "failed";
+			record.status = isSuccessfulSummary(summary) ? 'done' : 'failed';
 			record.promise = undefined;
 
 			return summary;
 		} catch (error) {
 			record.error = toErrorMessage(error);
 			record.endedAt = Date.now();
-			record.status = record.error.startsWith("Blocked by dependency")
-				? "blocked"
-				: "failed";
+			record.status = record.error.startsWith('Blocked by dependency') ? 'blocked' : 'failed';
 			record.promise = undefined;
 			throw error;
 		}
@@ -281,21 +265,19 @@ export class WorkflowManager {
 		options?: TaskRerunOptions
 	): Promise<TaskRunSummary<TMap>> {
 		try {
-			record.status = "running";
+			record.status = 'running';
 
 			const summary = await record.runner.rerunTask(taskId, patch, options);
 			record.summary = summary;
 			record.endedAt = Date.now();
-			record.status = isSuccessfulSummary(summary) ? "done" : "failed";
+			record.status = isSuccessfulSummary(summary) ? 'done' : 'failed';
 			record.promise = undefined;
 
 			return summary;
 		} catch (error) {
 			record.error = toErrorMessage(error);
 			record.endedAt = Date.now();
-			record.status = record.error.startsWith("Blocked by dependency")
-				? "blocked"
-				: "failed";
+			record.status = record.error.startsWith('Blocked by dependency') ? 'blocked' : 'failed';
 			record.promise = undefined;
 			throw error;
 		}
@@ -308,9 +290,7 @@ export class WorkflowManager {
 				throw new Error(`Unknown workflow dependency: ${dependencyId}`);
 			}
 
-			const summary = dependency.promise
-				? await dependency.promise
-				: dependency.summary;
+			const summary = dependency.promise ? await dependency.promise : dependency.summary;
 			if (!summary) {
 				throw new Error(`Blocked by dependency: ${dependencyId}`);
 			}
