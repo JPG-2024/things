@@ -24,6 +24,8 @@
 	import ConversationSettingsModal from '@/components/modals/ConversationSettingsModal.svelte';
 	import type { ChatReasoningEffort } from '@/stores/viewStore.svelte';
 	import { createReasoningTagSplitter, splitThoughtTags } from '@/lib/utils/reasoningTags';
+	import { runAgentLoop } from '@/runners/agent/loop';
+	import ChatAgentSteps from '@/components/ChatAgentSteps.component.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 
 	const REASONING_EFFORTS = [
@@ -35,6 +37,14 @@
 
 	let { onExit }: { onExit: () => void } = $props();
 
+	interface AgentStep {
+		id: string;
+		name: string;
+		args: string;
+		result: string;
+		done: boolean;
+	}
+
 	interface ChatMessage {
 		id: string;
 		role: 'user' | 'assistant';
@@ -44,12 +54,14 @@
 		sources?: SearchChunkResult[];
 		/** Scope label when a scoped retrieval came back empty, for the hint. */
 		scopeMiss?: string;
+		steps?: AgentStep[];
 	}
 
 	let userPrompt = $state<string>('');
 	let messages = $state<ChatMessage[]>([]);
 	let streamedText = $state('');
 	let streamedReasoning = $state('');
+	let streamedSteps = $state<AgentStep[]>([]);
 	let streaming = $state(false);
 	let searching = $state(false);
 	let error = $state<string | null>(null);
@@ -95,6 +107,30 @@
 
 	function toggleScope() {
 		viewState.chatSearchScope = viewState.chatSearchScope === 'view' ? 'library' : 'view';
+	}
+
+	function toggleAgent() {
+		viewState.chatAgentEnabled = !viewState.chatAgentEnabled;
+	}
+
+	function pushToolStep(name: string, args: Record<string, unknown>) {
+		streamedSteps.push({
+			id: generateId(),
+			name,
+			args: JSON.stringify(args).slice(0, 160),
+			result: '',
+			done: false
+		});
+		void scrollToBottom();
+	}
+
+	function finishToolStep(name: string, result: string) {
+		const step = [...streamedSteps].reverse().find((s) => s.name === name && !s.done);
+		if (step) {
+			step.result = result;
+			step.done = true;
+		}
+		void scrollToBottom();
 	}
 
 	function toggleReasoningMenu() {
@@ -240,6 +276,7 @@
 
 		streamedText = '';
 		streamedReasoning = '';
+		streamedSteps = [];
 		windowStatus = null;
 		activeAssistantId = assistantId;
 		streaming = true;
@@ -344,6 +381,46 @@
 						void ttsState.generateFromClipboard(streamedText);
 					}
 				}
+			} else if (viewState.chatAgentEnabled) {
+				const result = await runAgentLoop({
+					messages: historyForApi,
+					// The conversation system message is already in `messages`.
+					systemPrompt: '',
+					toolChoice: viewState.chatToolChoice,
+					maxIterations: viewState.chatAgentMaxIterations,
+					signal: abortController.signal,
+					onToken: (token) => {
+						const parts = tagSplitter.feed(token);
+						if (parts.reasoning) streamedReasoning += parts.reasoning;
+						if (parts.content) streamedText += parts.content;
+						void scrollToBottom();
+					},
+					onReasoningToken: (token) => {
+						sawReasoningContent = true;
+						streamedReasoning += token;
+						void scrollToBottom();
+					},
+					onToolCall: (name, args) => pushToolStep(name, args),
+					onToolResult: (name, text) => finishToolStep(name, text)
+				});
+
+				// A provider that answered without streaming still has its text here.
+				if (!streamedText.trim()) streamedText = result.finalText;
+
+				const idx = messages.findIndex((m) => m.id === assistantId);
+				if (idx !== -1) {
+					messages[idx] = {
+						...messages[idx],
+						content: streamedText,
+						reasoning: streamedReasoning,
+						done: true,
+						steps: streamedSteps
+					};
+					if (viewState.autoSpeechEnabled && streamedText.trim()) {
+						void ensureAudioContext();
+						void ttsState.generateFromClipboard(streamedText);
+					}
+				}
 			} else {
 				const response = await chatCompletions(request, {
 					signal: abortController.signal,
@@ -395,7 +472,8 @@
 						...messages[idx],
 						content: streamedText,
 						reasoning: streamedReasoning,
-						done: true
+						done: true,
+						steps: streamedSteps
 					};
 				}
 				return;
@@ -403,7 +481,7 @@
 			error = err instanceof Error ? err.message : 'Unknown error occurred';
 			const idx = messages.findIndex((m) => m.id === assistantId);
 			if (idx !== -1) {
-				messages[idx] = { ...messages[idx], done: true };
+				messages[idx] = { ...messages[idx], done: true, steps: streamedSteps };
 			}
 		} finally {
 			streaming = false;
@@ -433,6 +511,7 @@
 		windowStatus = null;
 		streamedText = '';
 		streamedReasoning = '';
+		streamedSteps = [];
 		streaming = false;
 		searching = false;
 		reasoningMenuOpen = false;
@@ -453,6 +532,7 @@
 		windowStatus = null;
 		streamedText = '';
 		streamedReasoning = '';
+		streamedSteps = [];
 		streaming = false;
 		searching = false;
 		reasoningMenuOpen = false;
@@ -557,6 +637,13 @@
 					tooltipProps={{ content: 'search context in embeddings' }}
 					onClick={toggleSearch}
 				/>
+				<ToggleIcon
+					name="Bot"
+					checked={viewState.chatAgentEnabled}
+					size={18}
+					tooltipProps={{ content: 'agent loop: search and read article bodies' }}
+					onClick={toggleAgent}
+				/>
 				<div class="chat-modal__reasoning-wrap">
 					<button
 						type="button"
@@ -651,6 +738,9 @@
 						<p class="chat-modal__user-text">{msg.content}</p>
 					{:else if msg.id === activeAssistantId}
 						<div class="chat-modal__assistant-content">
+							{#if streamedSteps.length > 0}
+								<ChatAgentSteps steps={streamedSteps} />
+							{/if}
 							{#if streamedReasoning}
 								<ReasoningPanel reasoning={streamedReasoning} {streaming} />
 							{/if}
@@ -664,6 +754,9 @@
 						</div>
 					{:else}
 						<div class="chat-modal__assistant-content">
+							{#if msg.steps && msg.steps.length > 0}
+								<ChatAgentSteps steps={msg.steps} />
+							{/if}
 							{#if msg.reasoning}
 								<ReasoningPanel reasoning={msg.reasoning} />
 							{/if}

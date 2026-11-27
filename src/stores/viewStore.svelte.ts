@@ -340,6 +340,13 @@ class ViewState {
 	// Chat (ChatModal) reasoning effort sent with every request; the provider
 	// adapters translate `reasoning_effort` into their own native fields.
 	chatReasoningEffort = $state<ChatReasoningEffort>('none');
+	// Agent loop: let the chat call search/read tools instead of answering in
+	// one completion. Requires a tool-aware template (llama-server needs --jinja).
+	chatAgentEnabled = $state(false);
+	// `required` forces a tool call before the model may produce a final answer.
+	chatToolChoice = $state<'auto' | 'required'>('auto');
+	// Upper bound of tool-call iterations in one chat turn.
+	chatAgentMaxIterations = $state(8);
 	// Whether the chat modal is open. Lives here (not in the layout) so any
 	// component can open the chat, not just the Space hotkey.
 	chatOpen = $state(false);

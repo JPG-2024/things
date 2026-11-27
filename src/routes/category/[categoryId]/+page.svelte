@@ -95,7 +95,7 @@
 	$effect(() => {
 		void articleCacheStore.fetchArticlesByCategory(categoryId, {
 			force: true,
-			favorite: viewState.onlyFavorites
+			favorite: viewState.onlyFavorites ? true : undefined
 		});
 	});
 

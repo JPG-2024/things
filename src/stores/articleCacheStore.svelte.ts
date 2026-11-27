@@ -44,14 +44,14 @@ type ArticlesParams = {
 	dateFrom?: string;
 	/** `metadata` restricts the list to captured-but-not-analysed articles. */
 	mode?: ArticleMode;
-	/** `true` = only favorites (Shift+F toggle), `false`/absent = every article. */
-	favorite?: boolean;
+	/** `true` = only favorites (Shift+F toggle); absent = every article. */
+	favorite?: true;
 };
 
 type CategoryArticlesParams = {
 	categoryId: string;
 	/** Pins the category list to starred articles (Shift+F toggle). */
-	favorite?: boolean;
+	favorite?: true;
 };
 
 type CategoryPageEntry = {
@@ -351,7 +351,7 @@ class ArticleCacheStore {
 		domainIds?: string[];
 		dateFrom?: string;
 		mode?: ArticleMode;
-		favorite?: boolean;
+		favorite?: true;
 	}) {
 		await this.articles.fetch(
 			{
@@ -383,7 +383,7 @@ class ArticleCacheStore {
 		domainIds?: string[];
 		dateFrom?: string;
 		mode?: ArticleMode;
-		favorite?: boolean;
+		favorite?: true;
 	}) {
 		await this.music.fetch(
 			{
@@ -406,7 +406,7 @@ class ArticleCacheStore {
 	/** Fetches the paginated article list of one profile into its own cache. */
 	async fetchProfileArticles(
 		profileId: string,
-		options?: { force?: boolean; mode?: ArticleMode; favorite?: boolean }
+		options?: { force?: boolean; mode?: ArticleMode; favorite?: true }
 	) {
 		await this.getOrCreateProfileResource(profileId).fetch(
 			{
@@ -461,7 +461,7 @@ class ArticleCacheStore {
 
 	async fetchArticlesByCategory(
 		categoryId: string,
-		options?: { force?: boolean; loadMore?: boolean; favorite?: boolean }
+		options?: { force?: boolean; loadMore?: boolean; favorite?: true }
 	) {
 		await this.categoryArticlesResource.fetch(
 			{ categoryId, favorite: options?.favorite },

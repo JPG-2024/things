@@ -82,7 +82,7 @@
 			domainIds: articleFilters.ids('domains'),
 			mode: showOnlyImported ? 'metadata' : undefined,
 			// Read here (not inside the store) so the effect re-runs on toggle.
-			favorite: viewState.onlyFavorites
+			favorite: viewState.onlyFavorites ? true : undefined
 		});
 	});
 </script>

@@ -121,6 +121,9 @@ function serializeView() {
 		chatSearchMaxResults: viewState.chatSearchMaxResults,
 		chatSearchMaxDistance: viewState.chatSearchMaxDistance,
 		chatSearchScope: viewState.chatSearchScope,
+		chatAgentEnabled: viewState.chatAgentEnabled,
+		chatToolChoice: viewState.chatToolChoice,
+		chatAgentMaxIterations: viewState.chatAgentMaxIterations,
 		conversationSystemPrompt: viewState.conversationSystemPrompt,
 		conversationExtraUserPrompt: viewState.conversationExtraUserPrompt,
 		conversationTemperature: viewState.conversationTemperature,
@@ -265,6 +268,15 @@ function applyView(raw: unknown): void {
 	}
 	if (raw.chatSearchScope === 'view' || raw.chatSearchScope === 'library') {
 		viewState.chatSearchScope = raw.chatSearchScope;
+	}
+	if (typeof raw.chatAgentEnabled === 'boolean') {
+		viewState.chatAgentEnabled = raw.chatAgentEnabled;
+	}
+	if (raw.chatToolChoice === 'auto' || raw.chatToolChoice === 'required') {
+		viewState.chatToolChoice = raw.chatToolChoice;
+	}
+	if (typeof raw.chatAgentMaxIterations === 'number') {
+		viewState.chatAgentMaxIterations = clamp(Math.trunc(raw.chatAgentMaxIterations), 1, 20);
 	}
 	if (typeof raw.conversationSystemPrompt === 'string') {
 		viewState.conversationSystemPrompt = raw.conversationSystemPrompt;

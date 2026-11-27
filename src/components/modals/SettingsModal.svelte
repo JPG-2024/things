@@ -699,6 +699,26 @@
 				checked={viewState.chatSearchScope === 'view'}
 				onChange={(checked) => (viewState.chatSearchScope = checked ? 'view' : 'library')}
 			/>
+			<CheckboxField
+				label="Agent loop (search article bodies)"
+				tooltip="Let the chat call search and read tools on captured articles before answering. With llama-server, start it with --jinja for native tool calls."
+				bind:checked={viewState.chatAgentEnabled}
+			/>
+			<FieldsRow columns={2}>
+				<CheckboxField
+					label="Force a tool call"
+					tooltip="Sets tool_choice to 'required': the model must call a tool before answering. Off = 'auto'."
+					checked={viewState.chatToolChoice === 'required'}
+					onChange={(checked) => (viewState.chatToolChoice = checked ? 'required' : 'auto')}
+				/>
+				<NumberField
+					label="Max agent iterations"
+					min={1}
+					max={20}
+					tooltip="Upper bound of tool-call iterations in one chat turn."
+					bind:value={viewState.chatAgentMaxIterations}
+				/>
+			</FieldsRow>
 		</div>
 	</Spacer>
 	<Spacer title="Category classification" icon="Tags">

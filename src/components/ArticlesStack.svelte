@@ -20,14 +20,14 @@
 
 	const isRowMode = $derived(layoutKey === 'row');
 
-	// Newest preview article anchors the pile (index 0) and owns the unread dot.
+	// Newest article in profile display order anchors the pile (index 0) and owns the unread dot.
 	const frontArticle = $derived(cell.preview[0]);
 
 	// Grid mode only: row mode already prints the front title beside the thumb,
 	// so no popup there (mirrors ArticleItem's resolvedTooltip rule).
 	const stackTooltip = $derived(isRowMode ? null : (frontArticle?.title ?? null));
 
-	// Overlap pile: the newest preview article anchors the pile untransformed
+	// Overlap pile: the first article in profile display order anchors the pile
 	// (straight, at the pile's top-left), and each older thumb steps down-right
 	// and tilts a bit more behind it. The fan points DOWNWARD (positive y) so no
 	// layer ever crosses the grid cell's top clip edge (.grid-item has

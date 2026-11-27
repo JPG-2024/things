@@ -7,8 +7,10 @@ import {
 	type LlamaChatCompletionsRequest,
 	type LlamaChatCompletionsResponse,
 	type LlamaChatCompletionsUsage,
-	type LlamaChatMessage
+	type LlamaChatMessage,
+	type LlamaChatToolCall
 } from './llama-completions';
+import { mergeToolCallDelta } from './toolCallDelta';
 
 /**
  * Shared plumbing for every OpenAI-compatible remote provider (OpenRouter,
@@ -252,15 +254,7 @@ export async function openAICompatibleChatCompletions(
 				content: string;
 				reasoningContent: string;
 				finish_reason: LlamaChatCompletionsChoice['finish_reason'];
-				toolCalls: Record<
-					number,
-					{
-						id?: string | null;
-						type?: string;
-						index?: number;
-						function: { name: string; arguments: string };
-					}
-				>;
+				toolCalls: Record<number, LlamaChatToolCall>;
 				logprobs?: unknown;
 			}
 		>();
@@ -309,22 +303,22 @@ export async function openAICompatibleChatCompletions(
 				if (delta.tool_calls?.length) {
 					for (const deltaTc of delta.tool_calls) {
 						const tcIndex = deltaTc.index ?? 0;
-						const prev = current.toolCalls[tcIndex] ?? {
+						const prev: LlamaChatToolCall = current.toolCalls[tcIndex] ?? {
 							id: deltaTc.id ?? null,
-							type: deltaTc.type ?? 'function',
+							type: 'function',
 							index: tcIndex,
 							function: { name: '', arguments: '' }
 						};
 
-						current.toolCalls[tcIndex] = {
-							id: deltaTc.id ?? prev.id,
-							type: deltaTc.type ?? prev.type,
+						current.toolCalls[tcIndex] = mergeToolCallDelta(prev, {
+							id: deltaTc.id,
+							type: deltaTc.type === 'function' ? 'function' : undefined,
 							index: tcIndex,
 							function: {
-								name: deltaTc.function?.name ?? prev.function?.name ?? '',
-								arguments: `${prev.function?.arguments ?? ''}${deltaTc.function?.arguments ?? ''}`
+								name: deltaTc.function?.name ?? '',
+								arguments: deltaTc.function?.arguments ?? ''
 							}
-						};
+						});
 					}
 				}
 

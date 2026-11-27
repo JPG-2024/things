@@ -113,10 +113,9 @@ describe('buildArticleGridCells', () => {
 		expect(cells.map((cell) => cell.key)).toEqual(['profile:new', 'profile:old']);
 	});
 
-	test('anchors the pile on the newest capture and keeps channel rank behind it', () => {
-		// The front layer is the freshest card — it owns the unread dot and
-		// the cell's position — not the channel's top video. The layers
-		// behind it keep the profile rank order.
+	test('stack preview follows profile rank for the front layer', () => {
+		// The front layer matches the first article in the profile list; the
+		// layers behind keep the same channel-page order.
 		const stack = buildArticleGridCells([
 			article({ id: 'ranked-behind', profileId: 'p1', createdAt: 30, profileRank: 2 }),
 			article({ id: 'channel-top', profileId: 'p1', createdAt: 20, profileRank: 0 }),
@@ -125,9 +124,9 @@ describe('buildArticleGridCells', () => {
 
 		if (stack?.kind !== 'stack') return;
 		expect(stack.preview.map((a) => a.id)).toEqual([
-			'ranked-behind',
 			'channel-top',
-			'channel-second'
+			'channel-second',
+			'ranked-behind'
 		]);
 	});
 
@@ -145,6 +144,25 @@ describe('buildArticleGridCells', () => {
 		expect(cells.map((cell) => cell.key)).toEqual(['profile:fresh', 'profile:old']);
 	});
 
+	test('cell recency uses the newest capture even when it falls outside the preview', () => {
+		const cells = buildArticleGridCells(
+			[
+				article({ id: 'deep-top', profileId: 'fresh', createdAt: 10, profileRank: 0 }),
+				article({ id: 'deep-second', profileId: 'fresh', createdAt: 20, profileRank: 1 }),
+				article({ id: 'deep-newest', profileId: 'fresh', createdAt: 1000, profileRank: 2 }),
+				article({ id: 'other-top', profileId: 'other', createdAt: 500, profileRank: 0 }),
+				article({ id: 'other-second', profileId: 'other', createdAt: 400, profileRank: 1 })
+			],
+			{ previewCount: 2 }
+		);
+
+		expect(cells.map((cell) => cell.key)).toEqual(['profile:fresh', 'profile:other']);
+		const stack = cells[0];
+		if (stack.kind !== 'stack') return;
+		expect(stack.preview.map((a) => a.id)).toEqual(['deep-top', 'deep-second']);
+		expect(stack.newestCapturedAt).toBe(1000);
+	});
+
 	test('profiles without ranks fall back to capture recency in the preview', () => {
 		const stack = buildArticleGridCells([
 			article({ id: 'oldest', profileId: 'p1', createdAt: 10 }),
@@ -156,10 +174,10 @@ describe('buildArticleGridCells', () => {
 		expect(stack.preview.map((a) => a.id)).toEqual(['newest', 'middle', 'oldest']);
 	});
 
-	test('anchors a fresh unranked capture; ranked articles lead the layers behind', () => {
-		// A video captured outside the channel scrape holds no rank: it must
-		// still anchor the pile (and lift the cell) instead of hiding behind
-		// every ranked article.
+	test('ranked articles lead the preview while fresh unranked captures position the stack', () => {
+		// A video captured outside the channel scrape holds no rank: it stays
+		// behind ranked articles in the pile but still lifts the stack's grid
+		// position through newestCapturedAt.
 		const stack = buildArticleGridCells([
 			article({ id: 'fresh-unranked', profileId: 'p1', createdAt: 99 }),
 			article({ id: 'ranked', profileId: 'p1', createdAt: 20, profileRank: 0 }),
@@ -167,7 +185,8 @@ describe('buildArticleGridCells', () => {
 		]).find((cell) => cell.kind === 'stack');
 
 		if (stack?.kind !== 'stack') return;
-		expect(stack.preview.map((a) => a.id)).toEqual(['fresh-unranked', 'ranked', 'older-unranked']);
+		expect(stack.preview.map((a) => a.id)).toEqual(['ranked', 'fresh-unranked', 'older-unranked']);
+		expect(stack.newestCapturedAt).toBe(99);
 	});
 
 	test('flags a stack as favorite when any article is starred, even outside the preview', () => {

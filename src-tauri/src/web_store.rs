@@ -6183,6 +6183,41 @@ mod tests {
     }
 
     #[test]
+    fn query_articles_without_profile_uses_profile_rank_without_favorite_filter() {
+        let conn = build_in_memory_db();
+        let profile = "channel-a";
+
+        insert_article_with_domain(&conn, "rank-0", Some(profile), None, 1);
+        insert_article_with_domain(&conn, "rank-1", Some(profile), None, 3);
+        insert_article_with_domain(&conn, "unranked", Some(profile), None, 9);
+        insert_article_with_domain(&conn, "other-profile", Some("channel-b"), None, 99);
+
+        for (rank, url) in ["rank-0", "rank-1"].iter().enumerate() {
+            conn.execute(
+                "UPDATE web_articles SET profile_rank = ?1 WHERE url = ?2",
+                params![rank as i64, url],
+            )
+            .expect("set rank");
+        }
+        star_article(&conn, "rank-0", 100);
+
+        let urls = list_urls(
+            &conn,
+            &ArticlesWithoutProfileFilter {
+                profile_id: Some(profile.to_string()),
+                only_without_profile: Some(false),
+                ..Default::default()
+            },
+        );
+
+        assert_eq!(
+            urls,
+            vec!["rank-0", "rank-1", "unranked"],
+            "no favorite filter must keep starred rows and follow channel-page rank"
+        );
+    }
+
+    #[test]
     fn update_profile_favorite_round_trips_on_domains_and_profiles() {
         let conn = build_in_memory_db();
         insert_domain_row(&conn, "example.com");

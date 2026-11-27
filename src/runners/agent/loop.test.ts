@@ -1,0 +1,312 @@
+import { describe, expect, test } from 'bun:test';
+import type {
+	JsonObject,
+	LlamaChatCompletionsRequest,
+	LlamaChatCompletionsResponse,
+	LlamaChatMessage,
+	LlamaChatToolCall
+} from '@/lib/utils/inference/llama-completions';
+import { runAgentLoop, type AgentCompleteFn } from './loop';
+import type { AgentTool } from './tools';
+
+function response(
+	message: LlamaChatMessage,
+	finishReason: LlamaChatCompletionsResponse['choices'][number]['finish_reason'] = 'stop'
+): LlamaChatCompletionsResponse {
+	return {
+		id: 'response',
+		object: 'chat.completion',
+		created: 0,
+		model: 'test',
+		choices: [{ index: 0, message, finish_reason: finishReason }]
+	};
+}
+
+function toolCall(name: string, args: JsonObject | string, id = 'call-1'): LlamaChatToolCall {
+	return {
+		id,
+		type: 'function',
+		function: {
+			name,
+			arguments: typeof args === 'string' ? args : JSON.stringify(args)
+		}
+	};
+}
+
+function asksForTool(call: LlamaChatToolCall): LlamaChatCompletionsResponse {
+	return response({ role: 'assistant', content: null, tool_calls: [call] }, 'tool_calls');
+}
+
+function fakeTool(name: string, run: (args: JsonObject) => string | Promise<string>): AgentTool {
+	return {
+		schema: { type: 'function', function: { name, parameters: { type: 'object' } } },
+		execute: async (args) => ({ ok: true, text: await run(args) })
+	};
+}
+
+function scripted(...responses: LlamaChatCompletionsResponse[]) {
+	const requests: LlamaChatCompletionsRequest[] = [];
+	let index = 0;
+	const complete: AgentCompleteFn = async (request, options) => {
+		requests.push(request);
+		const chunk = {
+			id: 'chunk',
+			object: 'chat.completion.chunk' as const,
+			created: 0,
+			model: 'test',
+			choices: []
+		};
+		options?.onToken?.('token', chunk);
+		options?.onReasoningToken?.('thought', chunk);
+		const next = responses[index++];
+		if (!next) throw new Error('unexpected extra completion');
+		return next;
+	};
+	return { complete, requests };
+}
+
+const echo = fakeTool('echo', (args) => `echoed ${String(args.value ?? '')}`);
+
+describe('runAgentLoop', () => {
+	test('runs a tool call and returns the next answer', async () => {
+		const { complete, requests } = scripted(
+			asksForTool(toolCall('echo', { value: 'x' })),
+			response({ role: 'assistant', content: 'final answer' })
+		);
+		const toolCalls: Array<[string, JsonObject, number]> = [];
+		const toolResults: Array<[string, string, number]> = [];
+		const tokens: Array<[string, number]> = [];
+		const reasoning: Array<[string, number]> = [];
+		const iterations: number[] = [];
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { echo },
+			complete,
+			onToolCall: (name, args, i) => toolCalls.push([name, args, i]),
+			onToolResult: (name, text, i) => toolResults.push([name, text, i]),
+			onToken: (text, i) => tokens.push([text, i]),
+			onReasoningToken: (text, i) => reasoning.push([text, i]),
+			onIteration: (i) => iterations.push(i)
+		});
+
+		expect(result.finalText).toBe('final answer');
+		expect(result.iterations).toBe(2);
+		expect(result.stopReason).toBe('stop');
+		expect(result.messages.map((m) => m.role)).toEqual([
+			'system',
+			'user',
+			'assistant',
+			'tool',
+			'assistant'
+		]);
+		expect(toolCalls).toEqual([['echo', { value: 'x' }, 0]]);
+		expect(toolResults).toEqual([['echo', 'echoed x', 0]]);
+		expect(tokens).toEqual([
+			['token', 0],
+			['token', 1]
+		]);
+		expect(reasoning).toEqual([
+			['thought', 0],
+			['thought', 1]
+		]);
+		expect(iterations).toEqual([0, 1]);
+		expect(requests[0].tools?.map((tool) => tool.function.name)).toEqual(['echo']);
+		expect(requests[0].tool_choice).toBe('auto');
+		expect(requests[0].parallel_tool_calls).toBe(false);
+	});
+
+	test('stops at maxIterations without treating it as an error', async () => {
+		const call = asksForTool(toolCall('echo', {}));
+		const { complete } = scripted(call, call, call);
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { echo },
+			complete,
+			maxIterations: 3
+		});
+
+		expect(result.stopReason).toBe('max_iterations');
+		expect(result.iterations).toBe(3);
+		expect(result.finalText).toBe('');
+	});
+
+	test('a logical tool result keeps the loop going', async () => {
+		const { complete } = scripted(
+			asksForTool(toolCall('echo', {})),
+			response({ role: 'assistant', content: 'answered anyway' })
+		);
+		const tools = {
+			broken: fakeTool('broken', () => 'invalid arguments, send {"value": 1}')
+		};
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools,
+			complete,
+			onToolCall: () => {}
+		});
+
+		// Unknown tool names are logical results, so the second completion runs.
+		expect(result.stopReason).toBe('stop');
+		expect(result.messages[3]).toMatchObject({
+			role: 'tool',
+			content: expect.stringContaining('tool desconocida: echo')
+		});
+	});
+
+	test('invalid JSON arguments are returned to the model as a logical result', async () => {
+		const { complete } = scripted(
+			asksForTool(toolCall('echo', '{not json')),
+			response({ role: 'assistant', content: 'fixed' })
+		);
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { echo },
+			complete
+		});
+
+		expect(result.finalText).toBe('fixed');
+		expect(result.messages[3].content).toContain('Argumentos JSON inválidos para echo');
+	});
+
+	test('a tool call without a name is a logical result the model can retry', async () => {
+		const { complete } = scripted(
+			asksForTool(toolCall('', { value: 'x' })),
+			response({ role: 'assistant', content: 'retried' })
+		);
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { echo },
+			complete
+		});
+
+		expect(result.messages[3].content).toContain('sin function.name');
+		expect(result.finalText).toBe('retried');
+	});
+
+	test('a throwing tool aborts the run', async () => {
+		const { complete } = scripted(
+			asksForTool(toolCall('echo', {})),
+			response({ role: 'assistant', content: 'never' })
+		);
+
+		await expect(
+			runAgentLoop({
+				messages: [{ role: 'user', content: 'question?' }],
+				tools: {
+					echo: fakeTool('echo', () => {
+						throw new Error('invoke failed');
+					})
+				},
+				complete
+			})
+		).rejects.toThrow('invoke failed');
+	});
+
+	test('an abort between iterations propagates as AbortError', async () => {
+		const controller = new AbortController();
+		const { complete } = scripted(
+			asksForTool(toolCall('echo', {})),
+			response({ role: 'assistant', content: 'never' })
+		);
+		let error: unknown;
+
+		try {
+			await runAgentLoop({
+				messages: [{ role: 'user', content: 'question?' }],
+				tools: { echo },
+				complete,
+				signal: controller.signal,
+				onToolResult: () => controller.abort()
+			});
+		} catch (caught) {
+			error = caught;
+		}
+
+		expect(error).toBeInstanceOf(DOMException);
+		expect((error as DOMException).name).toBe('AbortError');
+	});
+
+	test('a context-size error from the provider propagates', async () => {
+		const complete: AgentCompleteFn = async () => {
+			throw new Error('exceed_context_size_error: prompt exceeds the available context size');
+		};
+
+		await expect(
+			runAgentLoop({ messages: [{ role: 'user', content: 'question?' }], complete })
+		).rejects.toThrow('exceed_context_size_error');
+	});
+
+	test('older tool results are pruned without breaking assistant/tool pairing', async () => {
+		const calls = Array.from({ length: 4 }, (_, i) =>
+			asksForTool(toolCall('echo', { value: i }, `call-${i}`))
+		);
+		const { complete, requests } = scripted(
+			...calls,
+			response({ role: 'assistant', content: 'done' })
+		);
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { echo },
+			complete,
+			keepToolResults: 2
+		});
+
+		const finalMessages = requests[requests.length - 1].messages;
+		const toolContents = finalMessages.filter((m) => m.role === 'tool').map((m) => m.content);
+		expect(toolContents).toEqual([
+			'[resultado anterior omitido]',
+			'[resultado anterior omitido]',
+			'echoed 2',
+			'echoed 3'
+		]);
+		expect(result.messages.map((m) => m.role)).toEqual([
+			'system',
+			'user',
+			'assistant',
+			'tool',
+			'assistant',
+			'tool',
+			'assistant',
+			'tool',
+			'assistant',
+			'tool',
+			'assistant'
+		]);
+	});
+
+	test('the provider never mutates the kept history', async () => {
+		const { complete, requests } = (() => {
+			const seen: LlamaChatCompletionsRequest[] = [];
+			const complete: AgentCompleteFn = async (request) => {
+				seen.push(request);
+				for (const message of request.messages) {
+					if (message.role === 'user' && typeof message.content === 'string') {
+						message.content += '|';
+					}
+				}
+				return seen.length === 1
+					? asksForTool(toolCall('echo', {}))
+					: response({ role: 'assistant', content: 'done' });
+			};
+			return { complete, requests: seen };
+		})();
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { echo },
+			complete
+		});
+
+		const lastUser = (messages: LlamaChatMessage[]) =>
+			messages.filter((m) => m.role === 'user').at(-1)?.content;
+		expect(lastUser(requests[0].messages)).toBe('question?|');
+		expect(lastUser(requests[1].messages)).toBe('question?|');
+		expect(lastUser(result.messages)).toBe('question?');
+	});
+});

@@ -67,7 +67,7 @@
 			await articleCacheStore.fetchProfileArticles(profileId, {
 				force: true,
 				mode: viewState.showOnlyImportedArticles ? 'metadata' : undefined,
-				favorite: viewState.onlyFavorites
+				favorite: viewState.onlyFavorites ? true : undefined
 			});
 			const text = await generateProfileSummary(articleCacheStore.profileArticles(profileId));
 			summaryText = text;
@@ -128,7 +128,7 @@
 		void articleCacheStore.fetchProfileArticles(profileId, {
 			mode: viewState.showOnlyImportedArticles ? 'metadata' : undefined,
 			// Read here (not inside the store) so the effect re-runs on toggle.
-			favorite: viewState.onlyFavorites
+			favorite: viewState.onlyFavorites ? true : undefined
 		});
 	});
 

@@ -6,6 +6,7 @@
  * webview memory flat no matter how big the articles are.
  */
 import { invoke } from '@tauri-apps/api/core';
+import type { WebStoreArticleRecord } from '@/stores/webStore';
 
 /**
  * Reads the raw body of an article. Returns `null` when the article has no
@@ -38,4 +39,36 @@ export async function readRawWindow(url: string, start: number, end: number): Pr
 /** Writes the raw body of an article. Returns the storage key. */
 export async function writeRawContent(url: string, text: string): Promise<string> {
 	return invoke<string>('write_raw_content', { url, text });
+}
+
+/** One literal-match snippet from `search_raw_content`. */
+export interface RawContentMatch {
+	url: string;
+	before: string;
+	matchText: string;
+	after: string;
+	article: WebStoreArticleRecord;
+}
+
+export interface SearchRawContentOptions {
+	contextChars?: number;
+	runId?: number;
+}
+
+let rawSearchRunSeq = 0;
+
+/**
+ * Searches literal text in every stored body. The Rust command keeps a single
+ * global "active run" slot, so each caller needs its own id: a fresh search
+ * supersedes an older in-flight one (which then returns an empty result).
+ */
+export async function searchRawContent(
+	pattern: string,
+	options: SearchRawContentOptions = {}
+): Promise<RawContentMatch[]> {
+	return invoke<RawContentMatch[]>('search_raw_content', {
+		pattern,
+		contextChars: options.contextChars,
+		runId: options.runId ?? ++rawSearchRunSeq
+	});
 }

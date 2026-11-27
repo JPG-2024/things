@@ -98,15 +98,20 @@ The app runs **one linear pipeline per article**:
 
 ## Test Status
 
-- JS/TS tests run on `bun test` (scripts: `test`, `test:watch`). Types come from `@types/bun`, wired via `"types": ["svelte", "bun"]` in `tsconfig.json`.
+- JS/TS tests run on `bun test` (scripts: `test`, `test:watch`, `test:agent` for the agent loop only). Types come from `@types/bun`, wired via `"types": ["svelte", "bun"]` in `tsconfig.json`.
 - Test files live next to the module under test as `*.test.ts` and import from `bun:test`.
 - Run the whole suite: `bun run test`
 - Run a single file: `bun test src/lib/utils/splitText.test.ts`
-- Existing test files at time of writing: `src/lib/utils/splitText.test.ts`, `src/lib/utils/categoryText.test.ts`, `src/lib/utils/embeddingSearch.test.ts` (pure merge logic; see `src/lib/utils/embeddingSearch.ts`), `src/lib/utils/windowAnalysis.test.ts` (window ladder + split; the processor is imported dynamically so the module stays testable without the inference stack), `src/lib/utils/reasoningTags.test.ts`, `src/lib/utils/cardLayout.test.ts` (card layout clamping + article capacity; see `src/lib/utils/cardLayout.ts`), `src/lib/utils/articleGridCells.test.ts` (stack preview anchors on the newest capture, channel-ranked layers behind; see `src/lib/utils/articleGridCells.ts`), `src/lib/utils/wheelDelta.test.ts` (shift+wheel dominant-axis delta; see `src/lib/utils/wheelDelta.ts`), `src/lib/utils/chatScope.test.ts` (route → chat retrieval scope; see `src/lib/utils/chatScope.ts`), `src/runners/shared/contextSizeError.test.ts`, `src/runners/shared/runCancellation.test.ts`,
+- Existing test files at time of writing: `src/lib/utils/splitText.test.ts`, `src/lib/utils/categoryText.test.ts`, `src/lib/utils/embeddingSearch.test.ts` (pure merge logic; see `src/lib/utils/embeddingSearch.ts`), `src/lib/utils/windowAnalysis.test.ts` (window ladder + split; the processor is imported dynamically so the module stays testable without the inference stack), `src/lib/utils/reasoningTags.test.ts`, `src/lib/utils/cardLayout.test.ts` (card layout clamping + article capacity; see `src/lib/utils/cardLayout.ts`), `src/lib/utils/articleGridCells.test.ts` (stack previews follow profile rank while cell placement tracks the newest capture; see `src/lib/utils/articleGridCells.ts`), `src/lib/utils/wheelDelta.test.ts` (shift+wheel dominant-axis delta; see `src/lib/utils/wheelDelta.ts`), `src/lib/utils/chatScope.test.ts` (route → chat retrieval scope; see `src/lib/utils/chatScope.ts`), `src/runners/shared/contextSizeError.test.ts`, `src/runners/shared/runCancellation.test.ts`,
   `src/lib/utils/questionWindows.test.ts` (window QA ladder: one question over a body that
   overflows the context, climbed with `isContextSizeError`; see `src/lib/utils/questionWindows.ts`),
   `src/lib/utils/inference/translation.test.ts` (markdown translation: single request first,
-  zero-overlap window ladder on context overflow, session cache; see `src/lib/utils/inference/translation.ts`)
+  zero-overlap window ladder on context overflow, session cache; see `src/lib/utils/inference/translation.ts`),
+  `src/runners/agent/tools.test.ts` (pattern normalization, merge/dedup/cap, snippet and body
+  truncation; see `src/runners/agent/tools.ts`), `src/runners/agent/loop.test.ts` (tool-call loop,
+  iteration cap, AbortError/context overflow propagation, tool-result pruning and defensive
+  message copies; see `src/runners/agent/loop.ts`), `src/lib/utils/inference/toolCallDelta.test.ts`
+  (streamed tool-call names survive deltas without a name; see `toolCallDelta.ts`)
 - Rust tests are unit tests embedded in their owning module via `#[cfg(test)] mod tests`.
 - Known Rust tests at time of writing (mostly in `src-tauri/src/web_store.rs`, `web_store::tests`):
   - `query_articles_for_profile_orders_by_created_at_desc`

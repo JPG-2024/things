@@ -1,4 +1,5 @@
 import { viewState } from '@/stores/viewStore.svelte';
+import { mergeToolCallDelta } from './toolCallDelta';
 
 export const DEFAULT_COMPLETION_OPTIONS = {
 	model: 'llama-server',
@@ -354,21 +355,6 @@ async function parseSse(
 		if (data === '[DONE]') continue;
 		onChunk(JSON.parse(data) as LlamaChatCompletionsChunk);
 	}
-}
-
-function mergeToolCallDelta(
-	target: LlamaChatToolCall,
-	delta: LlamaChatToolCall
-): LlamaChatToolCall {
-	return {
-		id: delta.id ?? target.id,
-		type: delta.type ?? target.type,
-		index: delta.index ?? target.index,
-		function: {
-			name: delta.function?.name ?? target.function?.name ?? '',
-			arguments: `${target.function?.arguments ?? ''}${delta.function?.arguments ?? ''}`
-		}
-	};
 }
 
 function normalizeToolCalls(toolCalls: Record<number, LlamaChatToolCall>): LlamaChatToolCall[] {
