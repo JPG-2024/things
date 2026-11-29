@@ -188,6 +188,74 @@ describe('runAgentLoop', () => {
 		expect(result.finalText).toBe('retried');
 	});
 
+	test('rejects premature answers until the minimum distinct tool calls are made', async () => {
+		const { complete, requests } = scripted(
+			response({ role: 'assistant', content: 'premature' }),
+			asksForTool(toolCall('echo', { value: 'a' }, 'call-a')),
+			response({ role: 'assistant', content: 'still premature' }),
+			asksForTool(toolCall('echo', { value: 'b' }, 'call-b')),
+			response({ role: 'assistant', content: 'final' })
+		);
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { echo },
+			complete,
+			minToolCalls: 2
+		});
+
+		expect(result.finalText).toBe('final');
+		expect(result.stopReason).toBe('stop');
+		expect(result.iterations).toBe(5);
+		const nudges = result.messages.filter(
+			(m) => m.role === 'user' && String(m.content).includes('Respuesta prematura')
+		);
+		expect(nudges.length).toBe(2);
+		expect(String(nudges[0].content)).toContain('0 de 2');
+		expect(String(nudges[1].content)).toContain('1 de 2');
+		expect(String(requests[1].messages.at(-1)?.content)).toContain('0 de 2');
+	});
+
+	test('repeated calls (even with reordered keys) do not satisfy the minimum', async () => {
+		const { complete } = scripted(
+			asksForTool(toolCall('echo', { a: 1, b: 2 }, 'call-1')),
+			response({ role: 'assistant', content: 'premature' }),
+			asksForTool(toolCall('echo', { b: 2, a: 1 }, 'call-2')),
+			response({ role: 'assistant', content: 'last attempt' })
+		);
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { echo },
+			complete,
+			minToolCalls: 2,
+			maxIterations: 4
+		});
+
+		expect(result.stopReason).toBe('max_iterations');
+		expect(result.finalText).toBe('last attempt');
+		expect(result.iterations).toBe(4);
+	});
+
+	test('logical tool failures do not count toward the minimum', async () => {
+		const { complete } = scripted(
+			asksForTool(toolCall('unknown', {})),
+			response({ role: 'assistant', content: 'premature' }),
+			asksForTool(toolCall('echo', { value: 'ok' })),
+			response({ role: 'assistant', content: 'final' })
+		);
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { echo },
+			complete,
+			minToolCalls: 1
+		});
+
+		expect(result.finalText).toBe('final');
+		expect(result.stopReason).toBe('stop');
+	});
+
 	test('a throwing tool aborts the run', async () => {
 		const { complete } = scripted(
 			asksForTool(toolCall('echo', {})),

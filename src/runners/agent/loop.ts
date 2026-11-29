@@ -11,7 +11,11 @@ import type {
 	LlamaChatCompletionsResponse,
 	LlamaChatMessage
 } from '@/lib/utils/inference/chat-completions-provider';
-import type { JsonObject, LlamaChatToolCall } from '@/lib/utils/inference/llama-completions';
+import type {
+	JsonObject,
+	JsonValue,
+	LlamaChatToolCall
+} from '@/lib/utils/inference/llama-completions';
 import { AGENT_TOOLS, type AgentTool, type ToolResult } from './tools';
 
 export type AgentCompleteFn = (
@@ -25,6 +29,8 @@ export interface AgentLoopOptions {
 	tools?: Record<string, AgentTool>;
 	systemPrompt?: string;
 	maxIterations?: number;
+	/** Minimum distinct, successfully executed tool calls before a final answer is accepted. */
+	minToolCalls?: number;
 	toolChoice?: 'auto' | 'required';
 	keepToolResults?: number;
 	signal?: AbortSignal;
@@ -106,12 +112,26 @@ function parseArguments(raw: string | undefined): JsonObject | null {
 	}
 }
 
+/** Order-independent serialization so reordered JSON keys count as one call. */
+function stableValue(value: JsonValue): string {
+	if (Array.isArray(value)) return `[${value.map(stableValue).join(',')}]`;
+	if (value && typeof value === 'object') {
+		return `{${Object.keys(value)
+			.sort()
+			.map((key) => `${JSON.stringify(key)}:${stableValue(value[key])}`)
+			.join(',')}}`;
+	}
+	return JSON.stringify(value) ?? 'null';
+}
+
 export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoopResult> {
 	const complete = options.complete ?? defaultComplete;
 	const tools = options.tools ?? AGENT_TOOLS;
 	const maxIterations = options.maxIterations ?? DEFAULT_MAX_ITERATIONS;
+	const minToolCalls = options.minToolCalls ?? 0;
 	const keepToolResults = options.keepToolResults ?? DEFAULT_KEEP_TOOL_RESULTS;
 	const systemPrompt = options.systemPrompt ?? AGENT_DEFAULT_SYSTEM_PROMPT;
+	const executedCallKeys = new Set<string>();
 
 	const history: LlamaChatMessage[] = [
 		...(systemPrompt ? [{ role: 'system' as const, content: systemPrompt }] : []),
@@ -179,6 +199,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 					};
 				} else {
 					result = await tool.execute(args);
+					executedCallKeys.add(`${name}:${stableValue(args)}`);
 				}
 
 				options.onToolCall?.(name, args, iteration);
@@ -192,6 +213,18 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 		const content = message.content;
 		lastContent = typeof content === 'string' ? content : '';
 		history.push(message);
+
+		if (executedCallKeys.size < minToolCalls) {
+			history.push({
+				role: 'user',
+				content:
+					`Respuesta prematura: llevas ${executedCallKeys.size} de ${minToolCalls} ` +
+					'llamadas mínimas a herramientas. Continúa buscando o leyendo con las ' +
+					'herramientas antes de responder.'
+			});
+			continue;
+		}
+
 		return {
 			finalText: lastContent,
 			messages: history,

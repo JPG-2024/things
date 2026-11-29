@@ -388,6 +388,7 @@
 					systemPrompt: '',
 					toolChoice: viewState.chatToolChoice,
 					maxIterations: viewState.chatAgentMaxIterations,
+					minToolCalls: viewState.chatAgentMinToolCalls,
 					signal: abortController.signal,
 					onToken: (token) => {
 						const parts = tagSplitter.feed(token);

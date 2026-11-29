@@ -347,6 +347,8 @@ class ViewState {
 	chatToolChoice = $state<'auto' | 'required'>('auto');
 	// Upper bound of tool-call iterations in one chat turn.
 	chatAgentMaxIterations = $state(8);
+	// Distinct, successful tool calls required before a final answer is accepted.
+	chatAgentMinToolCalls = $state(0);
 	// Whether the chat modal is open. Lives here (not in the layout) so any
 	// component can open the chat, not just the Space hotkey.
 	chatOpen = $state(false);
