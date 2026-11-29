@@ -5,6 +5,7 @@
 	import { fade } from 'svelte/transition';
 	import Icon from '@/components/Icon.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
+	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { getYouTubeThumbnailUrl } from '@/lib/utils/youtube';
 	import { isYouTubeEndedEvent, youTubeVideoId } from '@/lib/utils/youtube/helpers';
 	import { playerStore } from '@/stores/playerStore.svelte';
@@ -138,6 +139,29 @@
 				});
 			}
 		);
+	}
+
+	function goToArticle(): void {
+		const url = active?.url;
+		if (!url) return;
+
+		void urlRouter(url).catch((error: unknown) => {
+			errorStore.report(error, {
+				feature: 'ui',
+				userMessage: 'Failed to load the article'
+			});
+		});
+		void goto(`/youtube/${encodeURIComponent(url)}`)
+			.then(() => {
+				// ArticleLayout has its own player; avoid leaving two audio streams running.
+				//if (playerStore.active?.url === url) playerStore.close();
+			})
+			.catch((error: unknown) => {
+				errorStore.report(error, {
+					feature: 'ui',
+					userMessage: 'Failed to open the article page'
+				});
+			});
 	}
 
 	const SHUFFLE_MESSAGES = {
@@ -494,65 +518,93 @@
 	>
 		<!-- The iframe stays mounted while minimized so audio keeps playing;
 			it is only hidden via the `.frame-hidden` class. -->
-		<div
-			class="player-frame"
-			class:frame-hidden={minimized}
-			class:maximized
-			role="group"
-			onmouseenter={() => playerStore.hoverEnter()}
-			onmouseleave={() => playerStore.hoverLeave()}
-		>
-			{#if currentProfile}
-				<div class="player-profile">
-					{#if currentProfile.pictureSrc}
-						<ProfileThumb
-							src={currentProfile.pictureSrc}
-							alt={currentProfile.name ?? ''}
-							tooltip={currentProfile.name ?? 'View profile'}
-							tooltipProps={{ position: 'bottom' }}
-							ariaLabel={currentProfile.name ?? 'View profile'}
-							size={28}
-							onClick={goToProfile}
-						/>
-					{:else}
-						<button
-							type="button"
-							class="player-action player-profile-fallback"
-							onclick={goToProfile}
-							aria-label={currentProfile.name ?? 'View profile'}
-							title={currentProfile.name ?? 'View profile'}
-						>
-							<Icon name="User" size={14} color="white" />
-						</button>
-					{/if}
-				</div>
-			{/if}
-			<div class="player-actions">
+		<!-- Hover auto-resize is deliberately off here: the maximize button
+			controls the size. For the old behaviour, restore onmouseenter /
+			onmouseleave -> playerStore.hoverEnter() / hoverLeave(). -->
+		<div class="player-frame" class:frame-hidden={minimized} class:maximized>
+			<div class="player-controls">
 				<button
-					class="player-action"
-					onclick={() => playerStore.minimize()}
-					aria-label="Minimize video player"
-					title="Minimize video player"
-				>
-					−
-				</button>
-				<button
-					class="player-action"
+					type="button"
+					class="player-action player-maximize"
 					onclick={() => playerStore.togglePin()}
 					aria-label={pinned ? 'Restore video player size' : 'Maximize video player'}
 					title={pinned ? 'Restore video player size' : 'Maximize video player'}
 				>
-					<Icon name={pinned ? 'Minimize' : 'Maximize'} size={14} color="white" />
+					<Icon name={pinned ? 'Minimize2' : 'Maximize2'} size={14} color="white" />
+				</button>
+				{#if currentProfile}
+					<div class="player-profile">
+						{#if currentProfile.pictureSrc}
+							<ProfileThumb
+								src={currentProfile.pictureSrc}
+								alt={currentProfile.name ?? ''}
+								tooltip={currentProfile.name ?? 'View profile'}
+								tooltipProps={{ position: 'bottom' }}
+								ariaLabel={currentProfile.name ?? 'View profile'}
+								size={28}
+								onClick={goToProfile}
+							/>
+						{:else}
+							<button
+								type="button"
+								class="player-action player-profile-fallback"
+								onclick={goToProfile}
+								aria-label={currentProfile.name ?? 'View profile'}
+								title={currentProfile.name ?? 'View profile'}
+							>
+								<Icon name="User" size={14} color="white" />
+							</button>
+						{/if}
+					</div>
+				{/if}
+				<div class="player-actions">
+					<button
+						class="player-action"
+						onclick={() => playerStore.minimize()}
+						aria-label="Minimize video player"
+						title="Minimize video player"
+					>
+						−
+					</button>
+					<button
+						type="button"
+						class="player-action player-open-article"
+						onclick={goToArticle}
+						aria-label="Open article"
+						title="Open article"
+					>
+						<Icon name="FileText" size={14} color="white" />
+					</button>
+					<button
+						class="player-action"
+						onclick={() => playerStore.close()}
+						aria-label="Close video player"
+						title="Close video player"
+					>
+						×
+					</button>
+				</div>
+
+				<button
+					class="player-action player-shuffle"
+					onclick={() => void shuffle('category')}
+					disabled={shuffling}
+					aria-label="Play a random video from the same category"
+					title="Random video from same category (R)"
+				>
+					<Icon name="Shuffle" size={14} color="white" />
 				</button>
 				<button
-					class="player-action"
-					onclick={() => playerStore.close()}
-					aria-label="Close video player"
-					title="Close video player"
+					class="player-action player-profile-shuffle"
+					onclick={() => void shuffle('profile')}
+					disabled={shuffling}
+					aria-label="Play a random video from the same profile"
+					title="Random video from same profile (Shift+R)"
 				>
-					×
+					<Icon name="Shuffle" size={14} color="white" />
 				</button>
 			</div>
+
 			{#key active.videoId}
 				{#if embedSrc}
 					<iframe
@@ -575,24 +627,6 @@
 					></iframe>
 				{/if}
 			{/key}
-			<button
-				class="player-action player-shuffle"
-				onclick={() => void shuffle('category')}
-				disabled={shuffling}
-				aria-label="Play a random video from the same category"
-				title="Random video from same category (R)"
-			>
-				<Icon name="Shuffle" size={14} color="white" />
-			</button>
-			<button
-				class="player-action player-profile-shuffle"
-				onclick={() => void shuffle('profile')}
-				disabled={shuffling}
-				aria-label="Play a random video from the same profile"
-				title="Random video from same profile (Shift+R)"
-			>
-				<Icon name="Users" size={14} color="white" />
-			</button>
 		</div>
 
 		{#if minimized}
@@ -634,16 +668,15 @@
 		right: 0;
 		bottom: 0;
 		width: clamp(280px, 24vw, 400px);
-		aspect-ratio: 16 / 9;
-		overflow: hidden;
+		aspect-ratio: 16 / 9.2;
 		background: #000;
 		/* box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6); */
 		transition:
 			opacity 100ms ease,
 			width 320ms ease;
-		border: 3px solid var(--gray-500);
-		border-style: dashed;
-		border-radius: var(--radius-sm);
+		border-inline: 15px solid black;
+		/* border-style: dashed; */
+		border-radius: var(--radius-lg);
 	}
 
 	/* Enlarged mode: half the viewport width, height follows the aspect
@@ -672,20 +705,48 @@
 		pointer-events: none;
 	}
 
+	/* Controls fade in on hover; leaving waits 300ms before hiding so moving
+	 * between buttons or across the frame edge does not flicker them. The
+	 * layer itself never blocks the video — only its children are clickable. */
+	.player-controls {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
+		pointer-events: none;
+		opacity: 0;
+		visibility: hidden;
+		transition:
+			opacity 150ms ease 300ms,
+			visibility 0s 300ms;
+	}
+
+	.player-frame:hover .player-controls {
+		opacity: 1;
+		visibility: visible;
+		transition: opacity 500ms ease-in-out;
+	}
+
+	.player-controls > * {
+		pointer-events: auto;
+	}
+
 	.player-video {
 		position: absolute;
 		inset: 0;
 		width: 100%;
 		height: 100%;
-		border: none;
+		border: 2px solid black;
+		/* The frame no longer clips (the maximize button straddles the
+		border), so the iframe keeps its own inner-corner radius. */
+		border-radius: var(--radius-lg);
 	}
 
 	/* Top-left corner: the profile avatar opens its page. The ring keeps it
 	 * legible over both bright and dark video frames. */
 	.player-profile {
 		position: absolute;
-		top: 10%;
-		left: 5.8%;
+		bottom: -0.4rem;
+		left: -0.2rem;
 		z-index: 2;
 		display: flex;
 		justify-content: center;
@@ -693,18 +754,31 @@
 		width: 2rem;
 		height: 2rem;
 		border-radius: 50%;
-		background: rgb(50, 50, 50);
-		box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35);
+		background: var(--bg-color);
 	}
 
 	.player-profile-fallback {
 		background: transparent;
 	}
 
+	/* Corner-straddling maximize control: its center sits on the frame's
+	 * top-left corner (the -3px offsets the border), clear of the avatar. */
+	.player-maximize {
+		position: absolute;
+		top: -0.2rem;
+		left: -0.2rem;
+
+		z-index: 2;
+	}
+
+	.player-maximize:hover {
+		background: rgb(70, 70, 70);
+	}
+
 	.player-actions {
 		position: absolute;
-		top: 0.4rem;
-		right: 0.4rem;
+		top: -0.2rem;
+		right: -0.2rem;
 		z-index: 2;
 		display: flex;
 		gap: 0.25rem;
@@ -714,25 +788,27 @@
 		display: flex;
 		justify-content: center;
 		align-items: center;
-		width: 1.6rem;
-		height: 1.6rem;
+		width: 1.4rem;
+		height: 1.4rem;
 		padding: 0;
 		border: none;
+		border: 1px solid var(--bg-color);
 		border-radius: var(--radius-sm);
-		background: rgb(50, 50, 50);
+		background: black;
 		color: white;
 		font-size: 1rem;
 		font-weight: bold;
 		line-height: 1;
 		cursor: pointer;
-		transition:
-			background 0.12s ease,
-			opacity 0.12s ease;
 	}
 
 	.player-action:hover {
 		background: var(--bg-color);
 		opacity: 1;
+	}
+
+	.player-open-article:hover {
+		background: rgb(70, 70, 70);
 	}
 
 	/* The avatar fallback sits on a dark ring; keep its hover dark too so the
@@ -745,8 +821,8 @@
 	   icon never lands on a light `--bg-color` (the frame sits over video). */
 	.player-shuffle {
 		position: absolute;
-		right: 0.4rem;
-		bottom: 0.4rem;
+		right: -0.2rem;
+		bottom: -0.2rem;
 		z-index: 2;
 	}
 
@@ -763,8 +839,8 @@
 	 * visible together regardless of the video's brightness. */
 	.player-profile-shuffle {
 		position: absolute;
-		left: 0.4rem;
-		bottom: 0.4rem;
+		left: 2rem;
+		bottom: -0.2rem;
 		z-index: 2;
 	}
 
@@ -796,7 +872,8 @@
 		width: 100%;
 		height: 100%;
 		padding: 0;
-		border: none;
+		border: 3px solid var(--gray-500);
+		border-style: dashed;
 		background: transparent;
 		cursor: pointer;
 	}
