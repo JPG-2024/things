@@ -1,18 +1,24 @@
-<script lang="ts">
-	import { tick } from 'svelte';
-	import type { Snippet } from 'svelte';
-	import Label from './Label.component.svelte';
-
-	interface Option {
+<script module lang="ts">
+	export interface Option {
 		label: string;
 		value: string;
 		emoji?: string;
 		description?: string;
+		/** Extra search terms, not shown when the default row markup is used. */
+		searchText?: string;
+		/** Visible but not selectable (e.g. a voice missing from the checkpoint). */
+		disabled?: boolean;
 	}
+</script>
+
+<script lang="ts" generics="T extends Option">
+	import { tick } from 'svelte';
+	import type { Snippet } from 'svelte';
+	import Label from './Label.component.svelte';
 
 	interface Props {
 		id?: string;
-		options?: Option[];
+		options?: T[];
 		value?: string;
 		placeholder?: string;
 		disabled?: boolean;
@@ -23,10 +29,14 @@
 		createLabel?: (query: string) => string;
 		/** Capitalize option labels. Kept on by default for the category editor. */
 		capitalize?: boolean;
+		/** Custom row renderer; defaults to label + description when omitted. */
+		option?: Snippet<[T]>;
+		/** Let custom row descriptions wrap instead of being ellipsized. */
+		wrapDescriptions?: boolean;
 		trigger?: Snippet<[{ open: boolean }]>;
 		triggerTooltip?: string;
 		onChange?: (value: string) => void;
-		onSelect?: (option: Option) => void;
+		onSelect?: (option: T) => void;
 		onCreate?: (query: string) => void;
 	}
 
@@ -42,6 +52,8 @@
 		allowCreate = false,
 		createLabel = (query: string) => `Create "${query}"`,
 		capitalize = true,
+		option: optionTemplate,
+		wrapDescriptions = false,
 		trigger,
 		triggerTooltip,
 		onChange,
@@ -65,7 +77,8 @@
 		return options.filter((option) => {
 			return (
 				option.label.toLowerCase().includes(term) ||
-				option.description?.toLowerCase().includes(term)
+				option.description?.toLowerCase().includes(term) ||
+				option.searchText?.toLowerCase().includes(term)
 			);
 		});
 	});
@@ -78,6 +91,11 @@
 	});
 
 	const rowCount = $derived(filteredOptions.length + (canCreate ? 1 : 0));
+	/** Rows the keyboard can land on; create-option lives just past the options. */
+	const navigableIndexes = $derived([
+		...filteredOptions.flatMap((option, i) => (option.disabled ? [] : [i])),
+		...(canCreate ? [filteredOptions.length] : [])
+	]);
 
 	/** Edges of the nearest scrollable ancestor (e.g. a modal's scroll area). */
 	function getScrollBounds(): { top: number; bottom: number } {
@@ -111,14 +129,15 @@
 			return;
 		}
 		query = '';
-		highlightIndex = 0;
+		highlightIndex = navigableIndexes[0] ?? 0;
 		open = true;
 		await tick();
 		placePanel();
 		searchEl?.focus();
 	}
 
-	function select(option: Option) {
+	function select(option: T) {
+		if (option.disabled) return;
 		value = option.value;
 		open = false;
 		triggerEl?.focus();
@@ -135,12 +154,21 @@
 
 	function activateHighlighted() {
 		if (highlightIndex < filteredOptions.length) {
-			select(filteredOptions[highlightIndex]);
+			const option = filteredOptions[highlightIndex];
+			if (option && !option.disabled) select(option);
 			return;
 		}
 		if (canCreate) {
 			createFromQuery();
 		}
+	}
+
+	function moveHighlight(step: number) {
+		if (navigableIndexes.length === 0) return;
+		const position = navigableIndexes.indexOf(highlightIndex);
+		const next =
+			position === -1 ? 0 : (position + step + navigableIndexes.length) % navigableIndexes.length;
+		highlightIndex = navigableIndexes[next];
 	}
 
 	function handleClickOutside(event: MouseEvent) {
@@ -161,15 +189,11 @@
 				break;
 			case 'ArrowDown':
 				event.preventDefault();
-				if (rowCount > 0) {
-					highlightIndex = (highlightIndex + 1) % rowCount;
-				}
+				moveHighlight(1);
 				break;
 			case 'ArrowUp':
 				event.preventDefault();
-				if (rowCount > 0) {
-					highlightIndex = (highlightIndex - 1 + rowCount) % rowCount;
-				}
+				moveHighlight(-1);
 				break;
 			case 'Enter':
 				event.preventDefault();
@@ -179,7 +203,7 @@
 	}
 
 	function handleInput() {
-		highlightIndex = 0;
+		highlightIndex = navigableIndexes[0] ?? 0;
 	}
 </script>
 
@@ -224,26 +248,40 @@
 					oninput={handleInput}
 					onkeydown={handleSearchKeydown}
 				/>
-				<div class="options" class:capitalize role="listbox">
+				<div
+					class="options"
+					class:capitalize
+					class:wrap-descriptions={wrapDescriptions}
+					role="listbox"
+				>
 					{#each filteredOptions as option, i (option.value)}
 						<button
 							type="button"
 							class="option"
 							class:selected={option.value === value}
 							class:highlighted={i === highlightIndex}
+							class:unavailable={option.disabled}
 							role="option"
 							aria-selected={option.value === value}
+							aria-disabled={option.disabled || undefined}
+							disabled={option.disabled}
 							onclick={() => select(option)}
-							onmouseenter={() => (highlightIndex = i)}
+							onmouseenter={() => {
+								if (!option.disabled) highlightIndex = i;
+							}}
 						>
-							<span class="option-main">
-								{#if option.emoji}
-									<span class="option-emoji" aria-hidden="true">{option.emoji}</span>
+							{#if optionTemplate}
+								{@render optionTemplate(option)}
+							{:else}
+								<span class="option-main">
+									{#if option.emoji}
+										<span class="option-emoji" aria-hidden="true">{option.emoji}</span>
+									{/if}
+									<span class="option-label">{option.label}</span>
+								</span>
+								{#if option.description}
+									<span class="option-description">{option.description}</span>
 								{/if}
-								<span class="option-label">{option.label}</span>
-							</span>
-							{#if option.description}
-								<span class="option-description">{option.description}</span>
 							{/if}
 						</button>
 					{/each}
@@ -422,6 +460,14 @@
 		color: black;
 	}
 
+	.option.unavailable,
+	.option.unavailable:hover {
+		background: transparent;
+		color: white;
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+
 	.option.selected {
 		border-left: 6px solid var(--primary-color);
 	}
@@ -453,6 +499,11 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.options.wrap-descriptions .option-description {
+		white-space: normal;
+		line-height: 1.35;
 	}
 
 	.create-option .option-label {

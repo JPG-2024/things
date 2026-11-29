@@ -18,6 +18,7 @@
 	import Modal from '@/components/Modal.svelte';
 	import Button from '@/components/inputs/Button.component.svelte';
 	import SearchDropdown from '@/components/inputs/SearchDropdown.component.svelte';
+	import PhononVoiceDropdown from '@/components/inputs/PhononVoiceDropdown.svelte';
 	import Input from '@/components/inputs/Input.component.svelte';
 	import TextField from '@/components/inputs/fields/TextField.component.svelte';
 	import LoadingLine from '@/components/LoadingLine.svelte';
@@ -677,13 +678,7 @@
 								No registered voices in this checkpoint; synthesis runs unconditioned.
 							</p>
 						{:else}
-							<SearchDropdown
-								capitalize={false}
-								label="Voice"
-								options={[
-									{ label: 'Default', value: '' },
-									...ttsState.phononVoices.map((v) => ({ label: v, value: v }))
-								]}
+							<PhononVoiceDropdown
 								value={ttsState.config.phononVoice}
 								onChange={(v) => (ttsState.config.phononVoice = v)}
 							/>
