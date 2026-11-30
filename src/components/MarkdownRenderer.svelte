@@ -1,6 +1,20 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import MarkdownIt from 'markdown-it';
+	import hljs from 'highlight.js/lib/core';
+	import javascript from 'highlight.js/lib/languages/javascript';
+	import typescript from 'highlight.js/lib/languages/typescript';
+	import python from 'highlight.js/lib/languages/python';
+	import rust from 'highlight.js/lib/languages/rust';
+	import bash from 'highlight.js/lib/languages/bash';
+	import json from 'highlight.js/lib/languages/json';
+	import xml from 'highlight.js/lib/languages/xml';
+	import css from 'highlight.js/lib/languages/css';
+	import sql from 'highlight.js/lib/languages/sql';
+	import yaml from 'highlight.js/lib/languages/yaml';
+	import markdown from 'highlight.js/lib/languages/markdown';
+	import go from 'highlight.js/lib/languages/go';
+	import cpp from 'highlight.js/lib/languages/cpp';
 	import { ttsState } from '@/stores/ttsStore.svelte';
 	import { viewState } from '@/stores/viewStore.svelte';
 	import { loadingStore } from '@/stores/loadingStore.svelte';
@@ -9,6 +23,24 @@
 	import { translateMarkdown } from '@/lib/utils/inference/translation';
 	import Icon from './Icon.svelte';
 	import SearchDropdown from './inputs/SearchDropdown.component.svelte';
+
+	for (const [name, grammar] of Object.entries({
+		javascript,
+		typescript,
+		python,
+		rust,
+		bash,
+		json,
+		xml,
+		css,
+		sql,
+		yaml,
+		markdown,
+		go,
+		cpp
+	})) {
+		hljs.registerLanguage(name, grammar);
+	}
 
 	interface Props {
 		content?: string | null;
@@ -64,7 +96,22 @@
 		html: false,
 		linkify: true,
 		typographer: true,
-		breaks: true
+		breaks: true,
+		highlight(str: string, lang: string): string {
+			if (lang && hljs.getLanguage(lang)) {
+				try {
+					return `<pre><code class="hljs language-${lang}">${
+						hljs.highlight(str, {
+							language: lang,
+							ignoreIllegals: true
+						}).value
+					}</code></pre>`;
+				} catch {
+					// fall through to escaped plain text
+				}
+			}
+			return `<pre><code class="hljs">${md.utils.escapeHtml(str)}</code></pre>`;
+		}
 	});
 
 	function preprocessContent(text: string): string {
@@ -252,6 +299,12 @@
 		 * fallback. Inner rules that carry their own size use `em` so they
 		 * scale with the container. */
 		font-size: var(--markdown-font-size, 0.8rem);
+
+		--hljs-string: #a5d6a7;
+		--hljs-number: #f0c674;
+		--hljs-title: #82aaff;
+		--hljs-attr: #e6b450;
+		--hljs-built-in: #66d9ef;
 	}
 
 	.markdown-container :global(thead th) {
@@ -314,6 +367,7 @@
 		padding: 0.6rem 1rem;
 		overflow-x: auto;
 		border-style: dashed;
+		background-color: #121212;
 	}
 
 	.markdown-container :global(hr) {
@@ -333,6 +387,84 @@
 		word-wrap: break-word;
 		overflow-wrap: break-word;
 		font-size: 1.2em;
+	}
+
+	/* The inline-code rule above paints every code element with the primary
+	 * color; highlighted blocks need the token colors below instead. */
+	.markdown-container :global(pre code.hljs) {
+		color: var(--gray-200);
+		font-weight: bold;
+		font-family: var(--font-secondary);
+		font-size: 0.8rem;
+	}
+
+	/* Token palette for highlight.js. Tokens are injected via {@html}, so the
+	 * classes need :global(); the custom properties keep the hex colors local
+	 * to this component instead of growing the app-wide theme. */
+	.markdown-container :global(.hljs-keyword),
+	.markdown-container :global(.hljs-selector-tag),
+	.markdown-container :global(.hljs-literal),
+	.markdown-container :global(.hljs-section),
+	.markdown-container :global(.hljs-doctag),
+	.markdown-container :global(.hljs-type),
+	.markdown-container :global(.hljs-name),
+	.markdown-container :global(.hljs-strong) {
+		color: var(--primary-color);
+		font-weight: bold;
+	}
+
+	.markdown-container :global(.hljs-literal) {
+		color: rgb(255, 161, 161);
+	}
+
+	.markdown-container :global(.hljs-string),
+	.markdown-container :global(.hljs-regexp),
+	.markdown-container :global(.hljs-addition) {
+		color: var(--hljs-string);
+	}
+
+	.markdown-container :global(.hljs-number),
+	.markdown-container :global(.hljs-symbol),
+	.markdown-container :global(.hljs-bullet),
+	.markdown-container :global(.hljs-meta) {
+		color: var(--hljs-number);
+	}
+
+	.markdown-container :global(.hljs-comment),
+	.markdown-container :global(.hljs-quote),
+	.markdown-container :global(.hljs-deletion) {
+		color: var(--gray-500);
+		font-style: italic;
+	}
+
+	.markdown-container :global(.hljs-comment) {
+		color: rgb(254, 255, 183);
+		border-radius: var(--radius-sm);
+		font-weight: normal;
+		font-size: 0.7rem;
+	}
+
+	.markdown-container :global(.hljs-title),
+	.markdown-container :global(.hljs-title.function_),
+	.markdown-container :global(.hljs-title.class_) {
+		color: var(--hljs-title);
+	}
+
+	.markdown-container :global(.hljs-attr),
+	.markdown-container :global(.hljs-attribute),
+	.markdown-container :global(.hljs-variable),
+	.markdown-container :global(.hljs-template-variable),
+	.markdown-container :global(.hljs-property) {
+		color: var(--bg-color);
+	}
+
+	.markdown-container :global(.hljs-subst) {
+		color: white;
+	}
+
+	.markdown-container :global(.hljs-built_in),
+	.markdown-container :global(.hljs-builtin-name) {
+		color: var(--hljs-built-in);
 	}
 
 	.markdown-container :global(a) {
