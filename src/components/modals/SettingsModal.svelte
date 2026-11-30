@@ -6,6 +6,7 @@
 	import Button from '@/components/inputs/Button.component.svelte';
 	import Tabs from '@/components/Tabs.svelte';
 	import type { AiProvider } from '@/stores/viewStore.svelte';
+	import { CHAT_REASONING_EFFORT_OPTIONS, isChatReasoningEffort } from '@/stores/viewStore.svelte';
 	import CheckboxField from '@/components/inputs/fields/CheckboxField.component.svelte';
 	import SearchDropdownField from '@/components/inputs/fields/SearchDropdownField.component.svelte';
 	import FieldsRow from '@/components/inputs/fields/FieldsRow.component.svelte';
@@ -710,6 +711,28 @@
 				checked={viewState.chatToolChoice === 'required'}
 				onChange={(checked) => (viewState.chatToolChoice = checked ? 'required' : 'auto')}
 			/>
+			<FieldsRow columns={2}>
+				<SearchDropdownField
+					label="Agent loop reasoning"
+					capitalize={false}
+					tooltip="Reasoning effort for the tool-deciding calls. The final conclusion uses the chat header's reasoning setting."
+					value={viewState.chatAgentIterationEffort}
+					options={CHAT_REASONING_EFFORT_OPTIONS}
+					onChange={(value) => {
+						if (isChatReasoningEffort(value)) viewState.chatAgentIterationEffort = value;
+					}}
+				/>
+				<SearchDropdownField
+					label="Brief reasoning"
+					capitalize={false}
+					tooltip="Reasoning effort for the short per-article answers. Their thinking is shown in the article card."
+					value={viewState.chatAgentBriefEffort}
+					options={CHAT_REASONING_EFFORT_OPTIONS}
+					onChange={(value) => {
+						if (isChatReasoningEffort(value)) viewState.chatAgentBriefEffort = value;
+					}}
+				/>
+			</FieldsRow>
 			<FieldsRow columns={2}>
 				<NumberField
 					label="Max agent iterations"

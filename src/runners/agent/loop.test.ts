@@ -7,7 +7,7 @@ import type {
 	LlamaChatToolCall
 } from '@/lib/utils/inference/llama-completions';
 import { runAgentLoop, type AgentCompleteFn } from './loop';
-import type { AgentTool } from './tools';
+import type { AgentSource, AgentTool } from './tools';
 
 function response(
 	message: LlamaChatMessage,
@@ -41,6 +41,13 @@ function fakeTool(name: string, run: (args: JsonObject) => string | Promise<stri
 	return {
 		schema: { type: 'function', function: { name, parameters: { type: 'object' } } },
 		execute: async (args) => ({ ok: true, text: await run(args) })
+	};
+}
+
+function sourcedTool(name: string, sources: AgentSource[]): AgentTool {
+	return {
+		schema: { type: 'function', function: { name, parameters: { type: 'object' } } },
+		execute: async () => ({ ok: true, text: `used ${sources[0]?.url ?? 'none'}`, sources })
 	};
 }
 
@@ -253,6 +260,209 @@ describe('runAgentLoop', () => {
 		});
 
 		expect(result.finalText).toBe('final');
+		expect(result.stopReason).toBe('stop');
+	});
+
+	test('accumulates tool sources deduplicated by url', async () => {
+		const first: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		const second: AgentSource = { url: 'https://b', title: 'B', snippet: 'snippet b' };
+		const tools = {
+			search: sourcedTool('search', [first, second]),
+			read: sourcedTool('read', [first])
+		};
+		const { complete } = scripted(
+			asksForTool(toolCall('search', {})),
+			asksForTool(toolCall('read', { url: 'https://a' })),
+			response({ role: 'assistant', content: 'brief sobre A' }),
+			response({ role: 'assistant', content: 'done' })
+		);
+		const seen: AgentSource[] = [];
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools,
+			complete,
+			onSource: (source) => seen.push(source)
+		});
+
+		expect(result.articles).toEqual([
+			{ ...first, brief: 'brief sobre A', reasoning: 'thought' },
+			{ ...second, brief: null }
+		]);
+		expect(seen).toEqual([first, second]);
+	});
+
+	test('generates a brief only for the article that was read', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		const { complete, requests } = scripted(
+			asksForTool(toolCall('read', { url: 'https://a' })),
+			response({ role: 'assistant', content: 'brief sobre A' }),
+			response({ role: 'assistant', content: 'loop answer' }),
+			response({ role: 'assistant', content: 'conclusion [1]' })
+		);
+		const briefs: string[] = [];
+		const conclusionTokens: string[] = [];
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { read: sourcedTool('read', [source]) },
+			complete,
+			conclude: true,
+			onArticleBrief: (article) => briefs.push(article.brief ?? ''),
+			onConclusionToken: (token) => conclusionTokens.push(token)
+		});
+
+		expect(briefs).toEqual(['brief sobre A']);
+		expect(result.articles[0].brief).toBe('brief sobre A');
+		// The brief call asks about a single article and does not stream.
+		expect(String(requests[1].messages[0].content)).toContain('único artículo');
+		expect(String(requests[1].messages[1].content)).toContain('URL: https://a');
+		expect(String(requests[3].messages[1].content)).toContain('brief sobre A');
+		expect(conclusionTokens).toEqual(['token']);
+		expect(result.finalText).toBe('conclusion [1]');
+	});
+
+	test('honors a different reasoning effort for iterations, briefs and the conclusion', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		const { complete, requests } = scripted(
+			asksForTool(toolCall('read', { url: 'https://a' })),
+			response({ role: 'assistant', content: 'brief' }),
+			response({ role: 'assistant', content: 'loop answer' }),
+			response({ role: 'assistant', content: 'conclusion' })
+		);
+
+		await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { read: sourcedTool('read', [source]) },
+			complete,
+			conclude: true,
+			iterationReasoningEffort: 'low',
+			briefReasoningEffort: 'medium',
+			conclusionReasoningEffort: 'high'
+		});
+
+		expect(requests[0].reasoning_effort).toBe('low');
+		expect(requests[1].reasoning_effort).toBe('medium');
+		expect(requests[2].reasoning_effort).toBe('low');
+		expect(requests[3].reasoning_effort).toBe('high');
+	});
+
+	test('streams brief reasoning and keeps it on the article', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		let calls = 0;
+		const chunk = {
+			id: 'chunk',
+			object: 'chat.completion.chunk' as const,
+			created: 0,
+			model: 'test',
+			choices: []
+		};
+		const complete: AgentCompleteFn = async (_request, options) => {
+			calls++;
+			if (calls === 1) return asksForTool(toolCall('read', { url: 'https://a' }));
+			if (calls === 2) {
+				options?.onReasoningToken?.('pensamiento', chunk);
+				return response({ role: 'assistant', content: 'brief' });
+			}
+			return response({ role: 'assistant', content: 'done' });
+		};
+		const seen: Array<[string, string]> = [];
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { read: sourcedTool('read', [source]) },
+			complete,
+			onBriefReasoning: (url, token) => seen.push([url, token])
+		});
+
+		expect(seen).toEqual([['https://a', 'pensamiento']]);
+		expect(result.articles[0].reasoning).toBe('pensamiento');
+	});
+
+	test('search sources do not generate briefs', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		const { complete } = scripted(
+			asksForTool(toolCall('search', { patterns: ['a'] })),
+			response({ role: 'assistant', content: 'done' })
+		);
+		let briefCalls = 0;
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { search: sourcedTool('search', [source]) },
+			complete,
+			onArticleBrief: () => briefCalls++
+		});
+
+		expect(briefCalls).toBe(0);
+		expect(result.articles[0].brief).toBeNull();
+	});
+
+	test('a context-size rejection of a brief falls back to its snippet', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		let calls = 0;
+		const complete: AgentCompleteFn = async () => {
+			calls++;
+			if (calls === 1) return asksForTool(toolCall('read', { url: 'https://a' }));
+			if (calls === 2) {
+				throw new Error('exceed_context_size_error: prompt exceeds the available context size');
+			}
+			return response({ role: 'assistant', content: 'done' });
+		};
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { read: sourcedTool('read', [source]) },
+			complete
+		});
+
+		expect(result.articles[0].brief).toBeNull();
+		expect(result.stopReason).toBe('stop');
+	});
+
+	test('concludes from the numbered sources and streams that conclusion', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'Article A', snippet: 'snippet a' };
+		const { complete, requests } = scripted(
+			asksForTool(toolCall('search', {})),
+			response({ role: 'assistant', content: 'loop answer' }),
+			response({ role: 'assistant', content: 'conclusion [1]' })
+		);
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { search: sourcedTool('search', [source]) },
+			complete,
+			conclude: true
+		});
+
+		expect(result.finalText).toBe('conclusion [1]');
+		expect(result.articles).toEqual([{ ...source, brief: null }]);
+		const conclusion = requests[2];
+		expect(String(conclusion.messages[0].content)).toContain('conclusión');
+		expect(String(conclusion.messages[1].content)).toContain('[1] https://a — Article A');
+		expect(String(conclusion.messages[1].content)).toContain('snippet a');
+		expect(String(conclusion.messages[1].content)).toContain('Pregunta: question?');
+		expect(result.messages.at(-1)).toEqual({ role: 'assistant', content: 'conclusion [1]' });
+	});
+
+	test('a context-size rejection of the conclusion falls back to the loop answer', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'Article A', snippet: 'snippet a' };
+		let calls = 0;
+		const complete: AgentCompleteFn = async () => {
+			calls++;
+			if (calls === 1) return asksForTool(toolCall('search', {}));
+			if (calls === 2) return response({ role: 'assistant', content: 'loop answer' });
+			throw new Error('exceed_context_size_error: prompt exceeds the available context size');
+		};
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { search: sourcedTool('search', [source]) },
+			complete,
+			conclude: true
+		});
+
+		expect(result.finalText).toBe('loop answer');
 		expect(result.stopReason).toBe('stop');
 	});
 

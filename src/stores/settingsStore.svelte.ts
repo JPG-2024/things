@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { LazyStore } from '@tauri-apps/plugin-store';
-import { viewState } from '@/stores/viewStore.svelte';
+import { isChatReasoningEffort, viewState } from '@/stores/viewStore.svelte';
 import { playerStore } from '@/stores/playerStore.svelte';
 import { scrapStore } from '@/stores/scrapStore.svelte';
 import { ttsState, type TTSConfig } from '@/stores/ttsStore.svelte';
@@ -125,6 +125,8 @@ function serializeView() {
 		chatToolChoice: viewState.chatToolChoice,
 		chatAgentMaxIterations: viewState.chatAgentMaxIterations,
 		chatAgentMinToolCalls: viewState.chatAgentMinToolCalls,
+		chatAgentIterationEffort: viewState.chatAgentIterationEffort,
+		chatAgentBriefEffort: viewState.chatAgentBriefEffort,
 		conversationSystemPrompt: viewState.conversationSystemPrompt,
 		conversationExtraUserPrompt: viewState.conversationExtraUserPrompt,
 		conversationTemperature: viewState.conversationTemperature,
@@ -281,6 +283,12 @@ function applyView(raw: unknown): void {
 	}
 	if (typeof raw.chatAgentMinToolCalls === 'number') {
 		viewState.chatAgentMinToolCalls = clamp(Math.trunc(raw.chatAgentMinToolCalls), 0, 10);
+	}
+	if (isChatReasoningEffort(raw.chatAgentIterationEffort)) {
+		viewState.chatAgentIterationEffort = raw.chatAgentIterationEffort;
+	}
+	if (isChatReasoningEffort(raw.chatAgentBriefEffort)) {
+		viewState.chatAgentBriefEffort = raw.chatAgentBriefEffort;
 	}
 	if (typeof raw.conversationSystemPrompt === 'string') {
 		viewState.conversationSystemPrompt = raw.conversationSystemPrompt;

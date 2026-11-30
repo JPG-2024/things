@@ -52,7 +52,8 @@ function fakeDeps(
 			calls.push({ pattern, contextChars });
 			return matches[pattern] ?? [];
 		},
-		readRawContent: async () => body
+		readRawContent: async () => body,
+		readArticle: async () => ({ title: 'Fake title' })
 	};
 }
 
@@ -81,7 +82,8 @@ describe('createAgentTools', () => {
 				searched = true;
 				return [];
 			},
-			readRawContent: async () => null
+			readRawContent: async () => null,
+			readArticle: async () => null
 		});
 
 		const result = await tools.search_raw_content.execute({ patterns: 'nvidia' });
@@ -112,6 +114,20 @@ describe('createAgentTools', () => {
 		expect(result.text).toContain('«first hit»');
 		expect(result.text).not.toContain('«second hit»');
 		expect(result.text.indexOf('https://b')).toBeLessThan(result.text.indexOf('https://a'));
+		expect(result.sources).toEqual([
+			{
+				url: 'https://b',
+				title: 'Article 300',
+				snippet: 'before «needle» after',
+				profileId: null
+			},
+			{
+				url: 'https://a',
+				title: 'Article 100',
+				snippet: 'before «first hit» after',
+				profileId: null
+			}
+		]);
 	});
 
 	test('caps at 15 results but reports the real total', async () => {
@@ -152,6 +168,58 @@ describe('createAgentTools', () => {
 		expect(Array.from(snippet).length).toBeLessThanOrEqual(302);
 	});
 
+	test('require: all intersects patterns and shows each per-pattern snippet', async () => {
+		const tools = createAgentTools(
+			fakeDeps({
+				alpha: [match('https://a', 300), match('https://b', 200)],
+				beta: [match('https://b', 200), match('https://c', 100)]
+			})
+		);
+
+		const result = await tools.search_raw_content.execute({
+			patterns: ['alpha', 'beta'],
+			require: 'all'
+		});
+
+		expect(result.text).toContain(
+			'1 artículos contienen todos los patrones (de 4 coincidencias por patrón).'
+		);
+		expect(result.text).toContain('- https://b');
+		expect(result.text).not.toContain('- https://a');
+		expect(result.text).not.toContain('- https://c');
+		expect(result.text).toContain('  "alpha": before «needle» after');
+		expect(result.text).toContain('  "beta": before «needle» after');
+		expect(result.sources?.map((source) => source.url)).toEqual(['https://b']);
+	});
+
+	test('an invalid require value is a logical result with the expected schema', async () => {
+		let searched = false;
+		const tools = createAgentTools({
+			searchRawContent: async () => {
+				searched = true;
+				return [];
+			},
+			readRawContent: async () => null,
+			readArticle: async () => null
+		});
+
+		const result = await tools.search_raw_content.execute({
+			patterns: ['alpha'],
+			require: 'maybe'
+		});
+
+		expect(result.text).toContain('require debe ser "any" o "all"');
+		expect(result.text).toContain('"require"');
+		expect(searched).toBe(false);
+	});
+
+	test('the tool description teaches how to combine two words', () => {
+		const tools = createAgentTools(fakeDeps({}));
+		const description = tools.search_raw_content.schema.function.description ?? '';
+		expect(description).toContain('require: "all"');
+		expect(description).toContain('dos conceptos');
+	});
+
 	test('read_raw_content reports a missing body and truncates a long one', async () => {
 		const missing = createAgentTools(fakeDeps({}, null));
 		expect((await missing.read_raw_content.execute({ url: 'https://a' })).text).toContain(
@@ -161,7 +229,15 @@ describe('createAgentTools', () => {
 		const long = createAgentTools(fakeDeps({}, 'x'.repeat(12_500)));
 		const result = await long.read_raw_content.execute({ url: 'https://a' });
 		expect(result.text).toContain('[…truncado: 12500 chars;');
-		expect(result.text.startsWith('x'.repeat(12_000))).toBe(true);
+		expect(result.text).toContain(`Fuente: https://a — Fake title\n${'x'.repeat(12_000)}`);
+		expect(result.sources).toEqual([
+			{
+				url: 'https://a',
+				title: 'Fake title',
+				snippet: 'x'.repeat(300),
+				profileId: null
+			}
+		]);
 	});
 
 	test('a failing search propagates as infrastructure failure', async () => {
@@ -169,7 +245,8 @@ describe('createAgentTools', () => {
 			searchRawContent: async () => {
 				throw new Error('invoke failed');
 			},
-			readRawContent: async () => null
+			readRawContent: async () => null,
+			readArticle: async () => null
 		});
 
 		expect(tools.search_raw_content.execute({ patterns: ['needle'] })).rejects.toThrow(

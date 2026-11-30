@@ -9,7 +9,11 @@
 	import ToggleIcon from '@/components/ToggleIcon.svelte';
 	import SimilarEmbeddingsComponent from '@/components/Tasks/SimilarEmbeddingsComponent.svelte';
 	import { ttsState } from '@/stores/ttsStore.svelte';
-	import { viewState, resolveConversationSystemPrompt } from '@/stores/viewStore.svelte';
+	import {
+		viewState,
+		resolveConversationSystemPrompt,
+		CHAT_REASONING_EFFORT_OPTIONS
+	} from '@/stores/viewStore.svelte';
 	import { ensureAudioContext } from '@/lib/audioContextManager';
 	import {
 		chatCompletions,
@@ -24,16 +28,10 @@
 	import ConversationSettingsModal from '@/components/modals/ConversationSettingsModal.svelte';
 	import type { ChatReasoningEffort } from '@/stores/viewStore.svelte';
 	import { createReasoningTagSplitter, splitThoughtTags } from '@/lib/utils/reasoningTags';
-	import { runAgentLoop } from '@/runners/agent/loop';
+	import { runAgentLoop, type AgentArticle } from '@/runners/agent/loop';
 	import ChatAgentSteps from '@/components/ChatAgentSteps.component.svelte';
+	import ChatArticleBriefs from '@/components/ChatArticleBriefs.component.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
-
-	const REASONING_EFFORTS = [
-		{ value: 'none', label: 'None' },
-		{ value: 'low', label: 'Low' },
-		{ value: 'medium', label: 'Medium' },
-		{ value: 'high', label: 'High' }
-	] as const satisfies ReadonlyArray<{ value: ChatReasoningEffort; label: string }>;
 
 	let { onExit }: { onExit: () => void } = $props();
 
@@ -55,6 +53,7 @@
 		/** Scope label when a scoped retrieval came back empty, for the hint. */
 		scopeMiss?: string;
 		steps?: AgentStep[];
+		articleBriefs?: AgentArticle[];
 	}
 
 	let userPrompt = $state<string>('');
@@ -62,6 +61,8 @@
 	let streamedText = $state('');
 	let streamedReasoning = $state('');
 	let streamedSteps = $state<AgentStep[]>([]);
+	let streamedArticles = $state<AgentArticle[]>([]);
+	let streamedBriefReasoning = $state<Record<string, string>>({});
 	let streaming = $state(false);
 	let searching = $state(false);
 	let error = $state<string | null>(null);
@@ -111,6 +112,19 @@
 
 	function toggleAgent() {
 		viewState.chatAgentEnabled = !viewState.chatAgentEnabled;
+	}
+
+	function upsertArticle(article: AgentArticle): void {
+		const index = streamedArticles.findIndex((a) => a.url === article.url);
+		if (index === -1) streamedArticles.push(article);
+		else streamedArticles[index] = article;
+	}
+
+	function committedArticles(): AgentArticle[] {
+		return streamedArticles.map((article) => ({
+			...article,
+			reasoning: streamedBriefReasoning[article.url] || article.reasoning
+		}));
 	}
 
 	function pushToolStep(name: string, args: Record<string, unknown>) {
@@ -277,6 +291,8 @@
 		streamedText = '';
 		streamedReasoning = '';
 		streamedSteps = [];
+		streamedArticles = [];
+		streamedBriefReasoning = {};
 		windowStatus = null;
 		activeAssistantId = assistantId;
 		streaming = true;
@@ -389,20 +405,33 @@
 					toolChoice: viewState.chatToolChoice,
 					maxIterations: viewState.chatAgentMaxIterations,
 					minToolCalls: viewState.chatAgentMinToolCalls,
+					iterationReasoningEffort: viewState.chatAgentIterationEffort,
+					briefReasoningEffort: viewState.chatAgentBriefEffort,
+					conclusionReasoningEffort: viewState.chatReasoningEffort,
+					conclude: true,
 					signal: abortController.signal,
-					onToken: (token) => {
+					onConclusionToken: (token) => {
 						const parts = tagSplitter.feed(token);
 						if (parts.reasoning) streamedReasoning += parts.reasoning;
 						if (parts.content) streamedText += parts.content;
 						void scrollToBottom();
 					},
-					onReasoningToken: (token) => {
+					onConclusionReasoningToken: (token) => {
 						sawReasoningContent = true;
 						streamedReasoning += token;
 						void scrollToBottom();
 					},
 					onToolCall: (name, args) => pushToolStep(name, args),
-					onToolResult: (name, text) => finishToolStep(name, text)
+					onToolResult: (name, text) => finishToolStep(name, text),
+					onSource: (source) => {
+						if (!streamedArticles.some((a) => a.url === source.url)) {
+							upsertArticle({ ...source, brief: null });
+						}
+					},
+					onArticleBrief: (article) => upsertArticle(article),
+					onBriefReasoning: (url, token) => {
+						streamedBriefReasoning[url] = (streamedBriefReasoning[url] ?? '') + token;
+					}
 				});
 
 				// A provider that answered without streaming still has its text here.
@@ -415,7 +444,8 @@
 						content: streamedText,
 						reasoning: streamedReasoning,
 						done: true,
-						steps: streamedSteps
+						steps: streamedSteps,
+						articleBriefs: committedArticles()
 					};
 					if (viewState.autoSpeechEnabled && streamedText.trim()) {
 						void ensureAudioContext();
@@ -474,7 +504,8 @@
 						content: streamedText,
 						reasoning: streamedReasoning,
 						done: true,
-						steps: streamedSteps
+						steps: streamedSteps,
+						articleBriefs: committedArticles()
 					};
 				}
 				return;
@@ -482,7 +513,12 @@
 			error = err instanceof Error ? err.message : 'Unknown error occurred';
 			const idx = messages.findIndex((m) => m.id === assistantId);
 			if (idx !== -1) {
-				messages[idx] = { ...messages[idx], done: true, steps: streamedSteps };
+				messages[idx] = {
+					...messages[idx],
+					done: true,
+					steps: streamedSteps,
+					articleBriefs: committedArticles()
+				};
 			}
 		} finally {
 			streaming = false;
@@ -513,6 +549,8 @@
 		streamedText = '';
 		streamedReasoning = '';
 		streamedSteps = [];
+		streamedArticles = [];
+		streamedBriefReasoning = {};
 		streaming = false;
 		searching = false;
 		reasoningMenuOpen = false;
@@ -534,6 +572,8 @@
 		streamedText = '';
 		streamedReasoning = '';
 		streamedSteps = [];
+		streamedArticles = [];
+		streamedBriefReasoning = {};
 		streaming = false;
 		searching = false;
 		reasoningMenuOpen = false;
@@ -665,7 +705,7 @@
 							aria-label="Close reasoning menu"
 						></button>
 						<div class="chat-modal__reasoning-menu" role="menu">
-							{#each REASONING_EFFORTS as effort (effort.value)}
+							{#each CHAT_REASONING_EFFORT_OPTIONS as effort (effort.value)}
 								<button
 									type="button"
 									class="chat-modal__reasoning-item"
@@ -742,6 +782,12 @@
 							{#if streamedSteps.length > 0}
 								<ChatAgentSteps steps={streamedSteps} />
 							{/if}
+							{#if streamedArticles.length > 0}
+								<ChatArticleBriefs
+									articles={streamedArticles}
+									reasoningByArticle={streamedBriefReasoning}
+								/>
+							{/if}
 							{#if streamedReasoning}
 								<ReasoningPanel reasoning={streamedReasoning} {streaming} />
 							{/if}
@@ -757,6 +803,9 @@
 						<div class="chat-modal__assistant-content">
 							{#if msg.steps && msg.steps.length > 0}
 								<ChatAgentSteps steps={msg.steps} />
+							{/if}
+							{#if msg.articleBriefs && msg.articleBriefs.length > 0}
+								<ChatArticleBriefs articles={msg.articleBriefs} />
 							{/if}
 							{#if msg.reasoning}
 								<ReasoningPanel reasoning={msg.reasoning} />

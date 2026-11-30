@@ -107,10 +107,13 @@ The app runs **one linear pipeline per article**:
   overflows the context, climbed with `isContextSizeError`; see `src/lib/utils/questionWindows.ts`),
   `src/lib/utils/inference/translation.test.ts` (markdown translation: single request first,
   zero-overlap window ladder on context overflow, session cache; see `src/lib/utils/inference/translation.ts`),
-  `src/runners/agent/tools.test.ts` (pattern normalization, merge/dedup/cap, snippet and body
-  truncation; see `src/runners/agent/tools.ts`), `src/runners/agent/loop.test.ts` (tool-call loop,
-  iteration cap, AbortError/context overflow propagation, tool-result pruning and defensive
-  message copies; see `src/runners/agent/loop.ts`), `src/lib/utils/inference/toolCallDelta.test.ts`
+  `src/runners/agent/tools.test.ts` (pattern normalization, merge/dedup/cap, require-all
+  intersection, snippets, body truncation and structured sources; see `src/runners/agent/tools.ts`),
+  `src/runners/agent/loop.test.ts` (tool-call loop, iteration cap, min-tool-call nudges, source
+  aggregation, per-article briefs and brief reasoning, per-call reasoning efforts, conclusion
+  fallback, AbortError/context overflow propagation, tool-result pruning and defensive message
+  copies; see `src/runners/agent/loop.ts`),
+  `src/lib/utils/inference/toolCallDelta.test.ts`
   (streamed tool-call names survive deltas without a name; see `toolCallDelta.ts`)
 - Rust tests are unit tests embedded in their owning module via `#[cfg(test)] mod tests`.
 - Known Rust tests at time of writing (mostly in `src-tauri/src/web_store.rs`, `web_store::tests`):

@@ -8,9 +8,18 @@ import type { JsonObject, LlamaTool } from '@/lib/utils/inference/llama-completi
 import type { RawContentMatch } from '@/lib/utils/rawContent';
 import { readRawContent, searchRawContent } from '@/lib/utils/rawContent';
 
+/** A result tied to a concrete article by the tool, never inferred by the model. */
+export interface AgentSource {
+	url: string;
+	title: string | null;
+	snippet: string;
+	profileId?: string | null;
+}
+
 export interface ToolResult {
 	ok: true;
 	text: string;
+	sources?: AgentSource[];
 }
 
 export interface AgentTool {
@@ -21,6 +30,7 @@ export interface AgentTool {
 export interface AgentToolDeps {
 	searchRawContent(pattern: string, contextChars: number): Promise<RawContentMatch[]>;
 	readRawContent(url: string): Promise<string | null>;
+	readArticle(url: string): Promise<{ title: string | null; profileId?: string | null } | null>;
 }
 
 const SEARCH_CONTEXT_CHARS = 60;
@@ -87,7 +97,8 @@ function normalizePatterns(value: unknown): { patterns: string[]; notes: string[
 }
 
 const SEARCH_SCHEMA_HINT =
-	'Envía {"patterns": ["término de 3+ caracteres", ...]} con entre 1 y 5 patrones.';
+	'Envía {"patterns": ["término de 3+ caracteres", ...], "require": "any" | "all"} ' +
+	'con entre 1 y 5 patrones; "all" exige que el artículo contenga todos ellos.';
 
 const searchToolSchema: LlamaTool = {
 	type: 'function',
@@ -101,7 +112,10 @@ const searchToolSchema: LlamaTool = {
 			'texto (nombres propios, términos técnicos, frases concretas) sobre palabras ' +
 			'genéricas; genera tú los patrones a partir de la pregunta del usuario y de ' +
 			'lo que ya hayas encontrado en iteraciones anteriores. Si ya buscaste algo, ' +
-			'no repitas patrones idénticos: refínalos.',
+			'no repitas patrones idénticos: refínalos. Para exigir que un artículo contenga ' +
+			'dos conceptos a la vez (por ejemplo una marca y un tema), envía ambos como ' +
+			'patrones con require: "all": solo devolverá artículos que contengan TODOS los ' +
+			'patrones. Para buscar una frase literal contigua, úsala como un único patrón.',
 		parameters: {
 			type: 'object',
 			properties: {
@@ -111,6 +125,13 @@ const searchToolSchema: LlamaTool = {
 					minItems: 1,
 					maxItems: SEARCH_MAX_PATTERNS,
 					description: 'Términos literales de 3+ caracteres a buscar en los artículos.'
+				},
+				require: {
+					type: 'string',
+					enum: ['any', 'all'],
+					description:
+						"'any' (default) devuelve artículos que contienen al menos un patrón; " +
+						"'all' solo los que contienen todos los patrones."
 				}
 			},
 			required: ['patterns']
@@ -152,31 +173,62 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 				};
 			}
 
+			const requireMode = args.require ?? 'any';
+			if (requireMode !== 'any' && requireMode !== 'all') {
+				return {
+					ok: true,
+					text:
+						`require debe ser "any" o "all" (recibido: ${String(args.require)}). ` +
+						SEARCH_SCHEMA_HINT
+				};
+			}
+
 			const counts: Array<{ pattern: string; count: number }> = [];
 			const byUrl = new Map<string, RawContentMatch>();
+			const snippetsByUrl = new Map<string, string[]>();
 			for (const pattern of patterns) {
 				const matches = await deps.searchRawContent(pattern, SEARCH_CONTEXT_CHARS);
 				counts.push({ pattern, count: matches.length });
 				for (const match of matches) {
 					if (!byUrl.has(match.url)) byUrl.set(match.url, match);
+					const snippets = snippetsByUrl.get(match.url) ?? [];
+					snippets.push(formatSnippet(match));
+					snippetsByUrl.set(match.url, snippets);
 				}
 			}
 
-			const articles = [...byUrl.values()].sort(
-				(a, b) => (b.article?.createdAt ?? 0) - (a.article?.createdAt ?? 0)
-			);
+			const byRecency = (a: RawContentMatch, b: RawContentMatch) =>
+				(b.article?.createdAt ?? 0) - (a.article?.createdAt ?? 0);
+			// One snippet per pattern per URL: a URL with all of them is the
+			// client-side intersection (the Rust command matches one pattern at a time).
+			const articles =
+				requireMode === 'all'
+					? [...byUrl.values()]
+							.filter((match) => (snippetsByUrl.get(match.url)?.length ?? 0) >= patterns.length)
+							.sort(byRecency)
+					: [...byUrl.values()].sort(byRecency);
 			const rawTotal = counts.reduce((sum, entry) => sum + entry.count, 0);
 			const shown = articles.slice(0, SEARCH_RESULT_CAP);
 			const capped = articles.length > SEARCH_RESULT_CAP;
 			const header =
-				`${capped ? `${shown.length} de ${rawTotal}` : rawTotal} coincidencias` +
-				`${capped ? ' (cap aplicado)' : ''}. Artículos con coincidencia: ${articles.length}.`;
+				requireMode === 'all'
+					? `${capped ? `${shown.length} de ${articles.length}` : articles.length} ` +
+						`artículos contienen todos los patrones (de ${rawTotal} coincidencias por patrón)` +
+						`${capped ? ' (cap aplicado)' : ''}.`
+					: `${capped ? `${shown.length} de ${rawTotal}` : rawTotal} coincidencias` +
+						`${capped ? ' (cap aplicado)' : ''}. Artículos con coincidencia: ${articles.length}.`;
 			const breakdown = counts.map((entry) => `"${entry.pattern}" → ${entry.count}`).join(' | ');
-			const lines = shown.map(
-				(match) =>
+			const lines = shown.map((match) => {
+				const snippets = snippetsByUrl.get(match.url) ?? [];
+				const detail =
+					requireMode === 'all'
+						? snippets.map((snippet, i) => `  "${patterns[i]}": ${snippet}`).join('\n')
+						: `  ${formatSnippet(match)}`;
+				return (
 					`- ${match.url || '(url desconocida)'} — ${match.article?.title || '(sin título)'}\n` +
-					`  ${formatSnippet(match)}`
-			);
+					detail
+				);
+			});
 
 			return {
 				ok: true,
@@ -188,7 +240,18 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 					...lines,
 					'',
 					'¿Busca de nuevo con patrones más específicos, o lee un artículo con read_raw_content(url)?'
-				].join('\n')
+				].join('\n'),
+				sources: shown.map((match) => ({
+					url: match.url,
+					title: match.article?.title ?? null,
+					snippet:
+						requireMode === 'all'
+							? (snippetsByUrl.get(match.url) ?? [])
+									.map((snippet, i) => `"${patterns[i]}": ${snippet}`)
+									.join(' | ')
+							: formatSnippet(match),
+					profileId: match.article?.profile ?? null
+				}))
 			};
 		}
 	};
@@ -206,13 +269,25 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 			if (body === null) {
 				return { ok: true, text: `No hay cuerpo guardado para esa URL: ${args.url}` };
 			}
+			const article = await deps.readArticle(args.url);
+			const header = `Fuente: ${args.url}${article?.title ? ` — ${article.title}` : ''}\n`;
+			const source: AgentSource = {
+				url: args.url,
+				title: article?.title ?? null,
+				snippet: firstChars(body, SNIPPET_CAP_CHARS),
+				profileId: article?.profileId ?? null
+			};
 			const total = countChars(body);
-			if (total <= READ_BODY_CAP_CHARS) return { ok: true, text: body };
+			if (total <= READ_BODY_CAP_CHARS) {
+				return { ok: true, text: header + body, sources: [source] };
+			}
 			return {
 				ok: true,
 				text:
+					header +
 					firstChars(body, READ_BODY_CAP_CHARS) +
-					`\n[…truncado: ${total} chars; usa search_raw_content con patrones más específicos para acotar]`
+					`\n[…truncado: ${total} chars; usa search_raw_content con patrones más específicos para acotar]`,
+				sources: [source]
 			};
 		}
 	};
@@ -226,5 +301,9 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 export const AGENT_TOOLS: Record<string, AgentTool> = createAgentTools({
 	searchRawContent: (pattern: string, contextChars: number) =>
 		searchRawContent(pattern, { contextChars }),
-	readRawContent
+	readRawContent,
+	readArticle: async (url) => {
+		const { getArticleByUrl } = await import('@/stores/webStore');
+		return getArticleByUrl(url);
+	}
 });

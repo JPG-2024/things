@@ -38,6 +38,20 @@ export type AiProvider = 'llama' | 'openrouter' | 'opencode';
 // non-none level is forwarded as-is to the selected provider.
 export type ChatReasoningEffort = 'none' | 'low' | 'medium' | 'high';
 
+export const CHAT_REASONING_EFFORT_OPTIONS: Array<{
+	label: string;
+	value: ChatReasoningEffort;
+}> = [
+	{ label: 'None', value: 'none' },
+	{ label: 'Low', value: 'low' },
+	{ label: 'Medium', value: 'medium' },
+	{ label: 'High', value: 'high' }
+];
+
+export function isChatReasoningEffort(value: unknown): value is ChatReasoningEffort {
+	return value === 'none' || value === 'low' || value === 'medium' || value === 'high';
+}
+
 /** Analysis type shown in the article's AnalysisPanel. */
 export type AnalysisTabId = AnalysisType;
 
@@ -349,6 +363,10 @@ class ViewState {
 	chatAgentMaxIterations = $state(8);
 	// Distinct, successful tool calls required before a final answer is accepted.
 	chatAgentMinToolCalls = $state(0);
+	// Reasoning effort per agent call type. The conclusion uses the shared
+	// `chatReasoningEffort` selected in the chat header.
+	chatAgentIterationEffort = $state<ChatReasoningEffort>('none');
+	chatAgentBriefEffort = $state<ChatReasoningEffort>('none');
 	// Whether the chat modal is open. Lives here (not in the layout) so any
 	// component can open the chat, not just the Space hotkey.
 	chatOpen = $state(false);

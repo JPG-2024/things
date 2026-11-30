@@ -16,12 +16,19 @@ import type {
 	JsonValue,
 	LlamaChatToolCall
 } from '@/lib/utils/inference/llama-completions';
-import { AGENT_TOOLS, type AgentTool, type ToolResult } from './tools';
+import { isContextSizeError } from '@/runners/shared/contextSizeError';
+import { AGENT_TOOLS, type AgentSource, type AgentTool, type ToolResult } from './tools';
 
 export type AgentCompleteFn = (
 	request: LlamaChatCompletionsRequest,
 	options?: LlamaChatCompletionOptions
 ) => Promise<LlamaChatCompletionsResponse>;
+
+/** One accumulated article plus the short answer produced when it was read. */
+export interface AgentArticle extends AgentSource {
+	brief: string | null;
+	reasoning?: string;
+}
 
 export interface AgentLoopOptions {
 	messages: LlamaChatMessage[];
@@ -38,12 +45,26 @@ export interface AgentLoopOptions {
 	onReasoningToken?: (text: string, iteration: number) => void;
 	onToolCall?: (name: string, args: JsonObject, iteration: number) => void;
 	onToolResult?: (name: string, text: string, iteration: number) => void;
+	onSource?: (source: AgentSource, iteration: number) => void;
+	onArticleBrief?: (article: AgentArticle, iteration: number) => void;
+	onBriefReasoning?: (url: string, token: string) => void;
+	/** Reasoning effort overrides; omitted values fall back to the chat setting. */
+	iterationReasoningEffort?: string;
+	briefReasoningEffort?: string;
+	conclusionReasoningEffort?: string;
+	/** Only the conclusion streams through these, so loop chatter stays in the loop. */
+	onConclusionToken?: (text: string) => void;
+	onConclusionReasoningToken?: (text: string) => void;
 	onIteration?: (iteration: number) => void;
+	/** Generate the final answer from the accumulated article sources. */
+	conclude?: boolean;
 }
 
 export interface AgentLoopResult {
 	finalText: string;
 	messages: LlamaChatMessage[];
+	sources: AgentSource[];
+	articles: AgentArticle[];
 	iterations: number;
 	stopReason: 'stop' | 'max_iterations';
 }
@@ -53,8 +74,40 @@ export const AGENT_DEFAULT_SYSTEM_PROMPT =
 	'usuario. Tienes herramientas de búsqueda y lectura de artículos: úsalas cuando ' +
 	'la respuesta dependa del contenido de los artículos, antes de responder.';
 
+export const AGENT_CONCLUSION_SYSTEM_PROMPT =
+	'Eres un asistente que redacta una conclusión a partir de resultados recuperados ' +
+	'de la biblioteca de artículos del usuario. Usa solo las fuentes listadas y cítalas ' +
+	'como [1], [2]… en los párrafos donde las uses.';
+
+export const AGENT_BRIEF_SYSTEM_PROMPT =
+	'Eres un asistente que resume un único artículo de la biblioteca del usuario. ' +
+	'En 2 a 4 frases, explica qué aporta a la pregunta; si no aporta nada, dilo ' +
+	'brevemente. No cites otras fuentes ni inventes datos.';
+
+function conclusionUserContent(question: string, articles: AgentArticle[]): string {
+	const blocks = articles
+		.map(
+			(article, index) =>
+				`[${index + 1}] ${article.url}${article.title ? ` — ${article.title}` : ''}\n` +
+				(article.brief ?? article.snippet)
+		)
+		.join('\n\n');
+	return (
+		`Resultados recuperados de artículos:\n\n${blocks}\n\n` +
+		`Pregunta: ${question}\n\n` +
+		'Escribe la conclusión en párrafos cortos. Cada párrafo que se apoye en un ' +
+		'resultado debe citar su fuente como [1], [2]…'
+	);
+}
+
 const DEFAULT_MAX_ITERATIONS = 8;
 const DEFAULT_KEEP_TOOL_RESULTS = 6;
+
+function effortField(
+	effort: string | undefined
+): Pick<LlamaChatCompletionsRequest, 'reasoning_effort'> {
+	return effort ? { reasoning_effort: effort } : {};
+}
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
 	if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -132,12 +185,104 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 	const keepToolResults = options.keepToolResults ?? DEFAULT_KEEP_TOOL_RESULTS;
 	const systemPrompt = options.systemPrompt ?? AGENT_DEFAULT_SYSTEM_PROMPT;
 	const executedCallKeys = new Set<string>();
+	const sources = new Map<string, AgentArticle>();
 
 	const history: LlamaChatMessage[] = [
 		...(systemPrompt ? [{ role: 'system' as const, content: systemPrompt }] : []),
 		...options.messages
 	];
+	const question = [...options.messages].reverse().find((message) => message.role === 'user');
+	const questionText = typeof question?.content === 'string' ? question.content : '';
 	let lastContent = '';
+
+	function collectSources(found: AgentSource[] | undefined, iteration: number): void {
+		for (const source of found ?? []) {
+			if (sources.has(source.url)) continue;
+			const article: AgentArticle = { ...source, brief: null };
+			sources.set(source.url, article);
+			options.onSource?.(source, iteration);
+		}
+	}
+
+	/** One short, article-scoped answer: the map step of the run. */
+	async function briefArticle(source: AgentSource, body: string, iteration: number): Promise<void> {
+		let reasoning = '';
+		try {
+			const response = await complete(
+				{
+					model: 'llama-server',
+					messages: [
+						{ role: 'system', content: AGENT_BRIEF_SYSTEM_PROMPT },
+						{
+							role: 'user',
+							content:
+								`Pregunta: ${questionText}\n\n` +
+								`Artículo: ${source.title ?? source.url}\nURL: ${source.url}\n\n` +
+								`Cuerpo:\n${body}`
+						}
+					],
+					stream: true,
+					...effortField(options.briefReasoningEffort)
+				},
+				{
+					signal: options.signal,
+					onReasoningToken: (token) => {
+						reasoning += token;
+						options.onBriefReasoning?.(source.url, token);
+					}
+				}
+			);
+			const content = response.choices?.[0]?.message?.content;
+			const brief = typeof content === 'string' && content.trim() ? content : null;
+			const article = sources.get(source.url);
+			if (article) {
+				article.brief = brief;
+				article.reasoning = reasoning || undefined;
+				options.onArticleBrief?.({ ...article }, iteration);
+			}
+		} catch (error) {
+			if (error instanceof DOMException && error.name === 'AbortError') throw error;
+			// A brief never kills the run: the card falls back to its snippet.
+		}
+	}
+
+	/** Sources are numbered here, so citations do not depend on the model's memory. */
+	async function maybeConclude(iterations: number): Promise<string> {
+		if (!options.conclude || sources.size === 0) return lastContent;
+
+		try {
+			const response = await complete(
+				{
+					model: 'llama-server',
+					messages: [
+						{ role: 'system', content: AGENT_CONCLUSION_SYSTEM_PROMPT },
+						{ role: 'user', content: conclusionUserContent(questionText, [...sources.values()]) }
+					],
+					stream: true,
+					...effortField(options.conclusionReasoningEffort)
+				},
+				{
+					signal: options.signal,
+					onToken: (token) => {
+						options.onToken?.(token, iterations);
+						options.onConclusionToken?.(token);
+					},
+					onReasoningToken: (token) => {
+						options.onReasoningToken?.(token, iterations);
+						options.onConclusionReasoningToken?.(token);
+					}
+				}
+			);
+			const content = response.choices?.[0]?.message?.content;
+			const text = typeof content === 'string' && content.trim() ? content : lastContent;
+			history.push({ role: 'assistant', content: text });
+			return text;
+		} catch (error) {
+			// A conclusion too big for the context degrades to the loop's own answer.
+			if (isContextSizeError(error)) return lastContent;
+			throw error;
+		}
+	}
 
 	for (let iteration = 0; iteration < maxIterations; iteration++) {
 		throwIfAborted(options.signal);
@@ -150,7 +295,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 				tools: Object.values(tools).map((tool) => tool.schema),
 				tool_choice: options.toolChoice ?? 'auto',
 				parallel_tool_calls: false,
-				stream: true
+				stream: true,
+				...effortField(options.iterationReasoningEffort)
 			},
 			{
 				signal: options.signal,
@@ -200,11 +346,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 				} else {
 					result = await tool.execute(args);
 					executedCallKeys.add(`${name}:${stableValue(args)}`);
+					collectSources(result.sources, iteration);
 				}
 
 				options.onToolCall?.(name, args, iteration);
 				options.onToolResult?.(name, result.text, iteration);
 				history.push({ role: 'tool', tool_call_id: call.id ?? undefined, content: result.text });
+
+				// A tool taking a URL and returning one source is a read: that is
+				// the article the model chose to analyse, so it gets a brief.
+				const readSource =
+					result.sources?.length === 1 && typeof args.url === 'string'
+						? result.sources[0]
+						: undefined;
+				if (readSource) await briefArticle(readSource, result.text, iteration);
 			}
 			continue;
 		}
@@ -226,16 +381,20 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 		}
 
 		return {
-			finalText: lastContent,
+			finalText: await maybeConclude(iteration + 1),
 			messages: history,
+			sources: [...sources.values()],
+			articles: [...sources.values()],
 			iterations: iteration + 1,
 			stopReason: 'stop'
 		};
 	}
 
 	return {
-		finalText: lastContent,
+		finalText: await maybeConclude(maxIterations),
 		messages: history,
+		sources: [...sources.values()],
+		articles: [...sources.values()],
 		iterations: maxIterations,
 		stopReason: 'max_iterations'
 	};
