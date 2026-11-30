@@ -641,6 +641,17 @@
 		--glow-md: drop-shadow(0 0 10px color-mix(in srgb, var(--primary-color) 40%, transparent));
 		--glow-lg: drop-shadow(0 0 15px color-mix(in srgb, var(--primary-color) 40%, transparent));
 
+		--toolbar-gradient: linear-gradient(
+			45deg,
+			rgba(0, 0, 0) 0%,
+			transparent 10%,
+			color-mix(in srgb, var(--primary-color) 12%, rgb(12, 12, 12)) 20%,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--bg-color) 12%, rgb(13, 13, 13)) 60%,
+			transparent 65%,
+			transparent 100%
+		);
+
 		/* The whole icon-glow filter as one value so the toolbar toggle can
 		 * collapse it to `none` (a blanket `filter: none !important` would also
 		 * kill unrelated filters such as the emoji tint). Tinted with the active
@@ -651,6 +662,8 @@
 			0 0 5px color-mix(in srgb, var(--primary-color) 55%, transparent),
 			0 0 10px color-mix(in srgb, var(--primary-color) 40%, transparent),
 			0 0 15px color-mix(in srgb, white 40%, transparent);
+
+		--comment-color: rgb(254, 255, 183);
 
 		--gray-100: rgb(219, 219, 219);
 		--gray-200: rgb(196, 194, 194);
@@ -677,6 +690,10 @@
 	 * from scoping the selectors onto elements of this component only. */
 	:global(html.glow-off) {
 		--glow-filter: none;
+	}
+
+	:global(button) {
+		all: unset;
 	}
 
 	:global(html.glow-off *),
@@ -801,21 +818,6 @@
 	main > :global(*) {
 		position: relative;
 		z-index: 1;
-	}
-
-	.tts-chunk-log {
-		position: fixed;
-		bottom: 1rem;
-		right: 1rem;
-		color: var(--primary-color);
-		font-size: 0.7rem;
-		max-width: 300px;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		pointer-events: none;
-		opacity: 0.8;
-		z-index: 99999;
 	}
 
 	/* Tooltip singleton (`@/lib/actions/tooltip` creates one element for the

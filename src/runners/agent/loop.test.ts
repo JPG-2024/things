@@ -322,6 +322,105 @@ describe('runAgentLoop', () => {
 		expect(result.finalText).toBe('conclusion [1]');
 	});
 
+	test('a brief does not block the next iteration but is settled before the conclusion', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		let calls = 0;
+		let releaseBrief!: () => void;
+		const briefGate = new Promise<void>((resolve) => (releaseBrief = resolve));
+		const order: string[] = [];
+		let conclusion = '';
+		const complete: AgentCompleteFn = async (request) => {
+			calls++;
+			if (calls === 1) return asksForTool(toolCall('read', { url: 'https://a' }));
+			if (calls === 2) {
+				await briefGate;
+				order.push('brief settled');
+				return response({ role: 'assistant', content: 'brief listo' });
+			}
+			if (calls === 3) {
+				order.push('iteration answer');
+				releaseBrief();
+				return response({ role: 'assistant', content: 'loop answer' });
+			}
+			conclusion = String(request.messages[1].content);
+			return response({ role: 'assistant', content: 'conclusion [1]' });
+		};
+		const briefs: string[] = [];
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { read: sourcedTool('read', [source]) },
+			complete,
+			conclude: true,
+			onArticleBrief: (article) => briefs.push(article.brief ?? '')
+		});
+
+		expect(order).toEqual(['iteration answer', 'brief settled']);
+		expect(briefs).toEqual(['brief listo']);
+		expect(conclusion).toContain('brief listo');
+		expect(result.finalText).toBe('conclusion [1]');
+	});
+
+	test('briefs are settled before a conclusion reached at maxIterations', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		let calls = 0;
+		let releaseBrief!: () => void;
+		const briefGate = new Promise<void>((resolve) => (releaseBrief = resolve));
+		let conclusion = '';
+		const complete: AgentCompleteFn = async (request) => {
+			calls++;
+			if (calls === 1) return asksForTool(toolCall('read', { url: 'https://a' }));
+			if (calls === 2) {
+				await briefGate;
+				return response({ role: 'assistant', content: 'brief listo' });
+			}
+			if (calls === 3) {
+				releaseBrief();
+				return asksForTool(toolCall('search', {}));
+			}
+			conclusion = String(request.messages[1].content);
+			return response({ role: 'assistant', content: 'conclusion [1]' });
+		};
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: {
+				read: sourcedTool('read', [source]),
+				search: sourcedTool('search', [])
+			},
+			complete,
+			conclude: true,
+			maxIterations: 2
+		});
+
+		expect(result.stopReason).toBe('max_iterations');
+		expect(conclusion).toContain('brief listo');
+		expect(result.articles[0].brief).toBe('brief listo');
+	});
+
+	test('conclusion tokens do not reach the iteration callbacks', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		const { complete } = scripted(
+			asksForTool(toolCall('search', {})),
+			response({ role: 'assistant', content: 'loop answer' }),
+			response({ role: 'assistant', content: 'conclusion [1]' })
+		);
+		const iterationTokens: number[] = [];
+		const conclusionTokens: string[] = [];
+
+		await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { search: sourcedTool('search', [source]) },
+			complete,
+			conclude: true,
+			onToken: (_text, iteration) => iterationTokens.push(iteration),
+			onConclusionToken: (token) => conclusionTokens.push(token)
+		});
+
+		expect(iterationTokens).toEqual([0, 1]);
+		expect(conclusionTokens).toEqual(['token']);
+	});
+
 	test('honors a different reasoning effort for iterations, briefs and the conclusion', async () => {
 		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
 		const { complete, requests } = scripted(

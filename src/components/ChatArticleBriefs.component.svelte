@@ -89,13 +89,13 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-		padding: 0.5rem 0.6rem;
-		border-left: 2px solid color-mix(in srgb, var(--primary-color) 40%, transparent);
-		background: rgba(255, 255, 255, 0.03);
+		padding: 1.3rem 2rem;
+		background: rgba(16, 16, 16, 0.816);
+		border-radius: var(--radius-lg);
+		border: 2px solid var(--comment-color);
 	}
 
 	.article-brief--snippet {
-		border-left-color: var(--gray-500);
 		opacity: 0.75;
 	}
 

@@ -61,6 +61,7 @@
 	let streamedText = $state('');
 	let streamedReasoning = $state('');
 	let streamedSteps = $state<AgentStep[]>([]);
+	let streamedIteration = $state<number | null>(null);
 	let streamedArticles = $state<AgentArticle[]>([]);
 	let streamedBriefReasoning = $state<Record<string, string>>({});
 	let streaming = $state(false);
@@ -254,6 +255,7 @@
 		const fullText = fullTextUrl ? { url: fullTextUrl } : null;
 		let sources: SearchChunkResult[] = [];
 		let rawBody: string | null = null;
+		let iterationText = '';
 
 		if (fullText) {
 			rawBody = await loadFullText(fullText.url);
@@ -291,6 +293,7 @@
 		streamedText = '';
 		streamedReasoning = '';
 		streamedSteps = [];
+		streamedIteration = null;
 		streamedArticles = [];
 		streamedBriefReasoning = {};
 		windowStatus = null;
@@ -349,6 +352,7 @@
 		// Reasoning can arrive as `reasoning_content` deltas or as inline thought
 		// tags in `content`; the splitter routes the tags away from the answer.
 		const tagSplitter = createReasoningTagSplitter();
+		const iterationSplitter = createReasoningTagSplitter();
 		let sawReasoningContent = false;
 
 		try {
@@ -407,9 +411,24 @@
 					minToolCalls: viewState.chatAgentMinToolCalls,
 					iterationReasoningEffort: viewState.chatAgentIterationEffort,
 					briefReasoningEffort: viewState.chatAgentBriefEffort,
-					conclusionReasoningEffort: viewState.chatReasoningEffort,
+					conclusionReasoningEffort: viewState.chatAgentConclusionEffort,
 					conclude: true,
 					signal: abortController.signal,
+					// Iteration chatter belongs in the thinking panel, never in the
+					// answer bubble: only conclusion tokens feed `streamedText`.
+					onToken: (token) => {
+						iterationText += token;
+						const parts = iterationSplitter.feed(token);
+						if (parts.reasoning) streamedReasoning += parts.reasoning;
+						if (parts.content) streamedReasoning += parts.content;
+						void scrollToBottom();
+					},
+					onReasoningToken: (token) => {
+						sawReasoningContent = true;
+						streamedReasoning += token;
+						void scrollToBottom();
+					},
+					onIteration: (iteration) => (streamedIteration = iteration + 1),
 					onConclusionToken: (token) => {
 						const parts = tagSplitter.feed(token);
 						if (parts.reasoning) streamedReasoning += parts.reasoning;
@@ -434,8 +453,12 @@
 					}
 				});
 
-				// A provider that answered without streaming still has its text here.
-				if (!streamedText.trim()) streamedText = result.finalText;
+				// A skipped or degraded conclusion leaves no streamed text: fall
+				// back to the loop's own answer, which was streamed into the
+				// thinking panel and buffered here.
+				if (!streamedText.trim()) {
+					streamedText = result.finalText.trim() || iterationText.trim();
+				}
 
 				const idx = messages.findIndex((m) => m.id === assistantId);
 				if (idx !== -1) {
@@ -523,6 +546,7 @@
 		} finally {
 			streaming = false;
 			windowStatus = null;
+			streamedIteration = null;
 			activeAssistantId = null;
 			abortController = null;
 			await scrollToBottom();
@@ -549,6 +573,7 @@
 		streamedText = '';
 		streamedReasoning = '';
 		streamedSteps = [];
+		streamedIteration = null;
 		streamedArticles = [];
 		streamedBriefReasoning = {};
 		streaming = false;
@@ -572,6 +597,7 @@
 		streamedText = '';
 		streamedReasoning = '';
 		streamedSteps = [];
+		streamedIteration = null;
 		streamedArticles = [];
 		streamedBriefReasoning = {};
 		streaming = false;
@@ -779,6 +805,11 @@
 						<p class="chat-modal__user-text">{msg.content}</p>
 					{:else if msg.id === activeAssistantId}
 						<div class="chat-modal__assistant-content">
+							{#if streamedIteration !== null}
+								<span class="chat-modal__iteration"
+									>iteration {streamedIteration}/{viewState.chatAgentMaxIterations}</span
+								>
+							{/if}
 							{#if streamedSteps.length > 0}
 								<ChatAgentSteps steps={streamedSteps} />
 							{/if}
@@ -1037,7 +1068,6 @@
 		flex: 1;
 		min-height: 0;
 		padding: 1.25rem 1.5rem;
-		scroll-behavior: smooth;
 		overflow-y: scroll;
 	}
 
@@ -1087,6 +1117,13 @@
 	.chat-modal__thinking {
 		color: rgba(255, 255, 255, 0.4);
 		font-style: italic;
+	}
+
+	.chat-modal__iteration {
+		display: block;
+		font-size: 0.68rem;
+		color: var(--primary-color);
+		opacity: 0.75;
 	}
 
 	.chat-modal__error {

@@ -43,7 +43,7 @@ export function installWheelHistoryNavigation(): () => void {
 	}
 
 	function handleWheel(event: WheelEvent): void {
-		if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+		if (event.shiftKey || !event.ctrlKey || event.metaKey || event.altKey) return;
 		if (viewState.overlayOpen) return;
 		if (isEditableTarget(event.target)) return;
 

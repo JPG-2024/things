@@ -40,8 +40,7 @@
 
 <style>
 	.reasoning {
-		margin-bottom: 2rem;
-		border-left: 2px solid rgba(255, 255, 255, 0.12);
+		margin: 2rem 0;
 	}
 
 	.reasoning__toggle {
@@ -59,7 +58,7 @@
 
 	.reasoning__label {
 		font-size: 0.72rem;
-		color: var(--bg-color);
+		color: white;
 		padding-top: 2px;
 	}
 

@@ -711,11 +711,11 @@
 				checked={viewState.chatToolChoice === 'required'}
 				onChange={(checked) => (viewState.chatToolChoice = checked ? 'required' : 'auto')}
 			/>
-			<FieldsRow columns={2}>
+			<FieldsRow columns={3}>
 				<SearchDropdownField
 					label="Agent loop reasoning"
 					capitalize={false}
-					tooltip="Reasoning effort for the tool-deciding calls. The final conclusion uses the chat header's reasoning setting."
+					tooltip="Reasoning effort for the tool-deciding calls."
 					value={viewState.chatAgentIterationEffort}
 					options={CHAT_REASONING_EFFORT_OPTIONS}
 					onChange={(value) => {
@@ -730,6 +730,16 @@
 					options={CHAT_REASONING_EFFORT_OPTIONS}
 					onChange={(value) => {
 						if (isChatReasoningEffort(value)) viewState.chatAgentBriefEffort = value;
+					}}
+				/>
+				<SearchDropdownField
+					label="Conclusion reasoning"
+					capitalize={false}
+					tooltip="Reasoning effort for the final answer written from the recovered articles. Independent from the chat header's setting."
+					value={viewState.chatAgentConclusionEffort}
+					options={CHAT_REASONING_EFFORT_OPTIONS}
+					onChange={(value) => {
+						if (isChatReasoningEffort(value)) viewState.chatAgentConclusionEffort = value;
 					}}
 				/>
 			</FieldsRow>

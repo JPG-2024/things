@@ -41,6 +41,7 @@ export interface AgentLoopOptions {
 	toolChoice?: 'auto' | 'required';
 	keepToolResults?: number;
 	signal?: AbortSignal;
+	/** Iteration completions only; conclusions use the dedicated callbacks below. */
 	onToken?: (text: string, iteration: number) => void;
 	onReasoningToken?: (text: string, iteration: number) => void;
 	onToolCall?: (name: string, args: JsonObject, iteration: number) => void;
@@ -186,6 +187,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 	const systemPrompt = options.systemPrompt ?? AGENT_DEFAULT_SYSTEM_PROMPT;
 	const executedCallKeys = new Set<string>();
 	const sources = new Map<string, AgentArticle>();
+	const pendingBriefs: Promise<void>[] = [];
+
+	/** Briefs stream into cards while the loop moves on; the conclusion waits for them. */
+	async function settleBriefs(): Promise<void> {
+		await Promise.allSettled(pendingBriefs);
+		pendingBriefs.length = 0;
+	}
 
 	const history: LlamaChatMessage[] = [
 		...(systemPrompt ? [{ role: 'system' as const, content: systemPrompt }] : []),
@@ -205,49 +213,52 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 	}
 
 	/** One short, article-scoped answer: the map step of the run. */
-	async function briefArticle(source: AgentSource, body: string, iteration: number): Promise<void> {
-		let reasoning = '';
-		try {
-			const response = await complete(
-				{
-					model: 'llama-server',
-					messages: [
-						{ role: 'system', content: AGENT_BRIEF_SYSTEM_PROMPT },
-						{
-							role: 'user',
-							content:
-								`Pregunta: ${questionText}\n\n` +
-								`Artículo: ${source.title ?? source.url}\nURL: ${source.url}\n\n` +
-								`Cuerpo:\n${body}`
+	function briefArticle(source: AgentSource, body: string, iteration: number): Promise<void> {
+		return (async () => {
+			let reasoning = '';
+			try {
+				const response = await complete(
+					{
+						model: 'llama-server',
+						messages: [
+							{ role: 'system', content: AGENT_BRIEF_SYSTEM_PROMPT },
+							{
+								role: 'user',
+								content:
+									`Pregunta: ${questionText}\n\n` +
+									`Artículo: ${source.title ?? source.url}\nURL: ${source.url}\n\n` +
+									`Cuerpo:\n${body}`
+							}
+						],
+						stream: true,
+						...effortField(options.briefReasoningEffort)
+					},
+					{
+						signal: options.signal,
+						onReasoningToken: (token) => {
+							reasoning += token;
+							options.onBriefReasoning?.(source.url, token);
 						}
-					],
-					stream: true,
-					...effortField(options.briefReasoningEffort)
-				},
-				{
-					signal: options.signal,
-					onReasoningToken: (token) => {
-						reasoning += token;
-						options.onBriefReasoning?.(source.url, token);
 					}
+				);
+				const content = response.choices?.[0]?.message?.content;
+				const brief = typeof content === 'string' && content.trim() ? content : null;
+				const article = sources.get(source.url);
+				if (article) {
+					article.brief = brief;
+					article.reasoning = reasoning || undefined;
+					options.onArticleBrief?.({ ...article }, iteration);
 				}
-			);
-			const content = response.choices?.[0]?.message?.content;
-			const brief = typeof content === 'string' && content.trim() ? content : null;
-			const article = sources.get(source.url);
-			if (article) {
-				article.brief = brief;
-				article.reasoning = reasoning || undefined;
-				options.onArticleBrief?.({ ...article }, iteration);
+			} catch (error) {
+				if (error instanceof DOMException && error.name === 'AbortError') throw error;
+				// A brief never kills the run: the card falls back to its snippet.
 			}
-		} catch (error) {
-			if (error instanceof DOMException && error.name === 'AbortError') throw error;
-			// A brief never kills the run: the card falls back to its snippet.
-		}
+		})();
 	}
 
 	/** Sources are numbered here, so citations do not depend on the model's memory. */
-	async function maybeConclude(iterations: number): Promise<string> {
+	async function maybeConclude(): Promise<string> {
+		await settleBriefs();
 		if (!options.conclude || sources.size === 0) return lastContent;
 
 		try {
@@ -263,14 +274,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 				},
 				{
 					signal: options.signal,
-					onToken: (token) => {
-						options.onToken?.(token, iterations);
-						options.onConclusionToken?.(token);
-					},
-					onReasoningToken: (token) => {
-						options.onReasoningToken?.(token, iterations);
-						options.onConclusionReasoningToken?.(token);
-					}
+					onToken: (token) => options.onConclusionToken?.(token),
+					onReasoningToken: (token) => options.onConclusionReasoningToken?.(token)
 				}
 			);
 			const content = response.choices?.[0]?.message?.content;
@@ -359,7 +364,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 					result.sources?.length === 1 && typeof args.url === 'string'
 						? result.sources[0]
 						: undefined;
-				if (readSource) await briefArticle(readSource, result.text, iteration);
+				if (readSource) pendingBriefs.push(briefArticle(readSource, result.text, iteration));
 			}
 			continue;
 		}
@@ -381,7 +386,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 		}
 
 		return {
-			finalText: await maybeConclude(iteration + 1),
+			finalText: await maybeConclude(),
 			messages: history,
 			sources: [...sources.values()],
 			articles: [...sources.values()],
@@ -391,7 +396,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 	}
 
 	return {
-		finalText: await maybeConclude(maxIterations),
+		finalText: await maybeConclude(),
 		messages: history,
 		sources: [...sources.values()],
 		articles: [...sources.values()],

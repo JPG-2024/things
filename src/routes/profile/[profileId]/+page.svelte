@@ -385,6 +385,8 @@
 		display: flex;
 		align-items: center;
 		gap: 2rem;
+		padding: 1rem;
+		background-image: var(--toolbar-gradient, none);
 	}
 
 	.profile-toolbar {

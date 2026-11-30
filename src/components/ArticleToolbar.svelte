@@ -113,7 +113,11 @@
 		{/if}
 
 		{#if article.url && onOpenFullContent}
-			<Icon name="Code" tooltipProps={{ content: 'View full content (F)' }} />
+			<Icon
+				name="Code"
+				onClick={onOpenFullContent}
+				tooltipProps={{ content: 'View full content (F)' }}
+			/>
 		{/if}
 
 		<Icon name="RefreshCcw" onClick={handleRefresh} tooltipProps={{ content: 'refresh article' }} />

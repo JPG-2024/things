@@ -438,7 +438,7 @@
 	}
 
 	.markdown-container :global(.hljs-comment) {
-		color: rgb(254, 255, 183);
+		color: var(--comment-color);
 		border-radius: var(--radius-sm);
 		font-weight: normal;
 		font-size: 0.7rem;

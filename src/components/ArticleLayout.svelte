@@ -321,8 +321,9 @@
 	.category-editor_container {
 		display: flex;
 		align-items: center;
+		background-image: var(--toolbar-gradient, none);
 		gap: 2rem;
-		padding: 1rem 0;
+		padding: 0.4rem 0;
 	}
 
 	.category-editor_container :global(.article-category-editor) {

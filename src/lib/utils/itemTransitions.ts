@@ -57,7 +57,7 @@ export function buildTransition(
 ): TransitionConfig {
 	if (config.preset === 'none' || prefersReducedMotion()) return {};
 
-	const duration = options.duration ?? config.duration ?? 240;
+	const duration = options.duration ?? config.duration ?? 300;
 
 	switch (config.preset) {
 		case 'fade':

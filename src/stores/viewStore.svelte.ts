@@ -114,9 +114,7 @@ export const CONVERSATION_SYSTEM_PROMPT_DEFAULT = `You are a concise conversatio
 Rules:
 	- Never acknowledge the request with phrases like: "Sure" "Of course" "Here's what you asked for" "I'd be happy to" "Certainly".
 	- Do not apologize unless necessary.
-	- Do not add introductions or conclusions.
-	- Begin immediately with the requested content.
-	- Use natural spoken language, avoid markdown formatting.`;
+	- Do not add introductions or conclusions.`;
 
 /** Built-in sampling params of the conversation requests. */
 export const CONVERSATION_SAMPLING_DEFAULTS: {
@@ -363,10 +361,11 @@ class ViewState {
 	chatAgentMaxIterations = $state(8);
 	// Distinct, successful tool calls required before a final answer is accepted.
 	chatAgentMinToolCalls = $state(0);
-	// Reasoning effort per agent call type. The conclusion uses the shared
-	// `chatReasoningEffort` selected in the chat header.
+	// Reasoning effort per agent call type. The conclusion has its own setting
+	// so the chat header's effort only drives single-completion answers.
 	chatAgentIterationEffort = $state<ChatReasoningEffort>('none');
 	chatAgentBriefEffort = $state<ChatReasoningEffort>('none');
+	chatAgentConclusionEffort = $state<ChatReasoningEffort>('none');
 	// Whether the chat modal is open. Lives here (not in the layout) so any
 	// component can open the chat, not just the Space hotkey.
 	chatOpen = $state(false);
