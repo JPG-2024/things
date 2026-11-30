@@ -230,8 +230,8 @@
 <style>
 	.article-layout {
 		width: 100%;
-		padding: 3rem;
-		padding-top: 2rem;
+		padding: 4rem;
+		padding-top: 0.1rem;
 		display: grid;
 		grid-template-columns: 220px minmax(0, 1fr);
 		column-gap: 1.5rem;

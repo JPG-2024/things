@@ -264,8 +264,8 @@
 
 	.translate-picker {
 		position: absolute;
-		top: 0;
-		right: 0;
+		top: -2rem;
+		right: -2rem;
 		z-index: 5;
 	}
 
@@ -473,8 +473,8 @@
 
 	.markdown-container :global(ul),
 	.markdown-container :global(ol) {
-		margin: 1rem 0 1rem 2rem;
-		padding: 0 1rem;
+		margin: 1rem 2rem;
+
 		color: var(--gray-200);
 	}
 

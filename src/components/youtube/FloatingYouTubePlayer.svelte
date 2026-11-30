@@ -745,8 +745,8 @@
 	 * legible over both bright and dark video frames. */
 	.player-profile {
 		position: absolute;
-		bottom: -0.4rem;
-		left: -0.2rem;
+		bottom: -0.5rem;
+		left: -1.5rem;
 		z-index: 2;
 		display: flex;
 		justify-content: center;
@@ -766,7 +766,7 @@
 	.player-maximize {
 		position: absolute;
 		top: -0.2rem;
-		left: -0.2rem;
+		left: -1.5rem;
 
 		z-index: 2;
 	}
@@ -778,7 +778,7 @@
 	.player-actions {
 		position: absolute;
 		top: -0.2rem;
-		right: -0.2rem;
+		right: -1.5rem;
 		z-index: 2;
 		display: flex;
 		gap: 0.25rem;
@@ -821,7 +821,7 @@
 	   icon never lands on a light `--bg-color` (the frame sits over video). */
 	.player-shuffle {
 		position: absolute;
-		right: -0.2rem;
+		right: -1.5rem;
 		bottom: -0.2rem;
 		z-index: 2;
 	}
@@ -839,7 +839,7 @@
 	 * visible together regardless of the video's brightness. */
 	.player-profile-shuffle {
 		position: absolute;
-		left: 2rem;
+		left: 0.8rem;
 		bottom: -0.2rem;
 		z-index: 2;
 	}

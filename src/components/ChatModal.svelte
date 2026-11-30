@@ -881,7 +881,7 @@
 		min-height: 0;
 		overflow: hidden;
 		font-family: var(--font-secondary);
-		background: rgba(14, 14, 14, 0.95);
+		background: rgba(35, 35, 35, 0.95);
 	}
 
 	.chat-modal__header {

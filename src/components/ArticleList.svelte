@@ -372,9 +372,10 @@
 	.article-list__body {
 		display: flex;
 		align-items: flex-start;
-		gap: 3rem;
+		gap: 2rem;
 		width: 100%;
 		padding-bottom: 15rem;
+		padding-left: 1rem;
 	}
 
 	/* Controls rail sized to its content, pinned near the top of the scrollport

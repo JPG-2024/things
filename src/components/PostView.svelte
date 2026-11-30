@@ -73,7 +73,7 @@
 	.back-button {
 		all: unset;
 		position: fixed;
-		top: 1rem;
+		top: 2rem;
 		left: 1rem;
 		z-index: 10;
 		cursor: pointer;
