@@ -15,6 +15,7 @@ import {
 	listPhononVoices,
 	unloadPhonon
 } from '@/lib/utils/phononService';
+import { fetchLibraCatalog, LIBRA_STYLES, type LibraPace } from '@/lib/utils/libraService';
 import { splitTextIntoChunksMeta } from '@/lib/utils/splitText';
 import { translateText } from '@/lib/utils/inference/translation';
 import { errorStore } from '@/stores/errorStore.svelte';
@@ -38,16 +39,31 @@ export interface TTSTextTarget {
 
 export interface TTSConfig extends TTSRefConfig {
 	/**
-	 * Synthesis engine: the external omnivoice HTTP service (default) or the
-	 * on-device Phonon checkpoint behind Tauri (`phonon_tts.rs`). Part of
+	 * Synthesis engine: the external omnivoice HTTP service (default), the
+	 * on-device Phonon checkpoint behind Tauri (`phonon_tts.rs`) or the Libra
+	 * HTTP service (fixed voices, same port/key as omnivoice). Part of
 	 * `configSig`, so flipping it rebuilds the whole playlist — generated
 	 * blobs are from the other engine and must not mix.
 	 */
-	engine: 'omnivoice' | 'phonon';
+	engine: 'omnivoice' | 'phonon' | 'libra';
 	/** Registered Phonon voice name; '' = the checkpoint's default voice. */
 	phononVoice: string;
 	/** Phonon flow temperature (0–1). */
 	phononTemperature: number;
+	/** Libra fixed voice name (`nina`, `sofia`, …); validated against /voices. */
+	libraVoice: string;
+	/** Libra style ('' = engine default); one of `LIBRA_STYLES`. */
+	libraStyle: string;
+	/** Libra pace ('' = engine default); Libra only knows slow/fast. */
+	libraPace: LibraPace;
+	/** Libra language code or `auto`; defaults to the app language. */
+	libraLang: string;
+	/** Libra seed; 0 = no fixed seed (variation between runs). */
+	libraSeed: number;
+	/** Libra generation temperature (0, 2]. */
+	libraTemperature: number;
+	/** Libra pause between sentences inserted by the engine (0–5 s). */
+	libraGap: number;
 	/**
 	 * Voice-design instruct (restricted backend vocabulary). '' = voice
 	 * cloning through reference audio. Changing it is part of `configSig`,
@@ -125,6 +141,13 @@ class TTSState {
 		engine: 'omnivoice',
 		phononVoice: '',
 		phononTemperature: 0.3,
+		libraVoice: 'nina',
+		libraStyle: '',
+		libraPace: '',
+		libraLang: 'es',
+		libraSeed: 0,
+		libraTemperature: 1.0,
+		libraGap: 0.3,
 		instruct: '',
 		numStep: 16,
 		denoise: true,
@@ -147,6 +170,13 @@ class TTSState {
 			engine: this.config.engine,
 			phononVoice: this.config.phononVoice,
 			phononTemperature: this.config.phononTemperature,
+			libraVoice: this.config.libraVoice,
+			libraStyle: this.config.libraStyle,
+			libraPace: this.config.libraPace,
+			libraLang: this.config.libraLang,
+			libraSeed: this.config.libraSeed,
+			libraTemperature: this.config.libraTemperature,
+			libraGap: this.config.libraGap,
 			instruct: this.config.instruct,
 			numStep: this.config.numStep,
 			denoise: this.config.denoise,
@@ -333,6 +363,11 @@ class TTSState {
 			// playback isn't stuck on commands that always error.
 			this.config.engine = 'omnivoice';
 		}
+		if (this.config.engine === 'libra') {
+			// Boot with Libra persisted: the modal's dropdowns need the catalog
+			// even if setEngine never ran this session.
+			void this.loadLibraCatalog();
+		}
 	}
 
 	/**
@@ -375,19 +410,73 @@ class TTSState {
 		this.config.phononVoice = '';
 	}
 
+	/* ------------------------------------------------------------------ */
+	/* Libra (HTTP engine, fixed voices)                                   */
+	/* ------------------------------------------------------------------ */
+
+	/** Fixed voices reported by `/voices`; loaded lazily on first use. */
+	libraVoices = $state<string[]>([]);
+	/** Styles reported by `/styles`, with the documented list as fallback. */
+	libraStyles = $state<string[]>([...LIBRA_STYLES]);
+	/** ISO codes reported by `/languages` (choices exclude `auto`). */
+	libraLanguages = $state<string[]>([]);
+	libraCatalogLoading = $state(false);
+	/** Last catalog fetch error; the modal shows it as a hint. */
+	libraCatalogError = $state('');
+
+	/**
+	 * Loads the engine's voice/style/language lists. Fetched on first use
+	 * (switch to Libra or boot with Libra persisted) instead of at boot, since
+	 * the service is not running while omnivoice is up.
+	 */
+	async loadLibraCatalog(force = false): Promise<void> {
+		if (this.libraCatalogLoading) return;
+		if (!force && this.libraVoices.length > 0 && this.libraLanguages.length > 0) return;
+		this.libraCatalogLoading = true;
+		this.libraCatalogError = '';
+		try {
+			const catalog = await fetchLibraCatalog();
+			this.libraVoices = catalog.voices;
+			this.libraStyles = catalog.styles;
+			this.libraLanguages = catalog.languages;
+			// Silently drop a persisted choice the engine no longer offers,
+			// mirroring setVoiceChunks with a vanished reference chunk.
+			if (catalog.voices.length > 0 && !catalog.voices.includes(this.config.libraVoice)) {
+				this.config.libraVoice = catalog.voices[0];
+			}
+			if (this.config.libraStyle && !catalog.styles.includes(this.config.libraStyle)) {
+				this.config.libraStyle = '';
+			}
+			if (
+				this.config.libraLang !== 'auto' &&
+				catalog.languages.length > 0 &&
+				!catalog.languages.includes(this.config.libraLang)
+			) {
+				this.config.libraLang = 'auto';
+			}
+		} catch (err) {
+			this.libraCatalogError = err instanceof Error ? err.message : 'Failed to load Libra voices';
+		} finally {
+			this.libraCatalogLoading = false;
+		}
+	}
+
 	/**
 	 * Flips the synthesis engine. On switch-off it drops the resident model
 	 * (fire-and-forget: the next Phonon request lazy-loads again). The caller
 	 * owns the playlist rebuild — `engine` is in `configSig`, so the existing
 	 * regeneration effect handles it like any synth-param change.
 	 */
-	setEngine(engine: 'omnivoice' | 'phonon'): void {
+	setEngine(engine: 'omnivoice' | 'phonon' | 'libra'): void {
 		if (this.config.engine === engine) return;
 		this.config.engine = engine;
 		if (engine === 'phonon') {
 			void this.loadPhononVoices();
 		} else {
 			void unloadPhonon();
+		}
+		if (engine === 'libra') {
+			void this.loadLibraCatalog();
 		}
 	}
 

@@ -1,5 +1,6 @@
 import { getTTSAuthHeaders } from '@/lib/utils/ttsAuth';
 import { synthPhonon } from '@/lib/utils/phononService';
+import { synthLibra } from '@/lib/utils/libraService';
 
 const TTS_API_URL = import.meta.env.VITE_TTS_API_URL;
 const WHISPER_API_URL = import.meta.env.VITE_WHISPER_API_URL;
@@ -397,6 +398,21 @@ export async function generateSpeech(
 	}
 
 	try {
+		if (ttsState.config.engine === 'libra') {
+			const { config } = ttsState;
+			return await synthLibra({
+				text: params.text,
+				voice: config.libraVoice,
+				style: config.libraStyle,
+				pace: config.libraPace,
+				lang: config.libraLang,
+				seed: config.libraSeed,
+				temperature: config.libraTemperature,
+				gap: config.libraGap,
+				signal
+			});
+		}
+
 		const res = await ttsFetch('/tts/mp3', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },

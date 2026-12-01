@@ -30,8 +30,15 @@
 
 	const ENGINE_OPTIONS = [
 		{ label: 'Omnivoice (service)', value: 'omnivoice' },
+		{ label: 'Libra (fixed voices)', value: 'libra' },
 		{ label: 'Phonon (on-device)', value: 'phonon' }
 	];
+
+	const engineOptions = $derived(
+		ttsState.phononAvailable === false
+			? ENGINE_OPTIONS.filter((option) => option.value !== 'phonon')
+			: ENGINE_OPTIONS
+	);
 
 	interface SettingsValue {
 		audioFile: string;
@@ -147,6 +154,10 @@
 	let hoveredChunkName = $state<string | null>(null);
 	let wasOpen = $state(false);
 
+	// Libra seed is edited as text and committed on blur, so a mid-typing
+	// empty/invalid value doesn't snap the field back to `0`.
+	let draftLibraSeed = $state('0');
+
 	// Phonon checkpoint directory (draft; committed only after validation).
 	let draftPhononDir = $state('');
 	let phononDirStatus = $state<{ valid: boolean; error?: string } | null>(null);
@@ -191,6 +202,7 @@
 	}
 
 	function applyAndClose() {
+		if (ttsState.config.engine === 'libra') commitLibraSeed();
 		onChange(snapshot());
 		onClose();
 	}
@@ -269,6 +281,14 @@
 			: 'Hello, this is how the designed voice sounds.';
 	}
 
+	function libraSampleText(): string {
+		const lang =
+			ttsState.config.libraLang === 'auto' ? viewState.language : ttsState.config.libraLang;
+		return lang.toLowerCase().startsWith('es')
+			? 'Hola, así suena esta voz de Libra.'
+			: 'Hello, this is how the Libra voice sounds.';
+	}
+
 	function revokeTestUrl() {
 		if (testUrl) {
 			URL.revokeObjectURL(testUrl);
@@ -284,10 +304,8 @@
 		testLoading = false;
 	}
 
-	async function testDesignVoice() {
+	async function runVoiceTest(generate: (signal: AbortSignal) => Promise<{ blob: Blob }>) {
 		if (testLoading) return;
-		const instructValue = composeInstruct();
-		if (!instructValue) return;
 
 		testAbort?.abort();
 		const abort = new AbortController();
@@ -296,10 +314,7 @@
 		testError = '';
 		revokeTestUrl();
 		try {
-			const res = await generateSpeech(
-				{ text: designSampleText(), instruct: instructValue, speed: draftSynthParams.speed },
-				abort.signal
-			);
+			const res = await generate(abort.signal);
 			if (res.blob.size === 0) {
 				throw new Error('Generated audio is empty (0 bytes)');
 			}
@@ -314,6 +329,44 @@
 			}
 			testLoading = false;
 		}
+	}
+
+	async function testDesignVoice() {
+		const instructValue = composeInstruct();
+		if (!instructValue) return;
+		await runVoiceTest((signal) =>
+			generateSpeech(
+				{ text: designSampleText(), instruct: instructValue, speed: draftSynthParams.speed },
+				signal
+			)
+		);
+	}
+
+	async function testLibraVoice() {
+		// The Libra branch of `generateSpeech` reads every parameter from
+		// `ttsState.config`, so only the sample text is passed here.
+		await runVoiceTest((signal) =>
+			generateSpeech({ text: libraSampleText(), speed: ttsState.config.speed }, signal)
+		);
+	}
+
+	function handleEngineChange(value: string) {
+		// The test clip belongs to the engine that produced it.
+		cleanupTestAudio();
+		ttsState.setEngine(value === 'phonon' ? 'phonon' : value === 'libra' ? 'libra' : 'omnivoice');
+	}
+
+	function randomizeLibraSeed() {
+		const seed = Math.floor(Math.random() * 1_000_000) + 1;
+		draftLibraSeed = String(seed);
+		ttsState.config.libraSeed = seed;
+	}
+
+	/** Commits the seed text field on blur, when the number is already valid. */
+	function commitLibraSeed() {
+		const seed = Number.parseInt(draftLibraSeed, 10);
+		ttsState.config.libraSeed = Number.isFinite(seed) && seed > 0 ? seed : 0;
+		draftLibraSeed = String(ttsState.config.libraSeed);
 	}
 
 	$effect(() => {
@@ -334,10 +387,13 @@
 			draftWhisper = tokens.includes('whisper');
 			draftPhononDir = viewState.phononModelsDir;
 			phononDirStatus = null;
+			draftLibraSeed = String(ttsState.config.libraSeed);
 			if (ttsState.config.engine === 'phonon') {
 				// Boot with a persisted phonon engine: the dropdown needs the
 				// voice list even if setEngine never ran this session.
 				void ttsState.loadPhononVoices();
+			} else if (ttsState.config.engine === 'libra') {
+				void ttsState.loadLibraCatalog();
 			}
 		}
 		wasOpen = show;
@@ -629,10 +685,10 @@
 					<SearchDropdown
 						capitalize={false}
 						label="Synthesis engine"
-						options={ttsState.phononAvailable === false ? [ENGINE_OPTIONS[0]] : ENGINE_OPTIONS}
+						options={engineOptions}
 						value={ttsState.config.engine}
 						disabled={ttsState.phononAvailable === null}
-						onChange={(v) => ttsState.setEngine(v === 'phonon' ? 'phonon' : 'omnivoice')}
+						onChange={handleEngineChange}
 					/>
 					{#if ttsState.phononAvailable === false}
 						<p class="hint">
@@ -683,7 +739,7 @@
 								onChange={(v) => (ttsState.config.phononVoice = v)}
 							/>
 						{/if}
-					{:else if management}
+					{:else if management && ttsState.config.engine === 'omnivoice'}
 						<h3 class="tts-section-title">Voice</h3>
 						{#if manageView === 'buttons'}
 							{#if profiles.length > 0}
@@ -904,6 +960,90 @@
 						{/if}
 					{/if}
 
+					{#if ttsState.config.engine === 'libra'}
+						<h3 class="tts-section-title">Libra voice</h3>
+						{#if ttsState.libraCatalogLoading}
+							<p class="voice-hint">Loading Libra voices…</p>
+						{:else if ttsState.libraCatalogError}
+							<p class="voice-status error">
+								✗ {ttsState.libraCatalogError}
+							</p>
+							<p class="voice-hint">Start the Libra engine (./run.sh libra) to load its voices.</p>
+						{:else if ttsState.libraVoices.length === 0}
+							<p class="voice-hint">
+								The engine returned no voices. Check that <code>/voices</code> responds on the configured
+								TTS URL.
+							</p>
+						{/if}
+						<div class="tts-grid-2">
+							<SearchDropdown
+								capitalize={false}
+								label="Voice"
+								options={ttsState.libraVoices.map((v) => ({ label: v, value: v }))}
+								value={ttsState.config.libraVoice}
+								onChange={(v) => (ttsState.config.libraVoice = v)}
+							/>
+							<SearchDropdown
+								capitalize={false}
+								label="Style"
+								options={[
+									{ label: '—', value: '' },
+									...ttsState.libraStyles.map((s) => ({ label: s, value: s }))
+								]}
+								value={ttsState.config.libraStyle}
+								onChange={(v) => (ttsState.config.libraStyle = v)}
+							/>
+							<SearchDropdown
+								capitalize={false}
+								label="Pace"
+								options={[
+									{ label: '—', value: '' },
+									{ label: 'slow', value: 'slow' },
+									{ label: 'fast', value: 'fast' }
+								]}
+								value={ttsState.config.libraPace}
+								onChange={(v) =>
+									(ttsState.config.libraPace = v === 'slow' || v === 'fast' ? v : '')}
+							/>
+							<SearchDropdown
+								capitalize={false}
+								label="Language"
+								options={[
+									{ label: 'auto', value: 'auto' },
+									...ttsState.libraLanguages.map((l) => ({ label: l, value: l }))
+								]}
+								value={ttsState.config.libraLang}
+								onChange={(v) => (ttsState.config.libraLang = v)}
+							/>
+						</div>
+						<TextField
+							label="Seed"
+							type="number"
+							placeholder="0 = random"
+							bind:value={draftLibraSeed}
+							tooltip="Fixed seed = same text produces identical audio. 0 = variation between runs."
+							onBlur={commitLibraSeed}
+						>
+							{#snippet suffix()}
+								<Button icon="Dices" onClick={randomizeLibraSeed}>Random</Button>
+							{/snippet}
+						</TextField>
+						<div class="voice-form-actions">
+							<Button
+								disabled={testLoading || !ttsState.config.libraVoice}
+								onClick={() => void testLibraVoice()}
+							>
+								{testLoading ? 'Generating…' : 'Test voice'}
+							</Button>
+						</div>
+						{#if testError}
+							<p class="voice-status error">{testError}</p>
+						{/if}
+						{#if testUrl}
+							<audio class="voice-record-preview" controls src={testUrl}></audio>
+						{/if}
+					{/if}
+
 					{#if showVoiceDesign && ttsState.config.engine === 'omnivoice'}
 						<h3 class="tts-section-title">Voice design</h3>
 						<SearchDropdown
@@ -1008,6 +1148,29 @@
 								step={0.05}
 								format={(v) => v.toFixed(2)}
 								onChange={(v) => (ttsState.config.phononTemperature = v)}
+							/>
+						{:else if ttsState.config.engine === 'libra'}
+							<!-- Libra reads its parameters straight from ttsState.config
+									 (like the Phonon branch); speed does not exist there. -->
+							<RangeSelector
+								id="settings-libraTemperature"
+								label="Temperature"
+								value={ttsState.config.libraTemperature}
+								min={0.1}
+								max={2}
+								step={0.05}
+								format={(v) => v.toFixed(2)}
+								onChange={(v) => (ttsState.config.libraTemperature = v)}
+							/>
+							<RangeSelector
+								id="settings-libraGap"
+								label="Gap between sentences (s)"
+								value={ttsState.config.libraGap}
+								min={0}
+								max={5}
+								step={0.1}
+								format={(v) => v.toFixed(1)}
+								onChange={(v) => (ttsState.config.libraGap = v)}
 							/>
 						{:else}
 							{#if !draftInstructEnabled}

@@ -14,6 +14,7 @@ import {
 } from '@/constants';
 import { clampCardLayout } from '@/lib/utils/cardLayout';
 import { normalizeCategoryIds } from '@/lib/utils/categoryIds';
+import { LIBRA_STYLES } from '@/lib/utils/libraRequest';
 import { clampWindowLevel } from '@/lib/utils/windowAnalysis';
 import {
 	LOG_LEVEL_NAMES,
@@ -486,13 +487,52 @@ function applyTts(raw: unknown): void {
 	// mergeValue accepts any same-typed string, so narrow the union explicitly.
 	// Validate before assigning: mutating the object after it became the
 	// `$state` value would bypass the proxy's set trap.
-	if (mergedConfig.engine !== 'phonon') mergedConfig.engine = 'omnivoice';
+	if (mergedConfig.engine !== 'phonon' && mergedConfig.engine !== 'libra') {
+		mergedConfig.engine = 'omnivoice';
+	}
 	mergedConfig.phononTemperature = clamp(
 		typeof mergedConfig.phononTemperature === 'number' ? mergedConfig.phononTemperature : 0.3,
 		0,
 		1
 	);
 	if (typeof mergedConfig.phononVoice !== 'string') mergedConfig.phononVoice = '';
+	if (typeof mergedConfig.libraVoice !== 'string' || !mergedConfig.libraVoice) {
+		mergedConfig.libraVoice = 'nina';
+	}
+	if (
+		typeof mergedConfig.libraStyle !== 'string' ||
+		(mergedConfig.libraStyle !== '' &&
+			!(LIBRA_STYLES as readonly string[]).includes(mergedConfig.libraStyle))
+	) {
+		mergedConfig.libraStyle = '';
+	}
+	if (mergedConfig.libraPace !== 'slow' && mergedConfig.libraPace !== 'fast') {
+		mergedConfig.libraPace = '';
+	}
+	// No persisted language yet: follow the app language instead of the
+	// engine's script-based auto-detection (latin text would become English).
+	const persistedConfig = isPlainObject(raw.config) ? raw.config : {};
+	if (typeof persistedConfig.libraLang !== 'string') {
+		mergedConfig.libraLang = viewState.language.toLowerCase().slice(0, 2) || 'auto';
+	}
+	if (typeof mergedConfig.libraLang !== 'string' || !mergedConfig.libraLang) {
+		mergedConfig.libraLang = 'auto';
+	}
+	mergedConfig.libraSeed = clamp(
+		typeof mergedConfig.libraSeed === 'number' ? Math.trunc(mergedConfig.libraSeed) : 0,
+		0,
+		2147483647
+	);
+	mergedConfig.libraTemperature = clamp(
+		typeof mergedConfig.libraTemperature === 'number' ? mergedConfig.libraTemperature : 1,
+		0.1,
+		2
+	);
+	mergedConfig.libraGap = clamp(
+		typeof mergedConfig.libraGap === 'number' ? mergedConfig.libraGap : 0.3,
+		0,
+		5
+	);
 	ttsState.config = mergedConfig;
 
 	ttsState.pauseSettings = mergeValue(TTS_PAUSE_DEFAULTS, raw.pauseSettings);
