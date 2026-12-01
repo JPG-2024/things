@@ -1,19 +1,14 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
+	import ArticleMatchSnippet from '@/components/ArticleItem/ArticleMatchSnippet.svelte';
 	import Icon from '@/components/Icon.svelte';
-	import MarkdownRenderer from '@/components/MarkdownRenderer.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
-	import ReasoningPanel from '@/components/ReasoningPanel.component.svelte';
 	import type { AgentArticle } from '@/runners/agent/loop';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { viewState } from '@/stores/viewStore.svelte';
 	import { getArticleThumbnailByUrl } from '@/stores/webStore';
 
-	let {
-		articles,
-		reasoningByArticle = {}
-	}: { articles: AgentArticle[]; reasoningByArticle?: Record<string, string> } = $props();
+	let { articles }: { articles: AgentArticle[] } = $props();
 
 	let thumbnails = $state<Record<string, string | null>>({});
 
@@ -21,20 +16,14 @@
 
 	$effect(() => {
 		const current = urls;
-		untrack(() => {
-			const pending = current.filter((url) => !(url in thumbnails));
-			if (pending.length === 0) return;
-			void Promise.all(
-				pending.map(async (url) => [url, await getArticleThumbnailByUrl(url)] as const)
-			).then((entries) => {
-				thumbnails = { ...thumbnails, ...Object.fromEntries(entries) };
-			});
+		const pending = current.filter((url) => !(url in thumbnails));
+		if (pending.length === 0) return;
+		void Promise.all(
+			pending.map(async (url) => [url, await getArticleThumbnailByUrl(url)] as const)
+		).then((entries) => {
+			thumbnails = { ...thumbnails, ...Object.fromEntries(entries) };
 		});
 	});
-
-	function reasoningFor(article: AgentArticle): string {
-		return reasoningByArticle[article.url] || article.reasoning || '';
-	}
 
 	async function navigateToArticle(url: string, profileId?: string | null) {
 		if (profileId) viewState.currentProfileId = profileId;
@@ -47,32 +36,30 @@
 {#if articles.length > 0}
 	<div class="article-briefs">
 		{#each articles as article, index (article.url)}
-			<div class="article-brief" class:article-brief--snippet={!article.brief}>
-				{#if reasoningFor(article)}
-					<ReasoningPanel reasoning={reasoningFor(article)} />
-				{/if}
-				<MarkdownRenderer content={article.brief ?? article.snippet} fontSize={0.72} />
-				<div class="article-brief__source">
+			<div class="article-brief">
+				<button
+					type="button"
+					class="article-brief__source"
+					title={article.title ?? article.url}
+					onclick={() => navigateToArticle(article.url, article.profileId)}
+				>
 					<span class="article-brief__index">{index + 1}</span>
 					{#if thumbnails[article.url]}
+						<!-- Decorative: the wrapper button owns navigation, so no nested
+						     interactive elements. -->
 						<ProfileThumb
 							src={thumbnails[article.url]}
 							alt={article.title ?? article.url}
-							tooltip={article.title ?? article.url}
-							size={28}
+							size={22}
 							shape="rounded"
-							onClick={() => navigateToArticle(article.url, article.profileId)}
+							decorative
 						/>
 					{:else}
-						<Icon
-							name="FileText"
-							size={20}
-							onClick={() => navigateToArticle(article.url, article.profileId)}
-							tooltipProps={{ content: article.title ?? article.url }}
-						/>
+						<Icon name="FileText" size={18} />
 					{/if}
 					<span class="article-brief__title">{article.title ?? article.url}</span>
-				</div>
+				</button>
+				<ArticleMatchSnippet text={article.brief ?? article.snippet} />
 			</div>
 		{/each}
 	</div>
@@ -82,28 +69,30 @@
 	.article-briefs {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: 2rem;
+		margin-bottom: 2rem;
 	}
 
 	.article-brief {
-		display: flex;
-		flex-direction: column;
-		gap: 1rem;
-		padding: 1.3rem 2rem;
-		background: rgba(16, 16, 16, 0.816);
-		border-radius: var(--radius-lg);
-		border: 2px solid var(--comment-color);
-	}
-
-	.article-brief--snippet {
-		opacity: 0.75;
+		padding: 2rem;
+		border-radius: var(--radius-md);
+		background: rgba(16, 16, 16, 0.6);
 	}
 
 	.article-brief__source {
+		all: unset;
 		display: flex;
 		align-items: center;
 		gap: 0.45rem;
-		min-width: 0;
+		width: 100%;
+		padding: 0.25rem 0.75rem;
+		cursor: pointer;
+		color: var(--primary-color);
+		font-size: 0.7rem;
+	}
+
+	.article-brief__source:hover {
+		background: rgba(255, 255, 255, 0.04);
 	}
 
 	.article-brief__index {
@@ -116,13 +105,13 @@
 		border-radius: var(--radius-sm);
 		background: rgba(255, 255, 255, 0.1);
 		font-size: 0.65rem;
-		color: var(--primary-color);
 		flex-shrink: 0;
 	}
 
 	.article-brief__title {
-		font-size: 0.7rem;
-		color: var(--primary-color);
+		flex: 1;
+		color: var(--comment-color);
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
