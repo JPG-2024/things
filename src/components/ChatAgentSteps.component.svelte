@@ -56,8 +56,7 @@
 
 	.agent-step {
 		font-size: 0.68rem;
-		border-left: 2px solid rgba(255, 255, 255, 0.12);
-		padding-left: 0.4rem;
+		padding: 0.3rem 0;
 	}
 
 	.agent-step__summary {
