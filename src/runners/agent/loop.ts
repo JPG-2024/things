@@ -17,7 +17,13 @@ import type {
 	LlamaChatToolCall
 } from '@/lib/utils/inference/llama-completions';
 import { isContextSizeError } from '@/runners/shared/contextSizeError';
-import { AGENT_TOOLS, type AgentSource, type AgentTool, type ToolResult } from './tools';
+import {
+	AGENT_TOOLS,
+	type AgentSearchKnobs,
+	type AgentSource,
+	type AgentTool,
+	type ToolResult
+} from './tools';
 
 export type AgentCompleteFn = (
 	request: LlamaChatCompletionsRequest,
@@ -39,6 +45,10 @@ export interface AgentLoopOptions {
 	/** Minimum distinct, successfully executed tool calls before a final answer is accepted. */
 	minToolCalls?: number;
 	toolChoice?: 'auto' | 'required';
+	/** Caps for the search/read tools; omitted values fall back to the module defaults. */
+	searchKnobs?: AgentSearchKnobs;
+	/** Article characters sent to a per-article brief; the loop's tool result is unaffected. */
+	briefBodyCapChars?: number;
 	keepToolResults?: number;
 	signal?: AbortSignal;
 	/** Iteration completions only; conclusions use the dedicated callbacks below. */
@@ -103,6 +113,7 @@ function conclusionUserContent(question: string, articles: AgentArticle[]): stri
 
 const DEFAULT_MAX_ITERATIONS = 8;
 const DEFAULT_KEEP_TOOL_RESULTS = 6;
+const DEFAULT_BRIEF_BODY_CHARS = 3000;
 
 function effortField(
 	effort: string | undefined
@@ -130,6 +141,14 @@ function prepareMessages(history: LlamaChatMessage[], keepToolResults: number): 
 		seenToolResults++;
 	}
 	return copies;
+}
+
+/** Trims the body handed to a brief, preferring a paragraph boundary. */
+function capBriefBody(body: string, maxChars: number): string {
+	if (body.length <= maxChars) return body;
+	const cut = body.slice(0, maxChars);
+	const lastBreak = cut.lastIndexOf('\n\n');
+	return lastBreak >= maxChars / 2 ? cut.slice(0, lastBreak) : cut;
 }
 
 /** Lazy import keeps this module testable without the inference stack. */
@@ -184,6 +203,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 	const maxIterations = options.maxIterations ?? DEFAULT_MAX_ITERATIONS;
 	const minToolCalls = options.minToolCalls ?? 0;
 	const keepToolResults = options.keepToolResults ?? DEFAULT_KEEP_TOOL_RESULTS;
+	const briefBodyCapChars = options.briefBodyCapChars ?? DEFAULT_BRIEF_BODY_CHARS;
 	const systemPrompt = options.systemPrompt ?? AGENT_DEFAULT_SYSTEM_PROMPT;
 	const executedCallKeys = new Set<string>();
 	const sources = new Map<string, AgentArticle>();
@@ -195,12 +215,13 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 		pendingBriefs.length = 0;
 	}
 
+	const question = [...options.messages].reverse().find((message) => message.role === 'user');
+	const questionText = typeof question?.content === 'string' ? question.content : '';
+
 	const history: LlamaChatMessage[] = [
 		...(systemPrompt ? [{ role: 'system' as const, content: systemPrompt }] : []),
 		...options.messages
 	];
-	const question = [...options.messages].reverse().find((message) => message.role === 'user');
-	const questionText = typeof question?.content === 'string' ? question.content : '';
 	let lastContent = '';
 
 	function collectSources(found: AgentSource[] | undefined, iteration: number): void {
@@ -214,6 +235,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 
 	/** One short, article-scoped answer: the map step of the run. */
 	function briefArticle(source: AgentSource, body: string, iteration: number): Promise<void> {
+		const briefBody = capBriefBody(body, briefBodyCapChars);
 		return (async () => {
 			let reasoning = '';
 			try {
@@ -227,7 +249,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 								content:
 									`Pregunta: ${questionText}\n\n` +
 									`Artículo: ${source.title ?? source.url}\nURL: ${source.url}\n\n` +
-									`Cuerpo:\n${body}`
+									`Cuerpo:\n${briefBody}`
 							}
 						],
 						stream: true,
@@ -349,7 +371,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 							JSON.stringify(tool.schema.function.parameters ?? {})
 					};
 				} else {
-					result = await tool.execute(args);
+					result = await tool.execute(args, { knobs: options.searchKnobs });
 					executedCallKeys.add(`${name}:${stableValue(args)}`);
 					collectSources(result.sources, iteration);
 				}

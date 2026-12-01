@@ -711,6 +711,45 @@
 				checked={viewState.chatToolChoice === 'required'}
 				onChange={(checked) => (viewState.chatToolChoice = checked ? 'required' : 'auto')}
 			/>
+			<FieldsRow columns={2}>
+				<NumberField
+					label="Match context (chars)"
+					min={20}
+					max={500}
+					tooltip="Raw-content characters kept on each side of a search match before the snippet is assembled."
+					bind:value={viewState.chatAgentSearchContextChars}
+				/>
+				<NumberField
+					label="Snippet cap (chars)"
+					min={100}
+					max={2000}
+					tooltip="Total length cap of one search snippet or read preview; the match itself is never cut."
+					bind:value={viewState.chatAgentSnippetCapChars}
+				/>
+			</FieldsRow>
+			<FieldsRow columns={3}>
+				<NumberField
+					label="Search results cap"
+					min={1}
+					max={50}
+					tooltip="How many articles one search_raw_content call may list."
+					bind:value={viewState.chatAgentSearchResultCap}
+				/>
+				<NumberField
+					label="Read body cap (chars)"
+					min={1000}
+					max={50000}
+					tooltip="Body characters one read_raw_content call may return before it is truncated."
+					bind:value={viewState.chatAgentReadBodyCapChars}
+				/>
+				<NumberField
+					label="Brief body cap (chars)"
+					min={300}
+					max={50000}
+					tooltip="Article characters sent to the short per-article brief under each source. The chat keeps reading up to 'Read body cap'."
+					bind:value={viewState.chatAgentBriefBodyCapChars}
+				/>
+			</FieldsRow>
 			<FieldsRow columns={3}>
 				<SearchDropdownField
 					label="Agent loop reasoning"

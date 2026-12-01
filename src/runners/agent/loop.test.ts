@@ -322,6 +322,39 @@ describe('runAgentLoop', () => {
 		expect(result.finalText).toBe('conclusion [1]');
 	});
 
+	test('caps the body sent to a brief without touching the tool result', async () => {
+		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
+		const firstParagraph = 'a'.repeat(200);
+		const secondParagraph = 'b'.repeat(200);
+		const thirdParagraph = 'c'.repeat(200);
+		const body = `${firstParagraph}\n\n${secondParagraph}\n\n${thirdParagraph}`;
+		const read: AgentTool = {
+			schema: { type: 'function', function: { name: 'read', parameters: { type: 'object' } } },
+			execute: async () => ({ ok: true, text: body, sources: [source] })
+		};
+		const { complete, requests } = scripted(
+			asksForTool(toolCall('read', { url: 'https://a' })),
+			response({ role: 'assistant', content: 'brief' }),
+			response({ role: 'assistant', content: 'loop answer' }),
+			response({ role: 'assistant', content: 'conclusion [1]' })
+		);
+
+		const result = await runAgentLoop({
+			messages: [{ role: 'user', content: 'question?' }],
+			tools: { read },
+			complete,
+			conclude: true,
+			briefBodyCapChars: 450
+		});
+
+		const briefPrompt = String(requests[1].messages[1].content);
+		expect(briefPrompt).toContain(firstParagraph);
+		expect(briefPrompt).toContain(secondParagraph);
+		expect(briefPrompt).not.toContain(thirdParagraph);
+		// The loop's own tool result keeps the full body.
+		expect(result.messages.find((message) => message.role === 'tool')?.content).toBe(body);
+	});
+
 	test('a brief does not block the next iteration but is settled before the conclusion', async () => {
 		const source: AgentSource = { url: 'https://a', title: 'A', snippet: 'snippet a' };
 		let calls = 0;

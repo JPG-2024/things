@@ -128,6 +128,11 @@ function serializeView() {
 		chatAgentIterationEffort: viewState.chatAgentIterationEffort,
 		chatAgentBriefEffort: viewState.chatAgentBriefEffort,
 		chatAgentConclusionEffort: viewState.chatAgentConclusionEffort,
+		chatAgentSearchContextChars: viewState.chatAgentSearchContextChars,
+		chatAgentSnippetCapChars: viewState.chatAgentSnippetCapChars,
+		chatAgentSearchResultCap: viewState.chatAgentSearchResultCap,
+		chatAgentReadBodyCapChars: viewState.chatAgentReadBodyCapChars,
+		chatAgentBriefBodyCapChars: viewState.chatAgentBriefBodyCapChars,
 		conversationSystemPrompt: viewState.conversationSystemPrompt,
 		conversationExtraUserPrompt: viewState.conversationExtraUserPrompt,
 		conversationTemperature: viewState.conversationTemperature,
@@ -293,6 +298,33 @@ function applyView(raw: unknown): void {
 	}
 	if (isChatReasoningEffort(raw.chatAgentConclusionEffort)) {
 		viewState.chatAgentConclusionEffort = raw.chatAgentConclusionEffort;
+	}
+	if (typeof raw.chatAgentSearchContextChars === 'number') {
+		viewState.chatAgentSearchContextChars = clamp(
+			Math.trunc(raw.chatAgentSearchContextChars),
+			20,
+			500
+		);
+	}
+	if (typeof raw.chatAgentSnippetCapChars === 'number') {
+		viewState.chatAgentSnippetCapChars = clamp(Math.trunc(raw.chatAgentSnippetCapChars), 100, 2000);
+	}
+	if (typeof raw.chatAgentSearchResultCap === 'number') {
+		viewState.chatAgentSearchResultCap = clamp(Math.trunc(raw.chatAgentSearchResultCap), 1, 50);
+	}
+	if (typeof raw.chatAgentReadBodyCapChars === 'number') {
+		viewState.chatAgentReadBodyCapChars = clamp(
+			Math.trunc(raw.chatAgentReadBodyCapChars),
+			1000,
+			50000
+		);
+	}
+	if (typeof raw.chatAgentBriefBodyCapChars === 'number') {
+		viewState.chatAgentBriefBodyCapChars = clamp(
+			Math.trunc(raw.chatAgentBriefBodyCapChars),
+			300,
+			50000
+		);
 	}
 	if (typeof raw.conversationSystemPrompt === 'string') {
 		viewState.conversationSystemPrompt = raw.conversationSystemPrompt;

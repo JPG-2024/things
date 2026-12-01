@@ -58,7 +58,7 @@ function fakeDeps(
 }
 
 describe('createAgentTools', () => {
-	test('normalizes patterns: trims, drops short/duplicate, caps at 5', async () => {
+	test('normalizes patterns: trims, drops short/duplicate, caps at 3', async () => {
 		const calls: Array<{ pattern: string; contextChars: number }> = [];
 		const tools = createAgentTools(fakeDeps({}, null, calls));
 
@@ -67,12 +67,12 @@ describe('createAgentTools', () => {
 		});
 
 		expect(calls).toEqual(
-			['nvidia', 'data centers', 'riesgos', 'llm', 'otro'].map((pattern) => ({
+			['nvidia', 'data centers', 'riesgos'].map((pattern) => ({
 				pattern,
 				contextChars: 60
 			}))
 		);
-		expect(result.text).toContain('only the first 5 patterns were used');
+		expect(result.text).toContain('only the first 3 patterns were used');
 	});
 
 	test('a non-array patterns argument is a logical result, not a throw', async () => {
@@ -166,6 +166,43 @@ describe('createAgentTools', () => {
 		expect(snippet).toContain('«the needle»');
 		// 300 chars of before/match/after, plus the two guillemets.
 		expect(Array.from(snippet).length).toBeLessThanOrEqual(302);
+	});
+
+	test('knobs override the search and read caps', async () => {
+		const calls: Array<{ pattern: string; contextChars: number }> = [];
+		const tools = createAgentTools(
+			fakeDeps(
+				{
+					needle: [
+						match('https://a', 1, {
+							before: 'a'.repeat(50),
+							after: 'b'.repeat(50)
+						})
+					]
+				},
+				'body'.repeat(100),
+				calls
+			)
+		);
+
+		const search = await tools.search_raw_content.execute(
+			{ patterns: ['needle'] },
+			{ knobs: { contextChars: 123, snippetCapChars: 20, resultCap: 1, readBodyCapChars: 1000 } }
+		);
+		expect(calls[0]).toEqual({ pattern: 'needle', contextChars: 123 });
+		// Snippet cap 20 chars + match (6) can only keep 14 of the 100 context
+		// chars; the guillemets are on top of the cap.
+		const snippet = search.text.split('\n').find((line) => line.startsWith('  ')) ?? '';
+		expect(Array.from(snippet.slice(2)).length).toBeLessThanOrEqual(22);
+		expect(search.text).toContain('«needle»');
+		expect(search.text).not.toContain('a'.repeat(50));
+
+		const read = await tools.read_raw_content.execute(
+			{ url: 'https://a' },
+			{ knobs: { contextChars: 60, snippetCapChars: 300, resultCap: 15, readBodyCapChars: 10 } }
+		);
+		expect(read.text).toContain('[…truncado: 400 chars');
+		expect(read.sources?.[0]?.snippet?.length).toBe(300); // snippet cap, not the read cap
 	});
 
 	test('require: all intersects patterns and shows each per-pattern snippet', async () => {

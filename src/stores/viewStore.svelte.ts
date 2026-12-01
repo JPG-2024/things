@@ -366,6 +366,15 @@ class ViewState {
 	chatAgentIterationEffort = $state<ChatReasoningEffort>('none');
 	chatAgentBriefEffort = $state<ChatReasoningEffort>('none');
 	chatAgentConclusionEffort = $state<ChatReasoningEffort>('none');
+	// Agent tool caps (Settings → Chat context): how much raw context the
+	// search snippets carry, how big one snippet/result list may get and how
+	// much of a body a single read may return.
+	chatAgentSearchContextChars = $state(60);
+	chatAgentSnippetCapChars = $state(300);
+	chatAgentSearchResultCap = $state(15);
+	chatAgentReadBodyCapChars = $state(12_000);
+	// Caps only the article text sent to a per-article brief, never what the loop reads.
+	chatAgentBriefBodyCapChars = $state(3_000);
 	// Whether the chat modal is open. Lives here (not in the layout) so any
 	// component can open the chat, not just the Space hotkey.
 	chatOpen = $state(false);
