@@ -489,8 +489,8 @@
 	class:flashy
 	class:embeddings-processed={viewState.embeddingsProcessed}
 >
-	<!-- Root render boundary: a crashed view is replaced by the fallback (and
-	  reported), while everything around it — modals, players, the error
+	<!-- Root render boundary: a crashed view is replaced by the failed snippet
+	  (and reported), while everything around it — modals, players, the error
 	  center itself — keeps working. -->
 	<svelte:boundary
 		onerror={(error) => {
@@ -502,10 +502,15 @@
 		}}
 	>
 		{@render children()}
-		{#snippet fallback()}
+		<!-- The error is already reported through onerror; only reset is needed here. -->
+		<!-- eslint-disable-next-line @typescript-eslint/no-unused-vars -->
+		{#snippet failed(error, reset)}
 			<div class="render-boundary-fallback">
 				<p>This view crashed while rendering.</p>
-				<Button onClick={() => window.location.reload()}>Reload</Button>
+				<div class="render-boundary-actions">
+					<Button onClick={reset}>Try again</Button>
+					<Button onClick={() => window.location.reload()}>Reload</Button>
+				</div>
 			</div>
 		{/snippet}
 	</svelte:boundary>
@@ -967,5 +972,10 @@
 		height: 100vh;
 		color: var(--gray-200);
 		font-family: var(--font-secondary);
+	}
+
+	.render-boundary-actions {
+		display: flex;
+		gap: 0.5rem;
 	}
 </style>
