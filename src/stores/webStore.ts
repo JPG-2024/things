@@ -152,6 +152,9 @@ export type WebStoreCategoryRecord = {
 	description?: string | null;
 	lastModified: number;
 	deletedAt: number | null;
+	/** Derived from `favoritedAt`; the boolean the UI toggles. */
+	favorite?: boolean;
+	favoritedAt?: number | null;
 };
 
 export type UpsertWebStoreCategoryInput = {
@@ -948,6 +951,19 @@ export async function setProfileFavorite(profileId: string, favorite: boolean): 
 	}
 }
 
+/** Stars/unstars a category row. Returns whether a row was actually updated. */
+export async function setCategoryFavorite(categoryId: string, favorite: boolean): Promise<boolean> {
+	try {
+		return await invoke<boolean>('update_web_store_category_favorite', {
+			id: categoryId,
+			favorite
+		});
+	} catch (error) {
+		console.error(`Error setting category favorite (id='${categoryId}'):`, error);
+		return false;
+	}
+}
+
 /**
  * Persists (or clears, with `null`) the generated description of a profile
  * card (channel or domain; the Rust side resolves which table holds the id,
@@ -1094,7 +1110,11 @@ export async function fetchRemoteProfile(profileName: string): Promise<RemotePro
 
 export async function getCategories(): Promise<WebStoreCategoryRecord[]> {
 	try {
-		return await invoke<WebStoreCategoryRecord[]>('list_web_store_categories');
+		const records = await invoke<WebStoreCategoryRecord[]>('list_web_store_categories');
+		return records.map((record) => ({
+			...record,
+			favorite: record.favoritedAt != null
+		}));
 	} catch (error) {
 		console.error('Error fetching categories:', error);
 		return [];

@@ -30,7 +30,14 @@ export function collectArticleTexts(articles: ArticleRecord[]): string[] {
 	return items;
 }
 
-export async function generateProfileSummary(articles: ArticleRecord[]): Promise<string> {
+interface SummaryOptions {
+	scope?: 'profile' | 'category';
+}
+
+export async function generateProfileSummary(
+	articles: ArticleRecord[],
+	{ scope = 'profile' }: SummaryOptions = {}
+): Promise<string> {
 	const items = collectArticleTexts(articles);
 	if (items.length === 0) {
 		throw new Error('No titles or summaries available for the fetched articles');
@@ -49,12 +56,11 @@ export async function generateProfileSummary(articles: ArticleRecord[]): Promise
 		messages: [
 			{
 				role: 'system',
-				content:
-					'You are an assistant that writes short profile descriptions. Write a concise description of 2-3 sentences summarizing the topics these articles cover. No markdown, no title, no bullet lists.'
+				content: `You are an assistant that writes short ${scope} descriptions. Write a concise description of 2-3 sentences summarizing the topics these articles cover. No markdown, no title, no bullet lists.`
 			},
 			{
 				role: 'user',
-				content: `Articles fetched for this profile:\n\n${text}\n\nWrite a short description of what this profile covers.`
+				content: `Articles fetched for this ${scope}:\n\n${text}\n\nWrite a short description of what this ${scope} covers.`
 			}
 		]
 	});

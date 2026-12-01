@@ -46,7 +46,8 @@ pub use crate::web_store::{
     search_raw_content, set_profile_article_order,
     update_category_exemplars_model, update_profile_summary, update_web_store_article_error,
     update_web_store_article_favorite, update_web_store_article_viewed,
-    update_web_store_profile_favorite, upsert_category_exemplar, upsert_web_store_article,
+    update_web_store_category_favorite, update_web_store_profile_favorite,
+    upsert_category_exemplar, upsert_web_store_article,
     upsert_web_store_category, upsert_web_store_domain, upsert_web_store_profile,
     write_raw_content,
 };
@@ -215,6 +216,7 @@ pub fn run() {
             update_web_store_article_viewed,
             update_web_store_article_favorite,
             update_web_store_profile_favorite,
+            update_web_store_category_favorite,
             update_profile_summary,
             update_web_store_article_error,
             delete_web_store_domain,

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { getArticleByUrl } from '@/stores/webStore';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
-	import Icon from './Icon.svelte';
+	import FavoriteStar from './FavoriteStar.svelte';
 
 	interface Props {
 		url: string | null;
@@ -38,53 +38,6 @@
 	}
 </script>
 
-{#if marker}
-	<span class="favorite-button" class:favorite aria-hidden="true">
-		<Icon name="Star" size={16} color="yellow" />
-	</span>
-{:else}
-	<button class="full-content-button favorite-button" class:favorite onclick={toggleFavorite}>
-		<!-- No `size`: inside the article toolbar the 20px come from the
-		     `toolbar-icon-size` context. -->
-		<Icon
-			name="Star"
-			color="yellow"
-			tooltipProps={{ content: favorite ? 'Remove from favorites' : 'Add to favorites' }}
-		/>
-	</button>
-{/if}
-
-<style>
-	.full-content-button {
-		background: none;
-		border: none;
-		cursor: pointer;
-		border-radius: var(--radius-sm);
-		transition: background-color 0.2s;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-	}
-
-	.full-content-button:hover {
-		background-color: var(--hover-bg);
-	}
-
-	/* Marker mode: same star fill rules, flex layout without button chrome. */
-	span.favorite-button {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-	}
-
-	/* Outlined star when unfilled, solid primary once saved. */
-	.favorite-button :global(svg) {
-		fill: transparent;
-		transition: fill 0.15s;
-	}
-
-	.favorite-button.favorite :global(svg) {
-		fill: yellow;
-	}
-</style>
+<!-- Button mode inherits the size from the article toolbar's
+     toolbar-icon-size context; marker stacks keep their 16px star. -->
+<FavoriteStar {marker} size={marker ? 16 : undefined} {favorite} onToggle={toggleFavorite} />

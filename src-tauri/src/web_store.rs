@@ -189,6 +189,7 @@ pub struct WebStoreCategoryRecord {
     pub description: Option<String>,
     pub last_modified: i64,
     pub deleted_at: Option<i64>,
+    pub favorited_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -398,7 +399,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             last_modified INTEGER NOT NULL,
-            deleted_at INTEGER
+            deleted_at INTEGER,
+            favorited_at INTEGER
         );
 
         CREATE TABLE IF NOT EXISTS article_category (
@@ -540,6 +542,13 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         "web_categories",
         "description",
         "ALTER TABLE web_categories ADD COLUMN description TEXT",
+    )?;
+    // NULL = not favorited; set to the toggle time (ms) when starred.
+    ensure_column(
+        conn,
+        "web_categories",
+        "favorited_at",
+        "ALTER TABLE web_categories ADD COLUMN favorited_at INTEGER",
     )?;
     migrate_drop_template_tables(conn)?;
     migrate_drop_last_video_date_column(conn)?;
@@ -2293,6 +2302,35 @@ pub async fn update_web_store_profile_favorite(
     update_profile_favorite_row(&conn, &id, favorite)
 }
 
+/// Stars/unstars a category row with the same NULL/timestamp semantics as
+/// `update_profile_favorite_row`. Returns whether a row was actually updated.
+fn update_category_favorite_row(
+    conn: &Connection,
+    id: &str,
+    favorite: bool,
+) -> Result<bool, String> {
+    let changes = conn
+        .execute(
+            "UPDATE web_categories
+             SET favorited_at = CASE WHEN ?1 = 1 THEN ?2 ELSE NULL END
+             WHERE id = ?3",
+            params![favorite as i64, chrono_like_now(), id],
+        )
+        .map_err(|error| error.to_string())?;
+
+    Ok(changes > 0)
+}
+
+#[tauri::command]
+pub async fn update_web_store_category_favorite(
+    app: AppHandle,
+    id: String,
+    favorite: bool,
+) -> Result<bool, String> {
+    let conn = get_db(&app)?;
+    update_category_favorite_row(&conn, &id, favorite)
+}
+
 /// Writes the generated description of a profile card (channel or domain).
 /// The id lives in `web_domains` or `web_profiles`; the domain-first branch
 /// mirrors `update_profile_favorite_row`/`get_web_store_profile`. A blank
@@ -3212,7 +3250,7 @@ pub async fn list_web_store_categories(
     let conn = get_db(&app)?;
 
     let mut stmt = conn
-        .prepare("SELECT id, name, description, last_modified, deleted_at FROM web_categories WHERE deleted_at IS NULL ORDER BY name ASC")
+        .prepare("SELECT id, name, description, last_modified, deleted_at, favorited_at FROM web_categories WHERE deleted_at IS NULL ORDER BY name ASC")
         .map_err(|error| error.to_string())?;
 
     let category_iter = stmt
@@ -3223,6 +3261,7 @@ pub async fn list_web_store_categories(
                 description: row.get(2)?,
                 last_modified: row.get(3)?,
                 deleted_at: row.get(4)?,
+                favorited_at: row.get(5)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -6247,6 +6286,34 @@ mod tests {
 
         // An unknown id reports "not updated" so callers skip cache mutation.
         assert!(!update_profile_favorite_row(&conn, "missing.example", true).expect("unknown id"));
+    }
+
+    #[test]
+    fn update_category_favorite_round_trips_and_reports_unknown_ids() {
+        let conn = build_in_memory_db();
+        insert_category(&conn, "news", "News");
+
+        assert!(update_category_favorite_row(&conn, "news", true).expect("star"));
+        let starred: Option<i64> = conn
+            .query_row(
+                "SELECT favorited_at FROM web_categories WHERE id = ?1",
+                params!["news"],
+                |row| row.get(0),
+            )
+            .expect("query category");
+        assert!(starred.is_some(), "category must carry the flag");
+
+        assert!(update_category_favorite_row(&conn, "news", false).expect("unstar"));
+        let unstarred: Option<i64> = conn
+            .query_row(
+                "SELECT favorited_at FROM web_categories WHERE id = ?1",
+                params!["news"],
+                |row| row.get(0),
+            )
+            .expect("query category");
+        assert!(unstarred.is_none(), "unstar must clear the flag");
+
+        assert!(!update_category_favorite_row(&conn, "missing", true).expect("unknown id"));
     }
 
     #[test]
