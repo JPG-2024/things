@@ -1,5 +1,9 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { viewState, drawersState } from '@/stores/viewStore.svelte';
+	import { chatState } from '@/stores/chatStore.svelte';
+	import { resolveChatScope } from '@/lib/utils/chatScope';
 	import { articleState } from '@/stores/articleStore.svelte';
 	import Icon from './Icon.svelte';
 	import DeleteButton from './DeleteButton.svelte';
@@ -54,16 +58,15 @@
 	}
 
 	/**
-	 * Opens the chat with a fixed first prompt. The chat reads the current
-	 * article: embeddings search is forced on and the scope to "this article"
-	 * (ChatModal enforces the same when it consumes the prompt, so it also
-	 * holds while the chat is already open).
+	 * Opens the chat with a fixed first prompt. The scope is captured here,
+	 * while the article route is active; the chat page itself cannot see it.
 	 */
 	function openTakeawaysChat() {
+		chatState.setScope('default', resolveChatScope(page.route.id, page.params));
 		viewState.chatSearchEnabled = true;
 		viewState.chatSearchScope = 'view';
 		viewState.pendingChatPrompt = 'give me 5 takeaways';
-		viewState.chatOpen = true;
+		void goto('/chat/default');
 	}
 
 	async function handleDelete() {

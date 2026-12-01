@@ -34,7 +34,7 @@ export type ArticleContentMode = 'both' | 'thumbnail' | 'title';
 // Where inference requests are sent: local llama.cpp, OpenRouter, or OpenCode Go.
 export type AiProvider = 'llama' | 'openrouter' | 'opencode';
 
-// Reasoning effort for ChatModal requests; 'none' disables thinking and each
+// Reasoning effort for chat requests; 'none' disables thinking and each
 // non-none level is forwarded as-is to the selected provider.
 export type ChatReasoningEffort = 'none' | 'low' | 'medium' | 'high';
 
@@ -335,7 +335,7 @@ class ViewState {
 	// When active, pasting a URL on the dashboard captures the article in the
 	// background instead of navigating to it.
 	captureOnlyOnPaste = $state(false);
-	// Chat (ChatModal) retrieval over the LanceDB embedding tables. `tables` is
+	// Chat retrieval over the LanceDB embedding tables. `tables` is
 	// a comma-separated list of task ids; a table that was never indexed is
 	// simply skipped by the search.
 	chatSearchEnabled = $state(true);
@@ -349,7 +349,7 @@ class ViewState {
 	// `view` narrows retrieval to what is on screen (the open article, profile
 	// or category); `library` always searches every indexed chunk.
 	chatSearchScope = $state<'view' | 'library'>('view');
-	// Chat (ChatModal) reasoning effort sent with every request; the provider
+	// Chat reasoning effort sent with every request; the provider
 	// adapters translate `reasoning_effort` into their own native fields.
 	chatReasoningEffort = $state<ChatReasoningEffort>('none');
 	// Agent loop: let the chat call search/read tools instead of answering in
@@ -375,11 +375,8 @@ class ViewState {
 	chatAgentReadBodyCapChars = $state(12_000);
 	// Caps only the article text sent to a per-article brief, never what the loop reads.
 	chatAgentBriefBodyCapChars = $state(3_000);
-	// Whether the chat modal is open. Lives here (not in the layout) so any
-	// component can open the chat, not just the Space hotkey.
-	chatOpen = $state(false);
 	// Prompt queued by an outside launcher (e.g. the takeaways icon): consumed
-	// and cleared by ChatModal, which sends it as the first user turn.
+	// and cleared by the chat view, which sends it as the first user turn.
 	pendingChatPrompt = $state<string | null>(null);
 
 	conversationSystemPrompt = $state(CONVERSATION_SYSTEM_PROMPT_DEFAULT);

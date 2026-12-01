@@ -1,0 +1,508 @@
+/**
+ * Conversation state, keyed by chat slot id.
+ *
+ * A slot owns everything that must survive a route change: the scope captured
+ * when the chat was opened, the transcript, and an in-flight stream. The view
+ * only renders a slot and forwards user intents, so navigating away from
+ * `/chat/[id]` mid-answer does not abort it.
+ */
+import { SvelteMap } from 'svelte/reactivity';
+import { ensureAudioContext } from '@/lib/audioContextManager';
+import { ttsState } from '@/stores/ttsStore.svelte';
+import {
+	viewState,
+	resolveConversationSystemPrompt,
+	type ChatReasoningEffort
+} from '@/stores/viewStore.svelte';
+import {
+	chatCompletions,
+	type LlamaChatCompletionsRequest
+} from '@/lib/utils/inference/chat-completions-provider';
+import { retrieveContextChunks, type SearchChunkResult } from '@/lib/utils/embeddingStore';
+import type { ChatScope } from '@/lib/utils/chatScope';
+import { answerWindows, type QuestionMessage } from '@/lib/utils/questionWindows';
+import { readRawContent } from '@/lib/utils/rawContent';
+import { createReasoningTagSplitter, splitThoughtTags } from '@/lib/utils/reasoningTags';
+import { runAgentLoop, type AgentArticle } from '@/runners/agent/loop';
+
+export interface AgentStep {
+	id: string;
+	name: string;
+	args: string;
+	result: string;
+	done: boolean;
+}
+
+export interface ChatMessage {
+	id: string;
+	role: 'user' | 'assistant';
+	content: string;
+	done: boolean;
+	reasoning?: string;
+	sources?: SearchChunkResult[];
+	/** Scope label when a scoped retrieval came back empty, for the hint. */
+	scopeMiss?: string;
+	steps?: AgentStep[];
+	articleBriefs?: AgentArticle[];
+}
+
+function sameScope(a: ChatScope, b: ChatScope): boolean {
+	return (
+		a.kind === b.kind &&
+		a.articleUrl === b.articleUrl &&
+		a.profileId === b.profileId &&
+		a.category === b.category
+	);
+}
+
+/** One conversation. Fields are individually reactive, even inside SvelteMap. */
+export class ChatSlot {
+	/** Scope captured when the chat was opened; null until then (whole library). */
+	scope: ChatScope | null = $state(null);
+	searchEnabled: boolean = $state(viewState.chatSearchEnabled);
+	messages: ChatMessage[] = $state([]);
+	userPrompt: string = $state('');
+
+	streamedText: string = $state('');
+	streamedReasoning: string = $state('');
+	streamedSteps: AgentStep[] = $state([]);
+	streamedArticles: AgentArticle[] = $state([]);
+	windowStatus: string | null = $state(null);
+	streaming: boolean = $state(false);
+	searching: boolean = $state(false);
+	error: string | null = $state(null);
+	activeAssistantId: string | null = $state(null);
+
+	/** Bumped on stream events so the view can schedule a scroll. */
+	scrollPulse: number = $state(0);
+
+	/** Full-text scope: body cached per url; last divisor that fit is reused. */
+	fullTextCache: { url: string; content: string } | null = null;
+	fullTextDivisor: { url: string; divisor: number } | null = null;
+	/** Bumped by reset so a retrieval landing afterwards is discarded. */
+	requestEpoch = 0;
+	abortController: AbortController | null = null;
+
+	touch(): void {
+		this.scrollPulse++;
+	}
+}
+
+class ChatState {
+	readonly slots = new SvelteMap<string, ChatSlot>();
+
+	getSlot(id: string): ChatSlot {
+		let slot = this.slots.get(id);
+		if (!slot) {
+			slot = new ChatSlot();
+			this.slots.set(id, slot);
+		}
+		return slot;
+	}
+
+	setScope(id: string, scope: ChatScope): void {
+		const slot = this.getSlot(id);
+		// Opening a different context starts a new conversation: mixing turns
+		// about two articles under one scope would make the retrieval filter
+		// meaningless for the earlier ones. Re-opening the same scope keeps it.
+		if (slot.scope && !sameScope(slot.scope, scope)) this.resetSlot(id);
+		slot.scope = scope;
+		// A launcher forces "this article" scope plus retrieval on.
+		if (scope.kind === 'article') {
+			slot.searchEnabled = true;
+			viewState.chatSearchScope = 'view';
+		}
+	}
+
+	toggleSearch(id: string): void {
+		const slot = this.getSlot(id);
+		slot.searchEnabled = !slot.searchEnabled;
+		viewState.chatSearchEnabled = slot.searchEnabled;
+	}
+
+	toggleScope(): void {
+		viewState.chatSearchScope = viewState.chatSearchScope === 'view' ? 'library' : 'view';
+	}
+
+	toggleAgent(): void {
+		viewState.chatAgentEnabled = !viewState.chatAgentEnabled;
+	}
+
+	selectReasoningEffort(effort: ChatReasoningEffort): void {
+		viewState.chatReasoningEffort = effort;
+	}
+
+	resetSlot(id: string): void {
+		const slot = this.getSlot(id);
+		slot.abortController?.abort();
+		slot.abortController = null;
+		slot.requestEpoch++;
+		slot.messages = [];
+		slot.fullTextCache = null;
+		slot.fullTextDivisor = null;
+		slot.windowStatus = null;
+		slot.streamedText = '';
+		slot.streamedReasoning = '';
+		slot.streamedSteps = [];
+		slot.streamedArticles = [];
+		slot.streaming = false;
+		slot.searching = false;
+		slot.error = null;
+		slot.activeAssistantId = null;
+		slot.touch();
+	}
+
+	stop(id: string): void {
+		this.getSlot(id).abortController?.abort();
+	}
+
+	/** Launcher-initiated prompt (e.g. the takeaways icon). */
+	consumePendingPrompt(id: string, scope: ChatScope): void {
+		const prompt = viewState.pendingChatPrompt;
+		if (!prompt) return;
+		viewState.pendingChatPrompt = null;
+		this.setScope(id, scope);
+		const slot = this.getSlot(id);
+		if (slot.streaming || slot.searching) return;
+		void this.send(id, prompt);
+	}
+
+	/**
+	 * Retrieval hook: searches the configured embedding tables with the user's
+	 * message. A non-null `scope` is a hard filter inside LanceDB, so a scoped
+	 * retrieval never leaks chunks from another article or profile. Best-effort.
+	 */
+	private async retrieveSources(
+		slot: ChatSlot,
+		query: string,
+		scopeFilter: ChatScope | null
+	): Promise<SearchChunkResult[]> {
+		if (!slot.searchEnabled || !viewState.embeddingsServiceUp) return [];
+		slot.searching = true;
+		try {
+			const tables = viewState.chatSearchTables
+				.split(',')
+				.map((t) => t.trim())
+				.filter(Boolean);
+			return await retrieveContextChunks({
+				tables,
+				query,
+				articleUrl: scopeFilter?.articleUrl,
+				profileId: scopeFilter?.profileId,
+				category: scopeFilter?.category,
+				maxResults: viewState.chatSearchMaxResults,
+				maxDistance: viewState.chatSearchMaxDistance
+			});
+		} catch (err) {
+			console.warn('[chat] embedding retrieval failed', err);
+			return [];
+		} finally {
+			slot.searching = false;
+		}
+	}
+
+	/** Raw body of the scoped article, cached for the slot's lifetime. */
+	private async loadFullText(slot: ChatSlot, url: string): Promise<string | null> {
+		if (slot.fullTextCache?.url === url) return slot.fullTextCache.content;
+		const content = await readRawContent(url);
+		const body = content?.trim();
+		if (!body) return null;
+		slot.fullTextCache = { url, content: body };
+		return body;
+	}
+
+	/** Numbered context block so the model can cite sources as `[1]`, `[2]`… */
+	private buildContextBlock(sources: SearchChunkResult[]): string {
+		const withText = sources.filter(
+			(s) => typeof s.chunkText === 'string' && s.chunkText.trim().length > 0
+		);
+		if (withText.length === 0) return '';
+		return withText
+			.map((s, i) => `[${i + 1}] ${s.articleUrl}\n${(s.chunkText as string).trim()}`)
+			.join('\n\n');
+	}
+
+	private generateId(): string {
+		return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+	}
+
+	private upsertArticle(slot: ChatSlot, article: AgentArticle): void {
+		const index = slot.streamedArticles.findIndex((a) => a.url === article.url);
+		if (index === -1) slot.streamedArticles.push(article);
+		else slot.streamedArticles[index] = article;
+		slot.touch();
+	}
+
+	/** Defensive copy: the message keeps its briefs even if the slot resets. */
+	private committedArticles(slot: ChatSlot): AgentArticle[] {
+		return slot.streamedArticles.map((article) => ({ ...article }));
+	}
+
+	private pushToolStep(slot: ChatSlot, name: string, args: Record<string, unknown>): void {
+		slot.streamedSteps.push({
+			id: this.generateId(),
+			name,
+			args: JSON.stringify(args).slice(0, 160),
+			result: '',
+			done: false
+		});
+		slot.touch();
+	}
+
+	private finishToolStep(slot: ChatSlot, name: string, result: string): void {
+		const step = [...slot.streamedSteps].reverse().find((s) => s.name === name && !s.done);
+		if (step) {
+			step.result = result;
+			step.done = true;
+		}
+		slot.touch();
+	}
+
+	async send(id: string, prompt: string): Promise<void> {
+		const slot = this.getSlot(id);
+		const trimmed = prompt.trim();
+		if (!trimmed || slot.streaming || slot.searching) return;
+
+		const epoch = slot.requestEpoch;
+		const activeScope =
+			viewState.chatSearchScope === 'view' && slot.scope && slot.scope.kind !== 'library'
+				? slot.scope
+				: null;
+		// Full-text scope replaces chunk retrieval with the raw body; any other
+		// scope keeps the chunk path (which no-ops while the service is down).
+		const scopeFilter =
+			slot.searchEnabled && (viewState.embeddingsServiceUp || activeScope?.kind === 'article')
+				? activeScope
+				: null;
+		const fullTextUrl = scopeFilter?.kind === 'article' ? scopeFilter.articleUrl : undefined;
+		const fullText = fullTextUrl ? { url: fullTextUrl } : null;
+		let sources: SearchChunkResult[] = [];
+		let rawBody: string | null = null;
+
+		if (fullText) {
+			rawBody = await this.loadFullText(slot, fullText.url);
+			if (rawBody === null) sources = await this.retrieveSources(slot, trimmed, scopeFilter);
+		} else {
+			sources = await this.retrieveSources(slot, trimmed, scopeFilter);
+		}
+
+		if (epoch !== slot.requestEpoch) return; // cleared while retrieving
+
+		const userMsg: ChatMessage = {
+			id: this.generateId(),
+			role: 'user',
+			content: trimmed,
+			done: true
+		};
+		slot.messages.push(userMsg);
+
+		const assistantId = this.generateId();
+		slot.messages.push({
+			id: assistantId,
+			role: 'assistant',
+			content: '',
+			done: false,
+			sources,
+			scopeMiss:
+				scopeFilter && !rawBody && sources.length === 0
+					? (scopeFilter.label ?? undefined)
+					: undefined
+		});
+
+		slot.streamedText = '';
+		slot.streamedReasoning = '';
+		slot.streamedSteps = [];
+		slot.streamedArticles = [];
+		slot.windowStatus = null;
+		slot.activeAssistantId = assistantId;
+		slot.streaming = true;
+		slot.error = null;
+		slot.abortController = new AbortController();
+		void ensureAudioContext();
+		slot.touch();
+
+		// Prior turns for the window path (`answerWindows` takes the question).
+		const priorHistory: QuestionMessage[] = [];
+		for (const m of slot.messages) {
+			if (m.id === assistantId || m.id === userMsg.id) continue;
+			if (m.role === 'user' || (m.role === 'assistant' && m.done)) {
+				priorHistory.push({ role: m.role, content: m.content });
+			}
+		}
+
+		const historyForApi: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
+			{
+				role: 'system',
+				content: resolveConversationSystemPrompt(viewState.conversationSystemPrompt)
+			}
+		];
+		for (const m of slot.messages) {
+			if (m.id === assistantId) break;
+			if (m.role === 'user' || (m.role === 'assistant' && m.done)) {
+				historyForApi.push({ role: m.role, content: m.content });
+			}
+		}
+
+		const contextBlock = this.buildContextBlock(sources);
+		if (contextBlock) {
+			const lastIdx = historyForApi.length - 1;
+			if (lastIdx >= 0 && historyForApi[lastIdx].role === 'user') {
+				historyForApi[lastIdx].content =
+					`Relevant context retrieved from the user's library (use it when relevant, cite as [1], [2]…; ignore it if it does not help):\n${contextBlock}\n\nQuestion:\n${historyForApi[lastIdx].content}`;
+			}
+		}
+
+		const request: LlamaChatCompletionsRequest = {
+			model: 'llama-server',
+			messages: historyForApi,
+			temperature: viewState.conversationTemperature,
+			max_completion_tokens: viewState.conversationMaxTokens,
+			top_p: viewState.conversationTopP,
+			frequency_penalty: viewState.conversationFrequencyPenalty,
+			presence_penalty: viewState.conversationPresencePenalty,
+			reasoning_effort: viewState.chatReasoningEffort
+		};
+
+		const tagSplitter = createReasoningTagSplitter();
+		let sawReasoningContent = false;
+		const onToken = (token: string) => {
+			const parts = tagSplitter.feed(token);
+			if (parts.reasoning) slot.streamedReasoning += parts.reasoning;
+			if (parts.content) slot.streamedText += parts.content;
+			slot.touch();
+		};
+		const onReasoningToken = (token: string) => {
+			sawReasoningContent = true;
+			slot.streamedReasoning += token;
+			slot.touch();
+		};
+		const signal = slot.abortController.signal;
+		const finish = (extra: Partial<ChatMessage> = {}, speak = true) => {
+			const idx = slot.messages.findIndex((m) => m.id === assistantId);
+			if (idx === -1) return;
+			slot.messages[idx] = { ...slot.messages[idx], ...extra };
+			if (speak && viewState.autoSpeechEnabled && slot.streamedText.trim()) {
+				void ensureAudioContext();
+				void ttsState.generateFromClipboard(slot.streamedText);
+			}
+			slot.touch();
+		};
+
+		try {
+			if (fullText && rawBody) {
+				const result = await answerWindows(rawBody, trimmed, {
+					startDivisor:
+						slot.fullTextDivisor?.url === fullText.url ? slot.fullTextDivisor.divisor : undefined,
+					systemPrompt: resolveConversationSystemPrompt(viewState.conversationSystemPrompt),
+					history: priorHistory,
+					signal,
+					onAttempt: (total) => (slot.windowStatus = `reading part 1/${total}`),
+					onWindow: (index, total) => {
+						slot.windowStatus =
+							index + 1 < total ? `reading part ${index + 2}/${total}` : 'merging partial answers…';
+					},
+					onToken,
+					onReasoningToken
+				});
+				slot.fullTextDivisor = { url: fullText.url, divisor: result.divisor };
+				if (!slot.streamedText.trim()) slot.streamedText = result.answer;
+				finish({
+					content: slot.streamedText,
+					reasoning: slot.streamedReasoning,
+					done: true
+				});
+			} else if (viewState.chatAgentEnabled) {
+				const result = await runAgentLoop({
+					messages: historyForApi,
+					systemPrompt: '',
+					toolChoice: viewState.chatToolChoice,
+					maxIterations: viewState.chatAgentMaxIterations,
+					minToolCalls: viewState.chatAgentMinToolCalls,
+					iterationReasoningEffort: viewState.chatAgentIterationEffort,
+					briefReasoningEffort: viewState.chatAgentBriefEffort,
+					conclusionReasoningEffort: viewState.chatReasoningEffort,
+					conclude: true,
+					briefBodyCapChars: viewState.chatAgentBriefBodyCapChars,
+					searchKnobs: {
+						contextChars: viewState.chatAgentSearchContextChars,
+						snippetCapChars: viewState.chatAgentSnippetCapChars,
+						resultCap: viewState.chatAgentSearchResultCap,
+						readBodyCapChars: viewState.chatAgentReadBodyCapChars
+					},
+					signal,
+					onConclusionToken: onToken,
+					onConclusionReasoningToken: onReasoningToken,
+					onToolCall: (name, args) => this.pushToolStep(slot, name, args),
+					onToolResult: (name, text) => this.finishToolStep(slot, name, text),
+					onSource: (source) => {
+						if (!slot.streamedArticles.some((a) => a.url === source.url)) {
+							this.upsertArticle(slot, { ...source, brief: null });
+						}
+					},
+					onArticleBrief: (article) => this.upsertArticle(slot, article)
+				});
+				if (!slot.streamedText.trim()) slot.streamedText = result.finalText;
+				finish({
+					content: slot.streamedText,
+					reasoning: slot.streamedReasoning,
+					done: true,
+					steps: slot.streamedSteps,
+					articleBriefs: this.committedArticles(slot)
+				});
+			} else {
+				const response = await chatCompletions(request, {
+					signal,
+					onToken,
+					onReasoningToken
+				});
+
+				const finalText = response.choices?.[0]?.message?.content;
+				let finalReasoning = '';
+				if (typeof finalText === 'string' && finalText) {
+					const parts = splitThoughtTags(finalText);
+					if (parts.content.trim()) slot.streamedText = parts.content;
+					if (parts.reasoning && !sawReasoningContent) {
+						slot.streamedReasoning += parts.reasoning;
+						finalReasoning = parts.reasoning;
+					}
+				}
+				finish({
+					content: slot.streamedText,
+					reasoning: slot.streamedReasoning || finalReasoning,
+					done: true
+				});
+			}
+		} catch (err) {
+			// A reset while the request was failing already replaced this slot's
+			// conversation: the error belongs to the discarded one.
+			if (epoch !== slot.requestEpoch) return;
+			if (err instanceof DOMException && err.name === 'AbortError') {
+				finish(
+					{
+						content: slot.streamedText,
+						reasoning: slot.streamedReasoning,
+						done: true,
+						steps: slot.streamedSteps,
+						articleBriefs: this.committedArticles(slot)
+					},
+					false
+				);
+				return;
+			}
+			slot.error = err instanceof Error ? err.message : 'Unknown error occurred';
+			finish({
+				done: true,
+				steps: slot.streamedSteps,
+				articleBriefs: this.committedArticles(slot)
+			});
+		} finally {
+			slot.streaming = false;
+			slot.windowStatus = null;
+			slot.activeAssistantId = null;
+			slot.abortController = null;
+			slot.touch();
+		}
+	}
+}
+
+export const chatState = new ChatState();

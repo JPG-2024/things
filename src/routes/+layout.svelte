@@ -8,7 +8,7 @@
 	import { onMount } from 'svelte';
 	import { listen } from '@tauri-apps/api/event';
 
-	import { afterNavigate, onNavigate } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import TTSPlayer from '@/components/TTSPlayer/TTSPlayer.svelte';
 	import FloatingYouTubePlayer from '@/components/youtube/FloatingYouTubePlayer.svelte';
 	import ConversationMode from '@/components/ConversationMode.svelte';
@@ -31,7 +31,6 @@
 	import DownloadModal from '@/components/DownloadModal.svelte';
 	import Drawer from '@/components/Drawer.svelte';
 	import Modal from '@/components/Modal.svelte';
-	import ChatModal from '@/components/ChatModal.svelte';
 	import DevFps from '@/components/DevFps.svelte';
 	import { errorStore } from '@/stores/errorStore.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
@@ -43,8 +42,9 @@
 	import { globalShortcutStore } from '@/stores/globalShortcutStore.svelte';
 	import Button from '@/components/inputs/Button.component.svelte';
 	import { selectedArticlesStore } from '@/stores/selectedArticlesStore.svelte';
-	import { recordNavigation } from '@/stores/navigationHistory.svelte';
-	import { VIEW_TRANSITIONS_ENABLED } from '@/lib/utils/vtNames';
+	import { navigateBack, recordNavigation } from '@/stores/navigationHistory.svelte';
+	import { chatState } from '@/stores/chatStore.svelte';
+	import { resolveChatScope } from '@/lib/utils/chatScope';
 	import { page } from '$app/state';
 	import { attachConsole } from '@tauri-apps/plugin-log';
 
@@ -195,8 +195,7 @@
 			drawersState.isOpen('settings') ||
 			drawersState.isOpen('downloads') ||
 			errorStore.open ||
-			conversationMode ||
-			viewState.chatOpen
+			conversationMode
 	);
 
 	/** `overlayActive` plus the TTS strip: drives the (currently inert) blur class. */
@@ -315,7 +314,7 @@
 	// S speaks what is under the pointer: a registered markdown block wins over
 	// the hovered article card, which keeps its previous behavior (summary).
 	// It lives here instead of `+page.svelte` so every route gets it, including
-	// the ones rendering AnalysisPanel / FullContentModal / ChatModal.
+	// the ones rendering AnalysisPanel / FullContentModal / chat.
 	createHotkey(
 		'S',
 		async () => {
@@ -352,9 +351,7 @@
 			selectedArticlesStore.clear();
 		},
 		() => ({
-			enabled:
-				articleFilters.filtersPanelVisible ||
-				(selectedArticlesStore.selectedUrls.size > 0 && !viewState.chatOpen),
+			enabled: articleFilters.filtersPanelVisible || selectedArticlesStore.selectedUrls.size > 0,
 			// Opening the panel focuses the page search input, so Escape must
 			// work from inside inputs while it is visible; once closed, keep
 			// inputs protected so typing there cannot clear article selections.
@@ -366,8 +363,15 @@
 
 	createHotkey(
 		'Space',
-		() => {
-			viewState.chatOpen = !viewState.chatOpen;
+		async () => {
+			if (page.route.id === '/chat/[id]') {
+				await navigateBack();
+				return;
+			}
+			// Capture the scope while the source route is still active: the chat
+			// page cannot derive it once it becomes the current route.
+			chatState.setScope('default', resolveChatScope(page.route.id, page.params));
+			await goto('/chat/default');
 		},
 		() => ({
 			enabled:
@@ -571,10 +575,6 @@
 
 {#if drawersState.isOpen('downloads')}
 	<DownloadModal />
-{/if}
-
-{#if viewState.chatOpen}
-	<ChatModal onExit={() => (viewState.chatOpen = false)} />
 {/if}
 
 <style>
