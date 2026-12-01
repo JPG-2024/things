@@ -745,8 +745,8 @@
 	 * legible over both bright and dark video frames. */
 	.player-profile {
 		position: absolute;
-		bottom: -0.5rem;
-		left: -1.5rem;
+		bottom: 0.3rem;
+		left: -0.5rem;
 		z-index: 2;
 		display: flex;
 		justify-content: center;
@@ -765,9 +765,8 @@
 	 * top-left corner (the -3px offsets the border), clear of the avatar. */
 	.player-maximize {
 		position: absolute;
-		top: -0.2rem;
-		left: -1.5rem;
-
+		top: 0.3rem;
+		left: -0.5rem;
 		z-index: 2;
 	}
 
@@ -777,8 +776,8 @@
 
 	.player-actions {
 		position: absolute;
-		top: -0.2rem;
-		right: -1.5rem;
+		top: 0.3rem;
+		right: -0.6rem;
 		z-index: 2;
 		display: flex;
 		gap: 0.25rem;
@@ -792,7 +791,7 @@
 		height: 1.4rem;
 		padding: 0;
 		border: none;
-		border: 1px solid var(--bg-color);
+		/* border: 1px solid var(--bg-color); */
 		border-radius: var(--radius-sm);
 		background: black;
 		color: white;
@@ -821,8 +820,8 @@
 	   icon never lands on a light `--bg-color` (the frame sits over video). */
 	.player-shuffle {
 		position: absolute;
-		right: -1.5rem;
-		bottom: -0.2rem;
+		right: -0.5rem;
+		bottom: 0.3rem;
 		z-index: 2;
 	}
 
@@ -839,8 +838,8 @@
 	 * visible together regardless of the video's brightness. */
 	.player-profile-shuffle {
 		position: absolute;
-		left: 0.8rem;
-		bottom: -0.2rem;
+		left: 1.8rem;
+		bottom: 0.6rem;
 		z-index: 2;
 	}
 
