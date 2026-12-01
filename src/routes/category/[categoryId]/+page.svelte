@@ -373,7 +373,7 @@
 		display: flex;
 		align-items: center;
 		gap: 2rem;
-		padding: 1rem;
+		padding: 0.5rem;
 		background-image: var(--toolbar-gradient, none);
 	}
 

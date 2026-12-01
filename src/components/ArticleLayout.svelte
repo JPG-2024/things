@@ -323,7 +323,7 @@
 		align-items: center;
 		background-image: var(--toolbar-gradient, none);
 		gap: 2rem;
-		padding: 0.4rem 0;
+		padding: 0.5rem;
 	}
 
 	.category-editor_container :global(.article-category-editor) {
