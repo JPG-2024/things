@@ -279,6 +279,16 @@ class ChatState {
 		let sources: SearchChunkResult[] = [];
 		let rawBody: string | null = null;
 
+		// The user's bubble goes in before retrieval: a scoped search can take
+		// seconds, and during it the prompt must not sit in limbo.
+		const userMsg: ChatMessage = {
+			id: this.generateId(),
+			role: 'user',
+			content: trimmed,
+			done: true
+		};
+		slot.messages.push(userMsg);
+
 		if (fullText) {
 			rawBody = await this.loadFullText(slot, fullText.url);
 			if (rawBody === null) sources = await this.retrieveSources(slot, trimmed, scopeFilter);
@@ -287,14 +297,6 @@ class ChatState {
 		}
 
 		if (epoch !== slot.requestEpoch) return; // cleared while retrieving
-
-		const userMsg: ChatMessage = {
-			id: this.generateId(),
-			role: 'user',
-			content: trimmed,
-			done: true
-		};
-		slot.messages.push(userMsg);
 
 		const assistantId = this.generateId();
 		slot.messages.push({

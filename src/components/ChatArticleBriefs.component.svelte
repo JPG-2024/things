@@ -37,29 +37,31 @@
 	<div class="article-briefs">
 		{#each articles as article, index (article.url)}
 			<div class="article-brief">
-				<button
-					type="button"
-					class="article-brief__source"
-					title={article.title ?? article.url}
-					onclick={() => navigateToArticle(article.url, article.profileId)}
-				>
-					<span class="article-brief__index">{index + 1}</span>
-					{#if thumbnails[article.url]}
-						<!-- Decorative: the wrapper button owns navigation, so no nested
+				{#if thumbnails[article.url]}
+					<!-- Decorative: the wrapper button owns navigation, so no nested
 						     interactive elements. -->
-						<ProfileThumb
-							src={thumbnails[article.url]}
-							alt={article.title ?? article.url}
-							size={22}
-							shape="rounded"
-							decorative
-						/>
-					{:else}
-						<Icon name="FileText" size={18} />
-					{/if}
-					<span class="article-brief__title">{article.title ?? article.url}</span>
-				</button>
-				<ArticleMatchSnippet text={article.brief ?? article.snippet} />
+					<ProfileThumb
+						src={thumbnails[article.url]}
+						alt={article.title ?? article.url}
+						size={80}
+						shape="rounded"
+						decorative
+					/>
+				{:else}
+					<Icon name="FileText" size={18} />
+				{/if}
+				<div class="article-brief-source_container">
+					<button
+						type="button"
+						class="article-brief__source"
+						title={article.title ?? article.url}
+						onclick={() => navigateToArticle(article.url, article.profileId)}
+					>
+						<span class="article-brief__index">{index + 1}</span>
+						<span class="article-brief__title">{article.title ?? article.url}</span>
+					</button>
+					<ArticleMatchSnippet text={article.brief ?? article.snippet} />
+				</div>
 			</div>
 		{/each}
 	</div>
@@ -70,18 +72,23 @@
 		display: flex;
 		flex-direction: column;
 		gap: 2rem;
-		margin-bottom: 2rem;
+		margin: 4rem 0;
 	}
 
 	.article-brief {
-		padding: 2rem;
-		border-radius: var(--radius-md);
-		background: rgba(16, 16, 16, 0.6);
+		display: flex;
+	}
+
+	.article-brief-source_container {
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
 	}
 
 	.article-brief__source {
 		all: unset;
 		display: flex;
+
 		align-items: center;
 		gap: 0.45rem;
 		width: 100%;
@@ -110,7 +117,7 @@
 
 	.article-brief__title {
 		flex: 1;
-		color: var(--comment-color);
+		color: var(--primary-color);
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;

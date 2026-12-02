@@ -2,7 +2,7 @@ import { fade, fly, scale } from 'svelte/transition';
 import type { TransitionConfig } from 'svelte/transition';
 import { cubicOut } from 'svelte/easing';
 
-export type AnimationPreset = 'slide' | 'fade' | 'scale' | 'none';
+export type AnimationPreset = 'slide' | 'rise' | 'fade' | 'scale' | 'none';
 
 export interface ItemTransitionOptions {
 	duration?: number;
@@ -26,6 +26,8 @@ export interface ItemTransitionConfig {
 export const TRANSITION_PRESETS = {
 	slideLeft: { preset: 'slide', dir: -1 },
 	slideRight: { preset: 'slide', dir: 1 },
+	/** Chat messages and the composer entering from the bottom of the view. */
+	rise: { preset: 'rise', duration: 180 },
 	fade: { preset: 'fade' },
 	scale: { preset: 'scale' },
 	none: { preset: 'none' },
@@ -66,6 +68,8 @@ export function buildTransition(
 			return scale(node, { duration, start: 0.96, opacity: 0, easing: cubicOut });
 		case 'slide':
 			return fly(node, { x: 16 * (config.dir ?? 1), opacity: 0, duration, easing: cubicOut });
+		case 'rise':
+			return fly(node, { y: 10, opacity: 0, duration, easing: cubicOut });
 		default:
 			return {};
 	}
