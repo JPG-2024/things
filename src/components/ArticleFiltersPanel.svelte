@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
-	import { fly } from 'svelte/transition';
 	import { fade } from 'svelte/transition';
 	import { cubicIn, cubicOut } from 'svelte/easing';
 	import { goto } from '$app/navigation';
@@ -9,6 +7,7 @@
 	import {
 		viewState,
 		articleFilters,
+		MIN_FILTER_SEARCH_CHARS,
 		type ArticleFilterEntry,
 		type ArticleFilterKind
 	} from '@/stores/viewStore.svelte';
@@ -23,25 +22,28 @@
 
 	let profiles = $state<ArticleProfile[]>([]);
 	let domains = $state<ArticleProfile[]>([]);
-	/** Sections render (and fly in) only once both lists arrive. The open flow
-	 * pre-warms the kind-only getProfiles cache, so this flip is instant on
-	 * reopens and only waits on the very first one. */
-	let loading = $state(true);
+
+	/** Profile/domain sections only render (and fetch) once the typed draft
+	 * reaches the min search length; below it the panel is categories-only. */
+	const canShowEntities = $derived(
+		viewState.unifiedFilterDraft.trim().length >= MIN_FILTER_SEARCH_CHARS
+	);
 
 	// Full lists (no paging): getProfiles without offset/limit returns every
 	// entity of the requested kind; categories come from the page-level state.
-	// Runs on each open: the panel only mounts while visible.
-	onMount(async () => {
-		try {
-			const [profileItems, domainItems] = await Promise.all([
-				getProfiles({ kind: 'profile' }),
-				getProfiles({ kind: 'domain' })
-			]);
-			profiles = profileItems;
-			domains = domainItems;
-		} finally {
-			loading = false;
-		}
+	// One fetch per open: the flag stops the effect from refetching on every
+	// keystroke past the threshold, and the panel remounts on each open, so
+	// each open refreshes once the lists qualify.
+	let fetched = false;
+	$effect(() => {
+		if (!canShowEntities || fetched) return;
+		fetched = true;
+		void Promise.all([getProfiles({ kind: 'profile' }), getProfiles({ kind: 'domain' })]).then(
+			([profileItems, domainItems]) => {
+				profiles = profileItems;
+				domains = domainItems;
+			}
+		);
 	});
 
 	/**
@@ -76,10 +78,12 @@
 	}
 
 	// Narrowed by the search draft: typing filters the panel lists in live,
-	// while the applied filter (committed on Enter) drives the rest of the page.
+	// while the applied filter (committed on Enter) drives the rest of the
+	// page. Below the min search length only categories render; the fetched
+	// profile/domain lists join the sections once the threshold is crossed.
 	const sections = $derived.by<FilterSection[]>(() => {
 		const query = viewState.unifiedFilterDraft.trim().toLowerCase();
-		return [
+		const result: FilterSection[] = [
 			{
 				kind: 'categories',
 				separators: true,
@@ -94,67 +98,70 @@
 					query,
 					true
 				)
-			},
-			{
-				kind: 'profiles',
-				items: sectionItems(
-					profiles.map((profile) => ({
-						id: profile.id,
-						name: profile.name,
-						profilePictureSrc: profile.profilePictureSrc ?? null,
-						summary: profile.summary
-					})),
-					'profiles',
-					query,
-					false
-				)
-			},
-			{
-				kind: 'domains',
-				items: sectionItems(
-					domains.map((domain) => ({
-						id: domain.id,
-						name: domain.name,
-						profilePictureSrc: domain.profilePictureSrc ?? null,
-						summary: domain.summary
-					})),
-					'domains',
-					query,
-					false
-				)
 			}
 		];
+		if (canShowEntities) {
+			result.push(
+				{
+					kind: 'profiles',
+					items: sectionItems(
+						profiles.map((profile) => ({
+							id: profile.id,
+							name: profile.name,
+							profilePictureSrc: profile.profilePictureSrc ?? null,
+							summary: profile.summary
+						})),
+						'profiles',
+						query,
+						false
+					)
+				},
+				{
+					kind: 'domains',
+					items: sectionItems(
+						domains.map((domain) => ({
+							id: domain.id,
+							name: domain.name,
+							profilePictureSrc: domain.profilePictureSrc ?? null,
+							summary: domain.summary
+						})),
+						'domains',
+						query,
+						false
+					)
+				}
+			);
+		}
+		return result;
 	});
 </script>
 
-{#if !loading}
-	<div
-		class="filter-sections"
-		in:fade={{ duration: 200, easing: cubicIn }}
-		out:fade={{ duration: 300, easing: cubicOut }}
-	>
-		{#each sections as section (section.kind)}
-			{#if section.items.length > 0}
-				<div class="filter-section">
-					<div class="entity-bar-container">
-						<EntityBar
-							items={section.items}
-							activeIds={articleFilters.ids(section.kind)}
-							separators={section.separators ?? false}
-							onSelect={(item) => {
-								if (section.kind === 'categories') {
-									articleFilters.toggleSingle('categories', item.id, item.name);
-								} else {
-									goto(`/profile/${item.id}`);
-								}
-							}}
-						/>
-					</div>
+<div
+	class="filter-sections"
+	in:fade={{ duration: 200, easing: cubicIn }}
+	out:fade={{ duration: 300, easing: cubicOut }}
+>
+	{#each sections as section (section.kind)}
+		{#if section.items.length > 0}
+			<div class="filter-section">
+				<div class="entity-bar-container">
+					<EntityBar
+						items={section.items}
+						activeIds={articleFilters.ids(section.kind)}
+						separators={section.separators ?? false}
+						onSelect={(item) => {
+							if (section.kind === 'categories') {
+								articleFilters.toggleSingle('categories', item.id, item.name);
+							} else {
+								goto(`/profile/${item.id}`);
+							}
+						}}
+					/>
 				</div>
-			{/if}
-		{/each}
-	</div>
-{/if}
+			</div>
+		{/if}
+	{/each}
+</div>
 
 <style>
 	/* Sections stack vertically, one wrapping row each. Nothing scrolls:

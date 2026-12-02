@@ -114,7 +114,9 @@ export const CONVERSATION_SYSTEM_PROMPT_DEFAULT = `You are a concise conversatio
 Rules:
 	- Never acknowledge the request with phrases like: "Sure" "Of course" "Here's what you asked for" "I'd be happy to" "Certainly".
 	- Do not apologize unless necessary.
-	- Do not add introductions or conclusions.`;
+	- Do not add introductions or conclusions.
+	- if user ask for code or commands, give codeblocks examples
+	`;
 
 /** Built-in sampling params of the conversation requests. */
 export const CONVERSATION_SAMPLING_DEFAULTS: {
@@ -338,7 +340,7 @@ class ViewState {
 	// Chat retrieval over the LanceDB embedding tables. `tables` is
 	// a comma-separated list of task ids; a table that was never indexed is
 	// simply skipped by the search.
-	chatSearchEnabled = $state(true);
+	chatSearchEnabled = $state(false);
 	// `summary` matches the user's message against the window summaries.
 	chatSearchTables = $state('summary');
 	// How many chunks (and therefore source articles) a retrieval may return.
@@ -479,6 +481,10 @@ export interface Message {
 
 export const viewState = new ViewState();
 
+/** Minimum typed search characters before the filters panel shows and fetches
+ * the profile/domain entity lists. Below it the panel renders categories only. */
+export const MIN_FILTER_SEARCH_CHARS = 2;
+
 /** Kinds of facet the article filters can hold. Keys double as state fields. */
 export type ArticleFilterKind = 'profiles' | 'domains' | 'categories';
 
@@ -503,14 +509,22 @@ class ArticleFiltersState {
 	private openingPanel: Promise<void> | null = null;
 
 	/**
-	 * Shows the filters panel only after its facet lists are available, so it
-	 * never shows a half-populated view. `getProfiles({ kind })` (full lists)
-	 * is cached in webStore until the profiles cache is invalidated by a
-	 * profile create/update/delete, so reopens resolve instantly.
+	 * Shows the filters panel. When the typed draft already reaches the min
+	 * search length, the profile/domain lists are pre-warmed first so the
+	 * panel never shows a half-populated view. `getProfiles({ kind })` (full
+	 * lists) is cached in webStore until the profiles cache is invalidated by
+	 * a profile create/update/delete, so reopens resolve instantly. Below the
+	 * threshold the entity sections render nothing, so the warm-up is skipped
+	 * and the panel opens instantly; ArticleFiltersPanel fetches the lists
+	 * itself once the threshold is crossed.
 	 */
 	async openFiltersPanel(): Promise<void> {
 		if (this.openingPanel) return this.openingPanel;
 		if (this.filtersPanelVisible) return;
+		if (viewState.unifiedFilterDraft.trim().length < MIN_FILTER_SEARCH_CHARS) {
+			this.filtersPanelVisible = true;
+			return;
+		}
 		this.openingPanel = (async () => {
 			try {
 				await Promise.all([getProfiles({ kind: 'profile' }), getProfiles({ kind: 'domain' })]);
