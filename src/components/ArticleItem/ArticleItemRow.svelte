@@ -83,6 +83,7 @@
 		flex-direction: column;
 		justify-content: center;
 		overflow: hidden;
+		padding-left: 2rem;
 	}
 
 	.article-content :global(.article-title) {

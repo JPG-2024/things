@@ -76,11 +76,8 @@
 
 <style>
 	.entity-header {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 0.4rem;
 		width: 100%;
+		padding: 1rem;
 	}
 
 	.entity-header:empty {
@@ -97,6 +94,7 @@
 		gap: var(--entity-gap, 12px);
 		width: 100%;
 		min-height: 0;
+		margin-bottom: 3rem;
 	}
 
 	.article-grid :global(.article-card) {

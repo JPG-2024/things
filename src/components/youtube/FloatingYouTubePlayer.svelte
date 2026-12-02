@@ -674,7 +674,10 @@
 		transition:
 			opacity 100ms ease,
 			width 320ms ease;
-		border-inline: 15px solid black;
+
+		border-inline: 10px solid;
+
+		border-color: #000;
 		/* border-style: dashed; */
 		border-radius: var(--radius-lg);
 	}
@@ -871,8 +874,8 @@
 		width: 100%;
 		height: 100%;
 		padding: 0;
-		border: 3px solid var(--gray-500);
-		border-style: dashed;
+		/* 		border: 3px solid var(--gray-500);
+		border-style: dashed; */
 		background: transparent;
 		cursor: pointer;
 	}

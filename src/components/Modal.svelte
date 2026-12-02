@@ -85,7 +85,7 @@
 
 	.modal {
 		position: relative;
-		background: rgba(35, 35, 35, 0.95);
+		background: var(--modal-background);
 		width: 100vw;
 		max-width: 1200px;
 		max-height: 100vh;

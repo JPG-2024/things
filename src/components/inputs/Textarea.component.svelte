@@ -19,7 +19,7 @@
 		value = $bindable(''),
 		placeholder = '',
 		disabled = false,
-		rows = 3,
+		rows = 1,
 		label,
 		labelPosition = 'top',
 		onChange,
@@ -56,21 +56,12 @@
 			bind:value
 			{placeholder}
 			{disabled}
-			{autofocus}
 			oninput={handleInput}
 			onkeydown={handleKeydown}
 		></textarea>
 	</Label>
 {:else}
-	<textarea
-		{id}
-		class="text-input"
-		{rows}
-		bind:value
-		{placeholder}
-		{disabled}
-		{autofocus}
-		oninput={handleInput}
+	<textarea {id} class="text-input" {rows} bind:value {placeholder} {disabled} oninput={handleInput}
 	></textarea>
 {/if}
 
@@ -78,20 +69,24 @@
 	.text-input {
 		box-sizing: border-box;
 		outline: none;
-		border: none;
-		border-radius: var(--radius-lg);
+		border-radius: var(--radius-md);
 		background: transparent;
 		box-shadow: inset 0 12px 14px rgba(var(--primary-color), 0.5);
 		border: 1px solid rgba(255, 255, 255, 0.1);
-		padding: 0.4rem 0.75rem;
+		padding: 1rem;
 		width: 100%;
 		color: inherit;
 		font-size: 1rem;
 		font-family: inherit;
 		resize: vertical;
 		field-sizing: content;
-		min-height: 5rem; /* Keeps a baseline size when empty */
-		max-height: 300px;
+		min-height: 60px; /* altura inicial */
+		max-height: 350px; /* límite de crecimiento */
+		overflow-y: auto; /* scrollbar al superar el máximo */
+	}
+
+	.text-input::placeholder {
+		color: #595959;
 	}
 
 	.text-input:focus {

@@ -17,7 +17,7 @@
 		aria-label="Open the error log ({errorCount} errors)"
 		in:fly={{ x: -20, duration: 200 }}
 	>
-		<Icon name="TriangleAlert" size={20} color="#ff8a8a" />
+		<Icon name="TriangleAlert" size={10} color="#ff8a8a" />
 		{#key lastErrorId}
 			<span class="error-center__badge">{errorCount}</span>
 		{/key}
@@ -27,8 +27,8 @@
 <style>
 	.error-center {
 		position: fixed;
-		left: 1.5rem;
-		bottom: 1.3rem;
+		right: 0.2rem;
+		bottom: 0.2rem;
 		/* Above the app, below the modal layer (the backdrop is 9999). */
 		z-index: 9000;
 		display: flex;

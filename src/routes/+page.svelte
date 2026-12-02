@@ -689,7 +689,7 @@
 		padding: var(--toolbar-padding);
 		opacity: 1;
 		background-image: var(--toolbar-gradient, none);
-		/* box-shadow: inset 0 0 10px color-mix(in srgb, var(--primary-color) 20%, transparent); */
+		box-shadow: inset 0 0 10px color-mix(in srgb, var(--primary-color) 20%, transparent);
 	}
 
 	.toolbar-center {

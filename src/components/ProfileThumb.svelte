@@ -80,7 +80,6 @@
 		src={resolvedSrc}
 		{alt}
 		aria-hidden={hidden ? true : undefined}
-		style:width="{size}px"
 		style:height="{size}px"
 		use:tooltipAction={tooltipOptions}
 	/>

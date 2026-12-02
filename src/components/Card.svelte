@@ -51,7 +51,7 @@
 			rgba(0, 0, 0)
 		); */
 		background-size: 200% 200%;
-		padding: 1rem;
+
 		overflow: hidden;
 	}
 
@@ -96,7 +96,7 @@
 		background-image: linear-gradient(
 			145deg,
 			rgba(0, 0, 0) 1%,
-			color-mix(in srgb, var(--primary-color) 20%, transparent),
+			color-mix(in srgb, var(--primary-color) 50%, transparent),
 			color-mix(in srgb, var(--bg-color) 20%, transparent),
 			rgba(0, 0, 0) 100%
 		);
@@ -109,14 +109,6 @@
 		left: 0;
 		width: 100%;
 		height: var(--card-border-weigth);
-		background-image: linear-gradient(
-			145deg,
-			rgba(0, 0, 0) 1%,
-			color-mix(in srgb, var(--primary-color) 50%, transparent),
-			color-mix(in srgb, var(--bg-color) 20%, transparent),
-			rgba(0, 0, 0) 100%
-		);
-
 		transform: scaleY(-1);
 		pointer-events: none;
 	}

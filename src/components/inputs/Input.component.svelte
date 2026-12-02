@@ -248,16 +248,15 @@
 	.text-input {
 		box-sizing: border-box;
 		outline: none;
-		border: none;
-		border-radius: var(--radius-sm);
-		background: rgba(128, 128, 128, 0.15);
-		border: 1px solid rgb(19, 19, 19);
-		/* 		border-left: 1px solid rgb(118, 118, 118);
-		border-right: 1px solid rgb(118, 118, 118); */
+		border-radius: var(--radius-md);
+		background: transparent;
+		box-shadow: inset 0 12px 14px rgba(var(--primary-color), 0.5);
+		border: 1px solid rgba(255, 255, 255, 0.1);
 		padding: 0.16rem 1rem;
 		width: 100%;
 		color: inherit;
 		font-size: 1rem;
+		font-family: inherit;
 	}
 
 	.text-input::placeholder {
@@ -265,10 +264,8 @@
 	}
 
 	.text-input:focus {
-		/* box-shadow: inset 0 -1px 2px 0px var(--primary-color); */
+		box-shadow: inset 0 -1px 2px 0px var(--primary-color);
 		transition: all 0.3s ease;
-		border-left: 1px solid var(--primary-color);
-		border-right: 1px solid var(--primary-color);
 	}
 
 	.text-input:disabled {
