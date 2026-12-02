@@ -635,6 +635,10 @@
 		 * dashboard toolbar reuses it to stay aligned with the padded grid. */
 		--page-gutter-x: 10px;
 
+		/* Width cap of the centered article list column (ArticleList). Rows
+		 * stretch to this column; grid presets wrap inside it. */
+		--article-list-max-width: 60rem;
+
 		/* Floating corner widget: the minimized YouTube thumbnail and the TTS
 		 * strip share this geometry so they stay stacked as one piece. */
 		--float-anchor-right: 1.5rem;
@@ -678,7 +682,9 @@
 		--gray-800: rgb(33, 33, 33);
 		--gray-900: rgb(12, 12, 12);
 
-		--article-border: var(--gray-700);
+		--modal-background: rgb(22, 22, 22);
+
+		--article-border: var(--gray-900);
 
 		color: var(--gray-100);
 
@@ -754,10 +760,6 @@
 		content: '';
 	}
 
-	main.blur-active {
-		/* filter: v-bind('viewState.blur ? "blur(4px) opacity(0.7)" : "opacity(0.7)"'); */
-	}
-
 	main.embeddings-processed::after {
 		position: fixed;
 		transform: translateY(-120%);
@@ -775,10 +777,6 @@
 		);
 		pointer-events: none;
 		content: '';
-	}
-
-	.loading {
-		animation: gradient 2s ease infinite;
 	}
 
 	.flashy {

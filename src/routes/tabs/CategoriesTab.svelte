@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyCard from '@/components/EmptyCard.svelte';
 	import ProfileList from '@/components/ProfileList.svelte';
 	import CategoryCard from './components/CategoryCard.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
@@ -73,13 +74,7 @@
 		{/snippet}
 	</ProfileList>
 	{#if visibleCategories.length === 0}
-		{#if articleCacheStore.loadingCategories}
-			<div class="empty-profiles-container"></div>
-		{:else}
-			<div class="empty-profiles-container">
-				<div class="empty-profiles-pill">No categories</div>
-			</div>
-		{/if}
+		<EmptyCard message="No categories" loading={articleCacheStore.loadingCategories} fillHeight />
 	{/if}
 </div>
 
@@ -87,28 +82,5 @@
 	.categories-tab {
 		/* Bottom clearance of the grid lives in ProfileList. */
 		width: 100%;
-	}
-	.empty-profiles-container {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 100%;
-		height: 100%;
-	}
-
-	.empty-profiles-pill {
-		opacity: 0.6;
-		transition: opacity 0.15s;
-		border: 1px dashed var(--primary-color);
-		border-radius: var(--radius-lg);
-		padding: 7px 20px;
-		color: var(--primary-color);
-		font-weight: bold;
-		font-size: 0.88rem;
-		line-height: 1.2;
-	}
-
-	.empty-profiles-pill:hover {
-		opacity: 1;
 	}
 </style>

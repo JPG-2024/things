@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyCard from '@/components/EmptyCard.svelte';
 	import ProfileList from '@/components/ProfileList.svelte';
 	import ProfileWidget from '@/components/ProfileWidget.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
@@ -34,13 +35,7 @@
 	{/snippet}
 </ProfileList>
 {#if visibleProfiles.length === 0}
-	{#if articleCacheStore.loadingProfiles}
-		<div class="empty-profiles-container"></div>
-	{:else}
-		<div class="empty-profiles-container">
-			<div class="empty-profiles-pill">404</div>
-		</div>
-	{/if}
+	<EmptyCard message="404" loading={articleCacheStore.loadingProfiles} fillHeight />
 {/if}
 {#if articleCacheStore.hasMoreProfiles && articleFilters.ids('profiles').length === 0}
 	<LoadMoreSentinel
@@ -48,29 +43,3 @@
 		disabled={articleCacheStore.loadingProfiles}
 	/>
 {/if}
-
-<style>
-	.empty-profiles-container {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 100%;
-		height: 100%;
-	}
-
-	.empty-profiles-pill {
-		opacity: 0.6;
-		transition: opacity 0.15s;
-		border: 1px dashed var(--primary-color);
-		border-radius: var(--radius-lg);
-		padding: 7px 20px;
-		color: var(--primary-color);
-		font-weight: bold;
-		font-size: 0.88rem;
-		line-height: 1.2;
-	}
-
-	.empty-profiles-pill:hover {
-		opacity: 1;
-	}
-</style>

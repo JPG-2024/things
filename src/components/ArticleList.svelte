@@ -3,6 +3,7 @@
 	import type { Snippet } from 'svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import ArticleItem from '@/components/ArticleItem/ArticleItem.svelte';
+	import EmptyCard from '@/components/EmptyCard.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
 	import Tabs from '@/components/Tabs.svelte';
 	import ToggleIcon from '@/components/ToggleIcon.svelte';
@@ -279,122 +280,119 @@
 </script>
 
 <div class="article-list">
-	<div class="article-list__body">
-		<div class="article-list__rail">
-			{#if !presetOverride}
-				<Tabs
-					tabs={presetTabs}
-					bind:activeTab={activePresetTab}
-					onTabChange={handleTabChange}
-					iconSize={22}
-					iconOnly
-					vertical
-				/>
-			{/if}
-			<!-- Always rendered (unlike Layers below): every ArticleList surface
+	<div class="article-list__rail">
+		{#if !presetOverride}
+			<Tabs
+				tabs={presetTabs}
+				bind:activeTab={activePresetTab}
+				onTabChange={handleTabChange}
+				iconSize={22}
+				iconOnly
+				vertical
+			/>
+		{/if}
+		<!-- Always rendered (unlike Layers below): every ArticleList surface
 			     honors the only-favorites view, and it sits above the grouping
 			     toggle as the coarser of the two. -->
+		<ToggleIcon
+			name="Star"
+			bind:checked={viewState.onlyFavorites}
+			tooltipProps={{ content: 'only favorites {shift+f}' }}
+		/>
+		{#if groupable}
 			<ToggleIcon
-				name="Star"
-				bind:checked={viewState.onlyFavorites}
-				tooltipProps={{ content: 'only favorites {shift+f}' }}
+				name="Layers"
+				bind:checked={viewState.groupArticlesByProfile}
+				tooltipProps={{ content: 'group articles by profile (Alt+G)' }}
 			/>
-			{#if groupable}
-				<ToggleIcon
-					name="Layers"
-					bind:checked={viewState.groupArticlesByProfile}
-					tooltipProps={{ content: 'group articles by profile (Alt+G)' }}
-				/>
+		{/if}
+		<InitialArticlesToggle />
+	</div>
+	<div class="article-list__content">
+		{#if headerLeft}
+			<div class="article-list__header">
+				{@render headerLeft()}
+			</div>
+		{/if}
+		{#if gridItems.length > 0}
+			<div
+				class="article-list__items"
+				class:row={isRowMode}
+				class:grid={!isRowMode}
+				style="--grid-item-width: {gridItemWidth}px"
+			>
+				{#each renderedItems as cell (cell.key)}
+					<div class="article-list__item" in:cellTransition out:cellTransition>
+						{#if cell.kind === 'stack'}
+							<ArticlesStack {cell} {layoutKey} onClick={handleStackClick} />
+						{:else}
+							<ArticleItem
+								article={cell.article}
+								{layoutKey}
+								contentMode={itemContentMode}
+								thumbnailOnly={!isRowMode}
+								thumbnailSize={!isRowMode ? ARTICLE_GRID_THUMBNAIL : undefined}
+								tooltip={isRowMode ? null : (cell.article.title ?? null)}
+								unread={!cell.article.viewed}
+								selected={selectedArticlesStore.selectedUrls.has(cell.article.url ?? '')}
+								matchSnippet={matchOf?.(cell.article) ?? undefined}
+								showFavorite
+								showProfileThumb
+								favorite={cell.article.favorite === true}
+								onToggleFavorite={handleToggleFavorite}
+								onClick={handleArticleClick}
+								onHoverEnter={handleArticleHoverEnter}
+								onHoverLeave={handleArticleHoverLeave}
+							/>
+						{/if}
+					</div>
+				{/each}
+			</div>
+			{#if hasMore}
+				<LoadMoreSentinel onLoadMore={() => onLoadMore?.()} disabled={loading} />
 			{/if}
-			<InitialArticlesToggle />
-		</div>
-		<div class="article-list__content">
-			{#if headerLeft}
-				<div class="article-list__header">
-					{@render headerLeft()}
-				</div>
-			{/if}
-			{#if gridItems.length > 0}
-				<div
-					class="article-list__items"
-					class:row={isRowMode}
-					class:grid={!isRowMode}
-					style="--grid-item-width: {gridItemWidth}px"
-				>
-					{#each renderedItems as cell (cell.key)}
-						<div class="article-list__item" in:cellTransition out:cellTransition>
-							{#if cell.kind === 'stack'}
-								<ArticlesStack {cell} {layoutKey} onClick={handleStackClick} />
-							{:else}
-								<ArticleItem
-									article={cell.article}
-									{layoutKey}
-									contentMode={itemContentMode}
-									thumbnailOnly={!isRowMode}
-									thumbnailSize={!isRowMode ? ARTICLE_GRID_THUMBNAIL : undefined}
-									tooltip={isRowMode ? null : (cell.article.title ?? null)}
-									unread={!cell.article.viewed}
-									selected={selectedArticlesStore.selectedUrls.has(cell.article.url ?? '')}
-									matchSnippet={matchOf?.(cell.article) ?? undefined}
-									showFavorite
-									showProfileThumb
-									favorite={cell.article.favorite === true}
-									onToggleFavorite={handleToggleFavorite}
-									onClick={handleArticleClick}
-									onHoverEnter={handleArticleHoverEnter}
-									onHoverLeave={handleArticleHoverLeave}
-								/>
-							{/if}
-						</div>
-					{/each}
-				</div>
-				{#if hasMore}
-					<LoadMoreSentinel onLoadMore={() => onLoadMore?.()} disabled={loading} />
-				{/if}
-			{:else if loading}
-				<div class="article-list__loading">
-					<div class="article-list__spinner"></div>
-				</div>
-			{:else}
-				<div class="article-list__empty">
-					<div class="article-list__empty-pill">{effectiveEmptyMessage}</div>
-				</div>
-			{/if}
-		</div>
+		{:else if loading}
+			<div class="article-list__loading">
+				<div class="article-list__spinner"></div>
+			</div>
+		{:else}
+			<EmptyCard message={effectiveEmptyMessage} />
+		{/if}
 	</div>
 </div>
 
 <style>
 	.article-list {
 		width: 100%;
+		position: relative;
+		padding-inline: 1rem;
 	}
 
-	.article-list__body {
-		display: flex;
-		align-items: flex-start;
-		gap: 2rem;
-		width: 100%;
-		padding-bottom: 15rem;
-		padding-left: 1rem;
-	}
-
-	/* Controls rail sized to its content, pinned near the top of the scrollport
-	 * so switching presets stays possible while the list scrolls under it. */
+	/* Controls rail sized to its content, pinned near the top-left of the
+	 * scrollport so switching presets stays possible while the list scrolls
+	 * under it. Float takes it out of the centering math (flex containers
+	 * ignore floats, so `__content` keeps its full width) while sticky keeps
+	 * it anchored to the nearest scroll container. */
 	.article-list__rail {
 		position: sticky;
 		top: 1rem;
+		float: left;
+		z-index: 5;
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		gap: 1rem;
 		padding-top: 1rem;
+
 		width: max-content;
-		flex-shrink: 0;
 	}
 
+	/* Centered reading column; the rail no longer offsets it because it
+	 * floats. The cap keeps row items from stretching edge to edge. */
 	.article-list__content {
 		min-width: 0;
-		flex: 1;
+		max-width: min(var(--article-list-max-width, 60rem), 100%);
+		margin-inline: auto;
 	}
 
 	.article-list__header {
@@ -410,8 +408,9 @@
 	 * (--grid-item-width is set from ARTICLE_THUMBNAIL_SIZES). */
 	.article-list__items {
 		display: flex;
-		gap: 1.4rem;
-		padding-top: 1.3rem;
+		justify-content: center;
+		gap: 2rem;
+		padding: 2rem;
 	}
 
 	.article-list__items.row {
@@ -454,24 +453,5 @@
 		to {
 			transform: rotate(360deg);
 		}
-	}
-
-	.article-list__empty {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 100%;
-		padding: 3rem 0;
-	}
-
-	.article-list__empty-pill {
-		border: 2px dashed var(--bg-color);
-		border-radius: var(--radius-md);
-		padding: 7px 20px;
-		font-family: var(--font-secondary);
-		color: var(--primary-color);
-		font-weight: bold;
-		font-size: 0.88rem;
-		line-height: 1.2;
 	}
 </style>

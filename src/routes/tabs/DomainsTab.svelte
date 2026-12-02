@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyCard from '@/components/EmptyCard.svelte';
 	import ProfileList from '@/components/ProfileList.svelte';
 	import ProfileWidget from '@/components/ProfileWidget.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
@@ -42,37 +43,5 @@
 	{/snippet}
 </ProfileList>
 {#if visibleDomains.length === 0}
-	{#if articleCacheStore.loadingDomains}
-		<div class="empty-profiles-container"></div>
-	{:else}
-		<div class="empty-profiles-container">
-			<div class="empty-profiles-pill">No domains</div>
-		</div>
-	{/if}
+	<EmptyCard message="No domains" loading={articleCacheStore.loadingDomains} fillHeight />
 {/if}
-
-<style>
-	.empty-profiles-container {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 100%;
-		height: 100%;
-	}
-
-	.empty-profiles-pill {
-		opacity: 0.6;
-		transition: opacity 0.15s;
-		border: 1px dashed var(--primary-color);
-		border-radius: var(--radius-lg);
-		padding: 7px 20px;
-		color: var(--primary-color);
-		font-weight: bold;
-		font-size: 0.88rem;
-		line-height: 1.2;
-	}
-
-	.empty-profiles-pill:hover {
-		opacity: 1;
-	}
-</style>

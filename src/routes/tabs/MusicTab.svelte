@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import ArticleList from '@/components/ArticleList.svelte';
+	import EmptyCard from '@/components/EmptyCard.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
@@ -14,6 +15,7 @@
 	const musicCategoryId = $derived(
 		viewState.categories.find((category) => category.name.toLowerCase() === 'music')?.id ?? null
 	);
+	const noMusicCategoryMessage = 'No "music" category yet';
 
 	const searchResults = $derived(viewState.rawSearchResults);
 
@@ -97,15 +99,13 @@
 			emptyMessage="No matches found"
 		/>
 	{:else if musicCategoryId === null}
-		<div class="empty-profiles-container">
-			<div class="empty-profiles-pill">No "music" category yet</div>
-		</div>
+		<EmptyCard message={noMusicCategoryMessage} fillHeight />
 	{:else if noFilterResults}
-		<div class="empty-profiles-container">
-			<button type="button" class="empty-profiles-pill" onclick={() => articleFilters.clear()}>
-				0 results for active filters — clear
-			</button>
-		</div>
+		<EmptyCard
+			message="0 results for active filters — clear"
+			onclick={() => articleFilters.clear()}
+			fillHeight
+		/>
 	{:else}
 		<ArticleList
 			items={articleCacheStore.musicArticles}
@@ -121,26 +121,5 @@
 
 <style>
 	.article-tab__container {
-		padding-left: 1.5rem;
-		padding-right: 2rem;
-	}
-	.empty-profiles-container {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 100%;
-		height: 100%;
-	}
-
-	.empty-profiles-pill {
-		opacity: 0.6;
-		transition: opacity 0.15s;
-		border: 1px dashed var(--primary-color);
-		border-radius: var(--radius-lg);
-		padding: 7px 20px;
-		color: var(--primary-color);
-		font-weight: bold;
-		font-size: 0.88rem;
-		line-height: 1.2;
 	}
 </style>
