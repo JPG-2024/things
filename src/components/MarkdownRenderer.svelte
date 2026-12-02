@@ -349,7 +349,10 @@
 	.markdown-container :global(p) {
 		font-family: var(--font-secondary);
 		color: var(--gray-200);
-		line-height: 2.2;
+		line-height: 1.8;
+		margin:
+			0,
+			5rem 0;
 	}
 
 	.markdown-container :global(code) {
@@ -473,8 +476,7 @@
 
 	.markdown-container :global(ul),
 	.markdown-container :global(ol) {
-		margin: 1rem 2rem;
-
+		margin: 1rem;
 		color: var(--gray-200);
 	}
 
@@ -485,7 +487,6 @@
 
 	.markdown-container :global(li) {
 		color: var(--gray-200);
-		padding: 0.2rem 0;
 		font-family: var(--font-secondary);
 		list-style-type: square;
 		line-height: 2.1;

@@ -9,6 +9,7 @@
 	import SimilarEmbeddingsComponent from '@/components/Tasks/SimilarEmbeddingsComponent.svelte';
 	import { viewState, CHAT_REASONING_EFFORT_OPTIONS } from '@/stores/viewStore.svelte';
 	import { chatState, type ChatMessage } from '@/stores/chatStore.svelte';
+	import { playerStore } from '@/stores/playerStore.svelte';
 	import type { ChatScope } from '@/lib/utils/chatScope';
 	import { presetTransition } from '@/lib/utils/itemTransitions';
 	import ReasoningPanel from '@/components/ReasoningPanel.component.svelte';
@@ -21,6 +22,7 @@
 	let { onExit, id }: { onExit: () => void; id: string } = $props();
 
 	const slot = $derived(chatState.getSlot(id));
+	const playerOpen = $derived(playerStore.active !== null);
 	const messageEnter = presetTransition('rise', { duration: 180 });
 	let reasoningMenuOpen = $state(false);
 	let settingsOpen = $state(false);
@@ -226,7 +228,11 @@
 		{/if}
 	</div>
 
-	<div class="chat-view__input-bar" in:messageEnter>
+	<div
+		class="chat-view__input-bar"
+		class:chat-view__input-bar--player-open={playerOpen}
+		in:messageEnter
+	>
 		<div class="chat-view__controls" role="toolbar" aria-label="Chat actions">
 			{#if slot.searchEnabled && scope.kind !== 'library'}
 				<button
@@ -629,6 +635,11 @@
 		background: var(--toolbar-gradient);
 		border-radius: var(--radius-lg);
 		margin: 2rem;
+	}
+
+	.chat-view__input-bar--player-open {
+		margin-right: 30%;
+		transition: margin-right 200ms ease;
 	}
 
 	.chat-view__composer {

@@ -277,12 +277,6 @@
 		position: absolute;
 		left: -0.9rem;
 		top: 0.25rem;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		line-height: 0;
-		pointer-events: none;
-		background-color: black;
 		z-index: 11;
 	}
 
