@@ -20,6 +20,7 @@
 		"test:watch": "bun test --watch",
 		"test:agent": "bun test src/runners/agent/",
 		"test:tts-targets": "bun test src/lib/utils/ttsTargets.test.ts",
+		"test:tts-sanitize": "bun test src/lib/utils/ttsSanitize.test.ts",
 		"test:prompts": "bun test src/lib/utils/promptText.test.ts",
 		"test:category-ids": "bun test src/lib/utils/categoryIds.test.ts",
 		"test:youtube-helpers": "bun test src/lib/utils/youtube/helpers.test.ts",
