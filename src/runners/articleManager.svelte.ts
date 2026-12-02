@@ -542,11 +542,11 @@ class ArticleManager {
 		} catch (error) {
 			// The profile ids may already be persisted: repaint them so the
 			// pills stay truthful, and report (the open itself never fails).
-			errorStore.report(error, {
+			/* 			errorStore.report(error, {
 				feature: 'inference',
 				userMessage: 'Category classification failed — the article kept its profile categories',
 				context: { url }
-			});
+			}); */
 			const persisted = await getArticleCategories(url).catch(() => [] as string[]);
 			if (persisted.length > 0 && articleState.isCurrent(url)) {
 				articleState.setCategories(persisted);
