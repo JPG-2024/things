@@ -105,7 +105,7 @@ export interface TabPageConfig {
  * (card article counts come from the per-tab CardLayout).
  */
 export const TAB_PAGE_CONFIG = {
-	profiles: { pageSize: 100 },
+	profiles: { pageSize: 50 },
 	domains: { pageSize: 30 },
 	categories: { pageSize: 30 },
 	articles: { pageSize: 1000 }
