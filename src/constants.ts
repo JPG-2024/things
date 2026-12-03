@@ -108,7 +108,7 @@ export const TAB_PAGE_CONFIG = {
 	profiles: { pageSize: 50 },
 	domains: { pageSize: 30 },
 	categories: { pageSize: 30 },
-	articles: { pageSize: 1000 }
+	articles: { pageSize: 200 }
 } satisfies Record<string, TabPageConfig>;
 
 /** Default card layout per entity tab, seeded into viewState on first run. */
