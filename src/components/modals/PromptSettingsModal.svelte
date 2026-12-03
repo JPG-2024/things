@@ -11,9 +11,8 @@
 	let { show = false, onClose }: Props = $props();
 
 	/**
-	 * The editable messages of both window analytics, in the order each run
-	 * uses them: one system for every window, the instruction of a single
-	 * window, and the instruction that merges them.
+	 * The editable messages of both window analytics, followed by the chat's
+	 * reasoning-title instruction.
 	 */
 	const fields: { key: PromptKey; label: string; hint: string }[] = [
 		{
@@ -45,6 +44,11 @@
 			key: 'takeawaysFinalUser',
 			label: 'Takeaways · Final result instruction',
 			hint: 'Asked once over the joined window takeaways; its answer streams into the panel.'
+		},
+		{
+			key: 'reasoningTitle',
+			label: 'Chat · Reasoning title instruction',
+			hint: 'Asked over each finished reasoning trace; its answer becomes the panel heading.'
 		}
 	];
 </script>

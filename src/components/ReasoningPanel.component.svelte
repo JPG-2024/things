@@ -1,7 +1,12 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
 
-	let { reasoning, streaming = false }: { reasoning: string; streaming?: boolean } = $props();
+	let {
+		reasoning,
+		streaming = false,
+		label,
+		title
+	}: { reasoning: string; streaming?: boolean; label?: string; title?: string } = $props();
 
 	let open = $state(false);
 	let wasStreaming = false;
@@ -29,9 +34,12 @@
 		onclick={() => (open = !open)}
 		aria-expanded={open}
 		aria-label="Toggle reasoning"
+		title={label}
 	>
 		<Icon name="Lightbulb" size={18} color="var(--primary-color)" />
-		<span class="reasoning__label">{streaming ? 'Thinking…' : 'Reasoning'}</span>
+		<span class="reasoning__label">
+			{streaming && !label ? 'Thinking…' : (title ?? label ?? 'Reasoning')}
+		</span>
 	</button>
 	{#if open}
 		<div class="reasoning__body" bind:this={bodyEl}>{reasoning}</div>
@@ -40,7 +48,7 @@
 
 <style>
 	.reasoning {
-		margin: 2rem 0;
+		margin: 0;
 	}
 
 	.reasoning__toggle {
@@ -57,9 +65,9 @@
 	}
 
 	.reasoning__label {
-		font-size: 0.72rem;
-		color: white;
-		padding-top: 2px;
+		font-size: 0.85rem;
+		color: var(--gray-500);
+		padding-top: 4px;
 	}
 
 	.reasoning__body {

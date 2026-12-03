@@ -8,14 +8,16 @@ import {
 	RECURSIVE_SUMMARY_FINAL_USER_MESSAGE,
 	RECURSIVE_SUMMARY_SYSTEM_MESSAGE,
 	RECURSIVE_SUMMARY_USER_MESSAGE,
+	REASONING_TITLE_INSTRUCTION,
 	TAKEAWAYS_FINAL_USER_MESSAGE,
 	TAKEAWAYS_SYSTEM_MESSAGE,
 	TAKEAWAYS_WINDOW_USER_MESSAGE
 } from '@/lib/utils/inference/prompts';
 
 /**
- * Editable prompts of the runner. The union is the API of the store: adding a
- * key means adding a default here and a field to the modal.
+ * Editable prompts of the runner plus the chat's reasoning-title task. The
+ * union is the API of the store: adding a key means adding a default here and
+ * a field to the modal.
  */
 export type PromptKey =
 	| 'windowSystem'
@@ -23,7 +25,8 @@ export type PromptKey =
 	| 'finalUser'
 	| 'takeawaysSystem'
 	| 'takeawaysWindowUser'
-	| 'takeawaysFinalUser';
+	| 'takeawaysFinalUser'
+	| 'reasoningTitle';
 
 /** Snapshot of the built-in prompts: what an unset (or cleared) key runs with. */
 export const PROMPT_DEFAULTS: Record<PromptKey, string> = {
@@ -32,7 +35,8 @@ export const PROMPT_DEFAULTS: Record<PromptKey, string> = {
 	finalUser: RECURSIVE_SUMMARY_FINAL_USER_MESSAGE,
 	takeawaysSystem: TAKEAWAYS_SYSTEM_MESSAGE,
 	takeawaysWindowUser: TAKEAWAYS_WINDOW_USER_MESSAGE,
-	takeawaysFinalUser: TAKEAWAYS_FINAL_USER_MESSAGE
+	takeawaysFinalUser: TAKEAWAYS_FINAL_USER_MESSAGE,
+	reasoningTitle: REASONING_TITLE_INSTRUCTION
 };
 
 export const PROMPT_KEYS = Object.keys(PROMPT_DEFAULTS) as PromptKey[];

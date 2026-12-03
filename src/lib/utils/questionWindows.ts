@@ -15,7 +15,7 @@ import {
 	WINDOW_DIVISOR_LADDER
 } from './windowAnalysis';
 import { isContextSizeError } from '@/runners/shared/contextSizeError';
-import { splitThoughtTags } from '@/lib/utils/reasoningTags';
+import { splitThoughtTags } from '@/lib/utils/inference/reasoningTags';
 
 /** Message shape accepted by a completion call. */
 export interface QuestionMessage {
@@ -53,6 +53,8 @@ export interface AnswerWindowsOptions {
 	/** Streaming of the final answer (the merge call, or the single window). */
 	onToken?: (token: string) => void;
 	onReasoningToken?: (token: string) => void;
+	/** Reasoning of the cold per-window calls, labeled per part by the caller. */
+	onWindowReasoning?: (index: number, total: number, token: string) => void;
 }
 
 export interface AnswerWindowsResult {
@@ -205,7 +207,17 @@ export async function answerWindows(
 					question,
 					systemPrompt,
 					history,
-					{ signal: options.signal }
+					{
+						signal: options.signal,
+						// Only when the caller subscribed: passing the callback is
+						// what turns streaming on for the otherwise-cold window call.
+						...(options.onWindowReasoning
+							? {
+									onReasoningToken: (token: string) =>
+										options.onWindowReasoning?.(index, slices.length, token)
+								}
+							: {})
+					}
 				);
 				partials.push(partial);
 				options.onWindow?.(index, slices.length);

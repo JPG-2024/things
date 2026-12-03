@@ -17,6 +17,12 @@ describe('resolvePrompt', () => {
 			expect(resolvePrompt(key, '')).toBe(PROMPT_DEFAULTS[key]);
 		}
 	});
+
+	test('reasoning-title default teaches the shape with English examples', () => {
+		expect(PROMPT_DEFAULTS.reasoningTitle).toContain('Examples (English');
+		expect(PROMPT_DEFAULTS.reasoningTitle).toContain("the user's intent");
+		expect(PROMPT_DEFAULTS.reasoningTitle).toContain('how the API will be designed');
+	});
 });
 
 describe('mergePrompts', () => {

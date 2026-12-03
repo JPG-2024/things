@@ -21,7 +21,7 @@ let persistenceStarted = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
- * The editable prompts of the runner.
+ * The editable prompts of the runner and the chat's reasoning-title task.
  *
  * Values are the raw editor state: `''` is a legitimate value meaning "not
  * configured", which {@link promptState.resolve} turns back into the default.
@@ -33,6 +33,7 @@ class PromptState {
 	takeawaysSystem = $state(PROMPT_DEFAULTS.takeawaysSystem);
 	takeawaysWindowUser = $state(PROMPT_DEFAULTS.takeawaysWindowUser);
 	takeawaysFinalUser = $state(PROMPT_DEFAULTS.takeawaysFinalUser);
+	reasoningTitle = $state(PROMPT_DEFAULTS.reasoningTitle);
 
 	/** Reads the current value of a key. */
 	get(key: PromptKey): string {
@@ -64,7 +65,8 @@ class PromptState {
 			finalUser: this.finalUser,
 			takeawaysSystem: this.takeawaysSystem,
 			takeawaysWindowUser: this.takeawaysWindowUser,
-			takeawaysFinalUser: this.takeawaysFinalUser
+			takeawaysFinalUser: this.takeawaysFinalUser,
+			reasoningTitle: this.reasoningTitle
 		});
 	}
 }
@@ -97,6 +99,7 @@ export async function loadPrompts(): Promise<void> {
 		promptState.takeawaysSystem = merged.takeawaysSystem;
 		promptState.takeawaysWindowUser = merged.takeawaysWindowUser;
 		promptState.takeawaysFinalUser = merged.takeawaysFinalUser;
+		promptState.reasoningTitle = merged.reasoningTitle;
 	} catch (err) {
 		console.warn('[prompts] failed to load prompts', err);
 	}

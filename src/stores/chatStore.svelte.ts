@@ -22,7 +22,9 @@ import { retrieveContextChunks, type SearchChunkResult } from '@/lib/utils/embed
 import type { ChatScope } from '@/lib/utils/chatScope';
 import { answerWindows, type QuestionMessage } from '@/lib/utils/questionWindows';
 import { readRawContent } from '@/lib/utils/rawContent';
-import { createReasoningTagSplitter, splitThoughtTags } from '@/lib/utils/reasoningTags';
+import { createReasoningTagSplitter, splitThoughtTags } from '@/lib/utils/inference/reasoningTags';
+import { ReasoningSegmentCollector, type ReasoningSegment } from '@/lib/utils/reasoningSegments';
+import { generateReasoningTitle } from '@/lib/utils/inference/reasoningTitle';
 import { runAgentLoop, type AgentArticle } from '@/runners/agent/loop';
 
 export interface AgentStep {
@@ -35,10 +37,11 @@ export interface AgentStep {
 
 export interface ChatMessage {
 	id: string;
-	role: 'user' | 'assistant';
+	role: 'user' | 'assistant' | 'reasoning';
 	content: string;
 	done: boolean;
-	reasoning?: string;
+	/** One panel per trace; only reasoning messages carry them. */
+	segments?: ReasoningSegment[];
 	sources?: SearchChunkResult[];
 	/** Scope label when a scoped retrieval came back empty, for the hint. */
 	scopeMiss?: string;
@@ -64,7 +67,6 @@ export class ChatSlot {
 	userPrompt: string = $state('');
 
 	streamedText: string = $state('');
-	streamedReasoning: string = $state('');
 	streamedSteps: AgentStep[] = $state([]);
 	streamedArticles: AgentArticle[] = $state([]);
 	windowStatus: string | null = $state(null);
@@ -128,6 +130,19 @@ class ChatState {
 		viewState.chatAgentEnabled = !viewState.chatAgentEnabled;
 	}
 
+	/**
+	 * Whether a turn should get a dedicated reasoning message: any effort that
+	 * can make the model think — the Lightbulb (plain, windows, agent
+	 * conclusion) or the agent-only iteration/brief efforts.
+	 */
+	private reasoningGateActive(): boolean {
+		if (viewState.chatReasoningEffort !== 'none') return true;
+		if (!viewState.chatAgentEnabled) return false;
+		return (
+			viewState.chatAgentIterationEffort !== 'none' || viewState.chatAgentBriefEffort !== 'none'
+		);
+	}
+
 	selectReasoningEffort(effort: ChatReasoningEffort): void {
 		viewState.chatReasoningEffort = effort;
 	}
@@ -142,7 +157,6 @@ class ChatState {
 		slot.fullTextDivisor = null;
 		slot.windowStatus = null;
 		slot.streamedText = '';
-		slot.streamedReasoning = '';
 		slot.streamedSteps = [];
 		slot.streamedArticles = [];
 		slot.streaming = false;
@@ -298,6 +312,23 @@ class ChatState {
 
 		if (epoch !== slot.requestEpoch) return; // cleared while retrieving
 
+		// A dedicated reasoning message sits between the user bubble and the
+		// assistant one, holding one panel per reasoning trace in arrival
+		// order. Eager when any reasoning effort is on; dropped at finish if
+		// the model never produced a token.
+		let reasoningMessage: ChatMessage | null = null;
+		if (this.reasoningGateActive()) {
+			slot.messages.push({
+				id: this.generateId(),
+				role: 'reasoning',
+				content: '',
+				done: false,
+				segments: []
+			});
+			// Read back through the reactive array so mutations are tracked.
+			reasoningMessage = slot.messages[slot.messages.length - 1];
+		}
+
 		const assistantId = this.generateId();
 		slot.messages.push({
 			id: assistantId,
@@ -312,7 +343,6 @@ class ChatState {
 		});
 
 		slot.streamedText = '';
-		slot.streamedReasoning = '';
 		slot.streamedSteps = [];
 		slot.streamedArticles = [];
 		slot.windowStatus = null;
@@ -320,6 +350,7 @@ class ChatState {
 		slot.streaming = true;
 		slot.error = null;
 		slot.abortController = new AbortController();
+		const signal = slot.abortController.signal;
 		void ensureAudioContext();
 		slot.touch();
 
@@ -367,19 +398,96 @@ class ChatState {
 
 		const tagSplitter = createReasoningTagSplitter();
 		let sawReasoningContent = false;
+
+		const reasoningCollector = reasoningMessage
+			? new ReasoningSegmentCollector(reasoningMessage, () => this.generateId())
+			: null;
+		// Each closed trace gets one heading. Requests are chained because the
+		// local llama-server handles a single generation at a time.
+		const titledSegments = new WeakSet<ReasoningSegment>();
+		let titleQueue = Promise.resolve();
+		const queueReasoningTitle = (segment: ReasoningSegment): void => {
+			if (!reasoningCollector || !segment.text.trim() || titledSegments.has(segment)) return;
+			titledSegments.add(segment);
+			if (epoch !== slot.requestEpoch || signal.aborted) return;
+			titleQueue = titleQueue.then(async () => {
+				if (epoch !== slot.requestEpoch || signal.aborted) return;
+				try {
+					const title = await generateReasoningTitle({
+						text: segment.text,
+						question: trimmed,
+						signal
+					});
+					if (title && epoch === slot.requestEpoch && !signal.aborted) {
+						reasoningCollector.setTitle(segment, title);
+						slot.touch();
+					}
+				} catch {
+					// Best effort: the panel keeps its technical label.
+				}
+			});
+		};
+		// Sequential streams (plain trace, iterations, window parts, the
+		// conclusion) never overlap each other, so each new one closes the
+		// previous. Brief reasoning runs concurrently and closes on its own
+		// completion event.
+		let sequentialSegment: ReasoningSegment | null = null;
+		const appendReasoning = (token: string, label?: string): void => {
+			if (!reasoningCollector || !token) return;
+			const segment = reasoningCollector.open(label);
+			if (sequentialSegment && sequentialSegment !== segment) {
+				sequentialSegment.streaming = false;
+				queueReasoningTitle(sequentialSegment);
+			}
+			sequentialSegment = segment;
+			reasoningCollector.append(segment, token);
+			slot.touch();
+		};
+		// Holds segment refs only (never rendered directly), so a plain record
+		// avoids SvelteMap's reactivity overhead.
+		const briefSegments: Record<string, ReasoningSegment> = {};
+		const appendBriefReasoning = (url: string, token: string): void => {
+			if (!reasoningCollector || !token) return;
+			let segment = briefSegments[url];
+			if (!segment) {
+				const article = slot.streamedArticles.find((a) => a.url === url);
+				segment = reasoningCollector.open(`brief — ${article?.title ?? url}`);
+				briefSegments[url] = segment;
+			}
+			reasoningCollector.append(segment, token);
+			slot.touch();
+		};
+		const closeBriefSegment = (url: string): void => {
+			const segment = briefSegments[url];
+			if (segment) {
+				reasoningCollector?.close(segment);
+				queueReasoningTitle(segment);
+				delete briefSegments[url];
+			}
+		};
+
 		const onToken = (token: string) => {
 			const parts = tagSplitter.feed(token);
-			if (parts.reasoning) slot.streamedReasoning += parts.reasoning;
+			if (parts.reasoning) appendReasoning(parts.reasoning);
 			if (parts.content) slot.streamedText += parts.content;
 			slot.touch();
 		};
 		const onReasoningToken = (token: string) => {
 			sawReasoningContent = true;
-			slot.streamedReasoning += token;
+			appendReasoning(token);
 			slot.touch();
 		};
-		const signal = slot.abortController.signal;
 		const finish = (extra: Partial<ChatMessage> = {}, speak = true) => {
+			if (reasoningMessage && reasoningCollector) {
+				reasoningCollector.closeAll();
+				for (const segment of reasoningMessage.segments ?? []) queueReasoningTitle(segment);
+				if (reasoningCollector.hasContent()) {
+					reasoningMessage.done = true;
+				} else {
+					const reasoningIdx = slot.messages.findIndex((m) => m.id === reasoningMessage.id);
+					if (reasoningIdx !== -1) slot.messages.splice(reasoningIdx, 1);
+				}
+			}
 			const idx = slot.messages.findIndex((m) => m.id === assistantId);
 			if (idx === -1) return;
 			slot.messages[idx] = { ...slot.messages[idx], ...extra };
@@ -404,13 +512,14 @@ class ChatState {
 							index + 1 < total ? `reading part ${index + 2}/${total}` : 'merging partial answers…';
 					},
 					onToken,
-					onReasoningToken
+					onReasoningToken,
+					onWindowReasoning: (index, total, token) =>
+						appendReasoning(token, `part ${index + 1}/${total}`)
 				});
 				slot.fullTextDivisor = { url: fullText.url, divisor: result.divisor };
 				if (!slot.streamedText.trim()) slot.streamedText = result.answer;
 				finish({
 					content: slot.streamedText,
-					reasoning: slot.streamedReasoning,
 					done: true
 				});
 			} else if (viewState.chatAgentEnabled) {
@@ -434,6 +543,9 @@ class ChatState {
 					signal,
 					onConclusionToken: onToken,
 					onConclusionReasoningToken: onReasoningToken,
+					onReasoningToken: (token, iteration) =>
+						appendReasoning(token, `iteration ${iteration + 1}`),
+					onBriefReasoning: (url, token) => appendBriefReasoning(url, token),
 					onToolCall: (name, args) => this.pushToolStep(slot, name, args),
 					onToolResult: (name, text) => this.finishToolStep(slot, name, text),
 					onSource: (source) => {
@@ -441,12 +553,14 @@ class ChatState {
 							this.upsertArticle(slot, { ...source, brief: null });
 						}
 					},
-					onArticleBrief: (article) => this.upsertArticle(slot, article)
+					onArticleBrief: (article) => {
+						this.upsertArticle(slot, article);
+						closeBriefSegment(article.url);
+					}
 				});
 				if (!slot.streamedText.trim()) slot.streamedText = result.finalText;
 				finish({
 					content: slot.streamedText,
-					reasoning: slot.streamedReasoning,
 					done: true,
 					steps: slot.streamedSteps,
 					articleBriefs: this.committedArticles(slot)
@@ -459,18 +573,15 @@ class ChatState {
 				});
 
 				const finalText = response.choices?.[0]?.message?.content;
-				let finalReasoning = '';
 				if (typeof finalText === 'string' && finalText) {
 					const parts = splitThoughtTags(finalText);
 					if (parts.content.trim()) slot.streamedText = parts.content;
 					if (parts.reasoning && !sawReasoningContent) {
-						slot.streamedReasoning += parts.reasoning;
-						finalReasoning = parts.reasoning;
+						appendReasoning(parts.reasoning);
 					}
 				}
 				finish({
 					content: slot.streamedText,
-					reasoning: slot.streamedReasoning || finalReasoning,
 					done: true
 				});
 			}
@@ -482,7 +593,6 @@ class ChatState {
 				finish(
 					{
 						content: slot.streamedText,
-						reasoning: slot.streamedReasoning,
 						done: true,
 						steps: slot.streamedSteps,
 						articleBriefs: this.committedArticles(slot)

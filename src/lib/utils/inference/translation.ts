@@ -1,6 +1,6 @@
 import { LANG_NAMES } from '@/constants';
 import { splitByLevels } from '@/lib/utils/splitText';
-import { splitThoughtTags } from '@/lib/utils/reasoningTags';
+import { splitThoughtTags } from './reasoningTags';
 import { nextWindowDivisor, WINDOW_DIVISOR_LADDER } from '@/lib/utils/windowAnalysis';
 import { isContextSizeError } from '@/runners/shared/contextSizeError';
 

@@ -37,11 +37,16 @@
 	// One status line for the whole in-flight turn: window progress wins, then
 	// the pre-token placeholder. A pending agent step already shows `running…`,
 	// so it suppresses the placeholder instead of stacking two signals.
+	const hasReasoningText = $derived(
+		slot.messages.some(
+			(m) => m.role === 'reasoning' && (m.segments ?? []).some((s) => s.text.length > 0)
+		)
+	);
 	const statusLine: string | null = $derived(
 		slot.windowStatus ??
 			(slot.streaming &&
 			!slot.streamedText.trim() &&
-			!slot.streamedReasoning &&
+			!hasReasoningText &&
 			!slot.streamedSteps.some((step) => !step.done)
 				? 'Thinking…'
 				: null)
@@ -170,10 +175,24 @@
 				class="chat-view__message"
 				class:chat-view__message--user={msg.role === 'user'}
 				class:chat-view__message--assistant={msg.role === 'assistant'}
+				class:chat-view__message--reasoning={msg.role === 'reasoning'}
 				in:messageEnter
 			>
 				{#if msg.role === 'user'}
 					<p class="chat-view__user-text">{msg.content}</p>
+				{:else if msg.role === 'reasoning'}
+					{#if msg.segments && msg.segments.length > 0}
+						<div class="chat-view__reasoning-panels" in:messageEnter>
+							{#each msg.segments as seg (seg.id)}
+								<ReasoningPanel
+									reasoning={seg.text}
+									streaming={seg.streaming}
+									label={seg.label}
+									title={seg.title}
+								/>
+							{/each}
+						</div>
+					{/if}
 				{:else if msg.id === slot.activeAssistantId}
 					<div class="chat-view__assistant-content">
 						{#if slot.streamedSteps.length > 0}
@@ -181,15 +200,6 @@
 						{/if}
 						{#if slot.streamedArticles.length > 0}
 							<ChatArticleBriefs articles={slot.streamedArticles} />
-						{/if}
-						{#if slot.streamedReasoning}
-							<!-- `streaming` means "the model is thinking right now", not
-							     "the turn is open": the panel collapses and relabels once
-							     the answer starts arriving. -->
-							<ReasoningPanel
-								reasoning={slot.streamedReasoning}
-								streaming={slot.streaming && !slot.streamedText.trim()}
-							/>
 						{/if}
 						{#if statusLine}
 							<span class="chat-view__thinking" role="status" aria-live="polite">
@@ -270,7 +280,7 @@
 						class:chat-view__reasoning-btn--active={viewState.chatReasoningEffort !== 'none'}
 						onclick={toggleReasoningMenu}
 						aria-label="Reasoning effort"
-						title="reasoning effort sent as-is to the provider"
+						title="reasoning effort: plain answers and the agent's conclusion"
 						aria-expanded={reasoningMenuOpen}
 					>
 						<Icon name="Lightbulb" size={20} color={viewState.primaryColor} />
@@ -374,12 +384,9 @@
 		{#if msg.articleBriefs && msg.articleBriefs.length > 0}
 			<ChatArticleBriefs articles={msg.articleBriefs} />
 		{/if}
-		{#if msg.reasoning}
-			<ReasoningPanel reasoning={msg.reasoning} />
-		{/if}
 		{#if msg.content}
 			<MarkdownRenderer content={msg.content} />
-		{:else if msg.reasoning}
+		{:else if msg.done}
 			<span class="chat-view__no-answer">No final response from the model</span>
 		{/if}
 	</div>
@@ -584,6 +591,19 @@
 		align-self: flex-start;
 		max-width: 100%;
 		padding-inline: 0;
+	}
+
+	/* The dedicated reasoning message stacks one panel per trace. */
+	.chat-view__message--reasoning {
+		align-self: flex-start;
+		max-width: 100%;
+		padding-inline: 0;
+	}
+
+	.chat-view__reasoning-panels {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
 	}
 
 	.chat-view__user-text {
