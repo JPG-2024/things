@@ -168,7 +168,6 @@
 	}
 
 	.articles-stack__row-text {
-		font-size: 2.2rem;
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
@@ -176,11 +175,10 @@
 
 	.articles-stack__row-title {
 		font-family: var(--font-secondary);
-		/* font-variant: all-small-caps; */
 		font-size: 0.8rem;
 		overflow: hidden;
 		text-align: left;
-		white-space: wrap;
+		text-wrap: wrap;
 		padding: 0 1rem;
 	}
 
@@ -207,15 +205,6 @@
 		overflow: hidden;
 		border-radius: var(--radius-md);
 		border: 2px solid var(--article-border);
-	}
-
-	.articles-stack.row .articles-stack__layer {
-		height: 80px;
-	}
-
-	/* Only the placeholder resolves `cqi` units (mirrors ArticleThumbnail). */
-	.articles-stack__layer.placeholder {
-		container-type: inline-size;
 	}
 
 	.articles-stack__layer img {

@@ -105,8 +105,7 @@
 			: viewState.masonryPreset
 	);
 	const isRowMode = $derived(activePreset?.key === 'row');
-	// Normalized for ArticleItem: every grid preset renders its thumbnail
-	// layout (`grid-3` no longer exists, but a stale index would still land here).
+	// Normalized for ArticleItem: every grid preset renders its thumbnail layout.
 	const layoutKey = $derived<LayoutKey>(isRowMode ? 'row' : 'grid');
 	const itemContentMode = $derived<ArticleContentMode>(isRowMode ? 'both' : 'thumbnail');
 	// Fixed grid card size. One source drives both the ArticleItem thumbnail
@@ -429,7 +428,6 @@
 
 	.article-list__items.grid .article-list__item {
 		flex: 0 0 var(--grid-item-width);
-		width: var(--grid-item-width);
 	}
 
 	.article-list__loading {

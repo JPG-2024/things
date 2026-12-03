@@ -120,9 +120,7 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		opacity: 1;
 		transition: opacity 0.2s ease;
-		border-radius: inherit;
 		border-radius: var(--radius-md);
 		border: 2px solid var(--article-border);
 	}
@@ -150,7 +148,7 @@
 	   A role-bearing span is used instead of a real <button>: this container
 	   lives inside the card's <button>, and a nested button breaks the outer
 	   one's DOM. Keeping it inside the container also makes the position exact
-	   in every layout (grid, grid-3 and the row's fixed box). */
+	   in every layout (grid and the row's fixed box). */
 	.mini-play {
 		position: absolute;
 		top: 50%;

@@ -73,14 +73,12 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		justify-items: start;
 		width: 100%;
 		min-width: 0;
 	}
-	/* Title below the thumbnail. It stays in normal flow inside `.content`, so
-	   MasonryGrid's height measurement includes this block and grows the item's
-	   row span instead of clipping it. The full title wraps; nothing is
-	   line-clamped. Width mirrors the 80% thumbnail. */
+	/* Title below the thumbnail, in normal flow so the card grows with it
+	   instead of clipping it. The full title wraps; nothing is line-clamped.
+	   Width mirrors the 80% thumbnail. */
 	.article-thumbnail-title {
 		width: 100%;
 		min-width: 0;

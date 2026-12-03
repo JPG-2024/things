@@ -61,7 +61,6 @@
 	.article-match-snippet {
 		font-family: var(--font-secondary);
 		font-size: 0.8rem;
-		padding: 0.25rem 0;
 		line-height: 1.5rem;
 		padding: 0 1rem;
 		color: var(--gray-500);

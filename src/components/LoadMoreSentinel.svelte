@@ -65,19 +65,4 @@
 		justify-content: center;
 		align-items: center;
 	}
-
-	.loading-indicator {
-		width: 20px;
-		height: 20px;
-		border: 2px solid rgba(255, 255, 255, 0.2);
-		border-top-color: var(--primary-color);
-		border-radius: 50%;
-		animation: spin 0.8s linear infinite;
-	}
-
-	@keyframes spin {
-		to {
-			transform: rotate(360deg);
-		}
-	}
 </style>

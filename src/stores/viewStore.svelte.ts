@@ -58,7 +58,7 @@ export function isChatReasoningEffort(value: unknown): value is ChatReasoningEff
 /** Analysis type shown in the article's AnalysisPanel. */
 export type AnalysisTabId = AnalysisType;
 
-export type LayoutKey = 'row' | 'grid-3' | 'grid';
+export type LayoutKey = 'row' | 'grid';
 
 export interface MasonryPreset {
 	key: LayoutKey;
@@ -81,14 +81,12 @@ export const MASONRY_PRESETS: MasonryPreset[] = [
 // by LayoutKey since presets can share a key; tabs are identified by index.
 export const MASONRY_PRESET_ICONS: Record<LayoutKey, string> = {
 	row: 'LayoutList',
-	grid: 'LayoutGrid',
-	'grid-3': 'Square'
+	grid: 'LayoutGrid'
 };
 
 export const MASONRY_PRESET_LABELS: Record<LayoutKey, string> = {
 	row: 'Row',
-	grid: 'Thumbnails',
-	'grid-3': 'Grid 3'
+	grid: 'Thumbnails'
 };
 
 type language = 'en' | 'es' | 'fr' | 'de' | 'pt' | 'it' | 'ja';

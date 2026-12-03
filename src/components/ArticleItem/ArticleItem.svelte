@@ -7,7 +7,6 @@
 	import Icon from '@/components/Icon.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import ArticleItemRow from './ArticleItemRow.svelte';
-	import ArticleItemGrid3 from './ArticleItemGrid3.svelte';
 	import ArticleItemGrid from './ArticleItemGrid.svelte';
 	import { ARTICLE_THUMBNAIL_SIZES, type ArticleThumbnailSize } from '@/constants';
 	import { playerStore } from '@/stores/playerStore.svelte';
@@ -85,9 +84,9 @@
 	const mode = $derived(
 		contentMode ?? (thumbnailOnly ? 'thumbnail' : viewState.masonryArticlesContentMode)
 	);
-	// Text follows the content mode: `both` (row, grid-3) and `title` always show
-	// text, `thumbnail` (grid) shows only the thumbnail slot. In grid-3 `both` with
-	// no image the text renders alone; in row the empty placeholder sits beside it.
+	// Text follows the content mode: `both` (row) and `title` always show text,
+	// `thumbnail` (grid) shows only the thumbnail slot. In row the empty
+	// placeholder sits beside the text.
 	const showThumbnail = $derived(mode !== 'title');
 	const showText = $derived(mode !== 'thumbnail' || matchSnippet !== undefined);
 
@@ -161,15 +160,6 @@
 	>
 		{#if isRowMode}
 			<ArticleItemRow
-				{article}
-				{showThumbnail}
-				{showText}
-				{matchSnippet}
-				tooltip={resolvedTooltip}
-				{unread}
-			/>
-		{:else if layoutKey === 'grid-3'}
-			<ArticleItemGrid3
 				{article}
 				{showThumbnail}
 				{showText}
@@ -256,23 +246,9 @@
 		min-width: 0;
 		max-width: 100%;
 		position: relative;
-	}
-
-	.article-card {
 		--keywords-font-size: 0.7rem;
 		--pill-font-size: 0.6rem;
 		--pill-text-color: rgb(163, 162, 162);
-	}
-
-	.article-card.grid-3 {
-		background-image: linear-gradient(
-			145deg,
-			color-mix(in srgb, var(--primary-color) 15%, transparent),
-			color-mix(in srgb, var(--bg-color) 15%, transparent),
-			rgba(0, 0, 0),
-			rgba(0, 0, 0)
-		);
-		padding: 14px 16px;
 	}
 
 	.article-card.row {

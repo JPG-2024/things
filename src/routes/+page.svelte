@@ -633,17 +633,6 @@
 		margin-inline: calc(var(--toolbar-padding) * -1);
 
 		overflow: hidden;
-		/* 		background-image: linear-gradient(
-			45deg,
-			rgba(0, 0, 0) 0%,
-			transparent 10%,
-			color-mix(in srgb, var(--bg-color) 12%, rgb(12, 12, 12)) 20%,
-			rgba(0, 0, 0) 50%,
-			color-mix(in srgb, var(--primary-color) 12%, rgb(13, 13, 13)) 60%,
-			transparent 65%,
-			transparent 100%
-		);
-		box-shadow: inset 0 0 10px color-mix(in srgb, var(--primary-color) 20%, transparent); */
 	}
 
 	.filters-strip.filters-open {
@@ -653,7 +642,7 @@
 	.filters-strip-scroll {
 		box-sizing: border-box;
 		overflow: hidden;
-		padding-inline: (--page-gutter-x);
+		padding-inline: var(--page-gutter-x);
 		padding-top: 1rem;
 	}
 
@@ -755,16 +744,6 @@
 
 	.filters-trigger:hover {
 		filter: drop-shadow(0 0 10px var(--primary-color));
-	}
-
-	.dashboard-toolbar-container:global(.hidden) {
-		transform: translateY(-100%);
-		opacity: 0;
-		pointer-events: none;
-		height: 0;
-		padding-top: 0;
-		padding-bottom: 0;
-		overflow: hidden;
 	}
 
 	.color-dot-trigger {
