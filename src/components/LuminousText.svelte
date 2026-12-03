@@ -100,7 +100,18 @@
 		font-family: var(--font-secondary);
 		padding-top: 3px;
 
-		text-shadow: var(--glow-text-strong);
+		/* Declared here so `var(--glow-opacity)` resolves against the inline
+		 * value on this element. A :root declaration would resolve with the
+		 * fallback `1` and ignore per-instance intensity. */
+		--luminous-shadow-strong:
+			0 0 5px
+				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent),
+			0 0 10px
+				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent),
+			0 0 20px
+				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent);
+
+		text-shadow: var(--luminous-text-shadow, var(--luminous-shadow-strong));
 	}
 
 	/* 	button:hover {

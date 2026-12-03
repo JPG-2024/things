@@ -672,16 +672,6 @@
 			0 0 10px color-mix(in srgb, var(--primary-color) 40%, transparent),
 			0 0 15px color-mix(in srgb, white 40%, transparent);
 
-		/* Brighter variant for LuminousText. `--glow-opacity` is set inline on
-		 * the using element, so per-instance intensity still applies here. */
-		--glow-text-strong:
-			0 0 5px
-				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent),
-			0 0 10px
-				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent),
-			0 0 20px
-				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent);
-
 		--comment-color: rgb(254, 255, 183);
 
 		--gray-100: rgb(219, 219, 219);
@@ -710,7 +700,7 @@
 	:global(html.glow-off) {
 		--glow-filter: none;
 		--glow-text: none;
-		--glow-text-strong: none;
+		--luminous-text-shadow: none;
 	}
 
 	:global(button) {
