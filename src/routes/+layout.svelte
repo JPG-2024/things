@@ -31,7 +31,6 @@
 	import DownloadModal from '@/components/DownloadModal.svelte';
 	import Drawer from '@/components/Drawer.svelte';
 	import Modal from '@/components/Modal.svelte';
-	import DevFps from '@/components/DevFps.svelte';
 	import { errorStore } from '@/stores/errorStore.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import {
@@ -515,8 +514,6 @@
 		{/snippet}
 	</svelte:boundary>
 </main>
-
-<DevFps />
 
 <ErrorCenter />
 
