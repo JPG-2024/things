@@ -71,7 +71,6 @@
 	.article-content :global(.article-thumbnail) {
 		object-fit: cover;
 		border-radius: var(--radius-md);
-		opacity: 0.9;
 		width: 160px !important;
 	}
 

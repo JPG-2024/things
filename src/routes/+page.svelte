@@ -502,9 +502,10 @@
 		</Toolbar>
 	</div>
 
-	<!-- Filters strip lives inside the header. Its grid row animates 0fr ↔ 1fr,
-	     so opening the panel grows the toolbar and pushes the dashboard down
-	     smoothly; the panel content mounts on open and fades in. -->
+	<!-- Filters panel overlays the dashboard from the bottom of the header.
+	     Only opacity/transform animate, so opening it never reflows the
+	     toolbar, the dashboard or the article list; the content mounts on
+	     open and fades in. -->
 	<div
 		class="filters-strip"
 		class:filters-open={articleFilters.filtersPanelVisible}
@@ -611,8 +612,8 @@
 		width: calc(100% + 2 * var(--page-gutter-x));
 		margin-inline: calc(var(--page-gutter-x) * -1);
 		/* In flow under the header: main is a 100vh flex column, so this fills
-		   whatever height the (possibly taller, filters-open) toolbar leaves.
-		   No fixed-toolbar clearance padding needed. */
+		   the height left by the toolbar. The filters panel overlays it instead
+		   of growing the header, so this box never resizes on filter toggles. */
 		flex: 1 1 0%;
 		min-height: 0;
 		overflow: hidden;
@@ -623,27 +624,38 @@
 		);
 	}
 
-	/* Filters strip inside the header: the row animates 0fr ↔ 1fr so the
-	   toolbar grows and pushes the dashboard down. Negative side margins
-	   cancel the toolbar padding to keep the strip full-bleed. */
+	/* Anchored to the header's bottom edge and laid over the dashboard. The old
+	   0fr ↔ 1fr grid-row transition reflowed the toolbar, this flex child and
+	   the whole article list on every frame; opacity/transform stay on the
+	   compositor. `top: 100%` uses the header's padding box, so the panel is
+	   full-bleed without negative margins. */
 	.filters-strip {
-		display: grid;
-		grid-template-rows: 0fr;
-		transition: grid-template-rows 180ms ease;
-		margin-inline: calc(var(--toolbar-padding) * -1);
-
+		position: absolute;
+		top: 100%;
+		left: 0;
+		right: 0;
 		overflow: hidden;
+		box-shadow: 0 12px 24px rgb(0 0 0 / 35%);
+		pointer-events: none;
+		opacity: 0;
+		transform: translateY(-8px);
+		transition:
+			opacity 180ms ease,
+			transform 180ms ease;
 	}
 
 	.filters-strip.filters-open {
-		grid-template-rows: 1fr;
+		pointer-events: auto;
+		opacity: 1;
+		transform: translateY(0);
 	}
 
 	.filters-strip-scroll {
 		box-sizing: border-box;
 		overflow: hidden;
-		padding-inline: var(--page-gutter-x);
-		padding-top: 1rem;
+		padding: 1rem var(--page-gutter-x);
+		/* Opaque so the dashboard underneath cannot show through the overlay. */
+		background: color-mix(in srgb, var(--bg-color) 25%, black);
 	}
 
 	.dashboard-content {
@@ -737,9 +749,9 @@
 		cursor: pointer;
 		padding: 0.35rem;
 		flex-shrink: 0;
-		/* Only mounted while a facet is active, so it is always "lit". */
+		/* Only mounted while a facet is active, so it is always "lit". The
+		   shadow snaps on hover: animating `filter` repaints every frame. */
 		filter: drop-shadow(0 0 6px var(--primary-color));
-		transition: filter 0.15s;
 	}
 
 	.filters-trigger:hover {
@@ -765,9 +777,8 @@
 		border-radius: 50%;
 		border: 1px solid color-mix(in srgb, var(--primary-color) 60%, transparent);
 		box-shadow: 0 0 6px color-mix(in srgb, var(--primary-color) 35%, transparent);
-		transition:
-			box-shadow 0.15s,
-			transform 0.15s;
+		/* Only transform eases: animating box-shadow repaints every frame. */
+		transition: transform 0.15s;
 	}
 
 	.color-dot-trigger:hover .color-dot {

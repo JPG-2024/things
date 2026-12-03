@@ -120,7 +120,6 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		transition: opacity 0.2s ease;
 		border-radius: var(--radius-md);
 		border: 2px solid var(--article-border);
 	}

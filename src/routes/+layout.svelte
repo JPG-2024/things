@@ -114,8 +114,8 @@
 		);
 	});
 
-	// Glow switch: `html.glow-off` neutralizes text-shadow (blanket override
-	// below) and the `--glow-filter` icon drop-shadows (primary-color tinted).
+	// Glow switch: `html.glow-off` collapses `--glow-filter` and both
+	// text-shadow vars to `none` (primary-color tinted).
 	$effect(() => {
 		document.documentElement.classList.toggle('glow-off', !viewState.glowEnabled);
 	});
@@ -672,6 +672,16 @@
 			0 0 10px color-mix(in srgb, var(--primary-color) 40%, transparent),
 			0 0 15px color-mix(in srgb, white 40%, transparent);
 
+		/* Brighter variant for LuminousText. `--glow-opacity` is set inline on
+		 * the using element, so per-instance intensity still applies here. */
+		--glow-text-strong:
+			0 0 5px
+				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent),
+			0 0 10px
+				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent),
+			0 0 20px
+				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent);
+
 		--comment-color: rgb(254, 255, 183);
 
 		--gray-100: rgb(219, 219, 219);
@@ -695,22 +705,16 @@
 		-webkit-text-size-adjust: 100%;
 	}
 
-	/* Glow switch (dashboard toolbar toggle). `html.glow-off` collapses the icon
-	 * drop-shadow filter to `none` and the rule below blanks every text-shadow
-	 * in one place instead of editing each component. `:global` keeps Svelte
-	 * from scoping the selectors onto elements of this component only. */
+	/* Glow switch (dashboard toolbar toggle): one class flip collapses the icon
+	 * filter and both text-shadow vars, so no descendant override is needed. */
 	:global(html.glow-off) {
 		--glow-filter: none;
+		--glow-text: none;
+		--glow-text-strong: none;
 	}
 
 	:global(button) {
 		all: unset;
-	}
-
-	:global(html.glow-off *),
-	:global(html.glow-off *::before),
-	:global(html.glow-off *::after) {
-		text-shadow: none !important;
 	}
 
 	/* Ultra-wide gutter: the 2200px breakpoint covers 21:9 (2560x1080,

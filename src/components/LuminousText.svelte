@@ -100,13 +100,7 @@
 		font-family: var(--font-secondary);
 		padding-top: 3px;
 
-		text-shadow:
-			0 0 5px
-				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent),
-			0 0 10px
-				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent),
-			0 0 20px
-				color-mix(in srgb, var(--primary-color) calc(100% * var(--glow-opacity, 1)), transparent);
+		text-shadow: var(--glow-text-strong);
 	}
 
 	/* 	button:hover {

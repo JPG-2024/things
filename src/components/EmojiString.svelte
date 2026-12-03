@@ -55,10 +55,7 @@
 		font-weight: bold;
 		text-decoration: underline;
 		color: var(--primary-color);
-		text-shadow:
-			0 0 5px color-mix(in srgb, var(--primary-color) 55%, transparent),
-			0 0 10px color-mix(in srgb, var(--primary-color) 40%, transparent),
-			0 0 15px color-mix(in srgb, white 40%, transparent);
+		text-shadow: var(--glow-text);
 		transition: text-shadow 0.2s ease;
 	}
 

@@ -255,17 +255,6 @@
 		border: none;
 	}
 
-	.article-card:hover :global(.article-thumbnail) {
-		opacity: 1;
-	}
-
-	/* The corner thumb button overlaps the card as a sibling, so a pointer
-	   resting on it no longer hovers the card; the wrapper stays hovered in
-	   both cases, which keeps the thumbnail lit across the boundary. */
-	.article-item:hover .article-card :global(.article-thumbnail) {
-		opacity: 1;
-	}
-
 	/* Selection feedback: a primary-color tone over the thumbnail (image or
 	   placeholder) instead of tinting the whole card. */
 	.article-card.selected :global(.article-thumbnail-container)::after {
@@ -280,7 +269,6 @@
 
 	.article-card.selected :global(.article-thumbnail) {
 		filter: saturate(1.2) contrast(1.05);
-		opacity: 1;
 	}
 
 	.article-card.fixed-thumb-card {
