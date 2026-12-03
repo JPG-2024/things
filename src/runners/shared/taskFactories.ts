@@ -175,11 +175,11 @@ export async function resolveArticleCategories(params: {
 		// The profile ids are already persisted: the run continues (to `done`)
 		// without the classifier's contribution. Reported with the full cause
 		// chain so the reason is in the modal, not just in the devtools.
-		errorStore.report(classificationError, {
+		/* 		errorStore.report(classificationError, {
 			feature: 'inference',
 			userMessage: 'Category classification failed — the article kept its profile categories',
 			context: { url: params.url }
-		});
+		}); */
 	}
 
 	return { categoryIds, profileIds, classifiedIds };
