@@ -324,7 +324,7 @@
 	.markdown-container :global(h1) {
 		font-family: var(--font-secondary);
 		/* em so it tracks the container (was 0.9rem on a 0.8rem base). */
-		font-size: 1.125em;
+		font-size: 1.3em;
 		padding-top: 2rem;
 		padding-bottom: 1.2rem;
 	}
@@ -332,7 +332,7 @@
 	.markdown-container :global(h2) {
 		font-family: var(--font-secondary);
 		/* em so it tracks the container (was 0.9rem on a 0.8rem base). */
-		font-size: 1.1em;
+		font-size: 1.2em;
 		padding-top: 2rem;
 		padding-bottom: 1.2rem;
 		text-decoration: underline;
@@ -341,9 +341,16 @@
 	.markdown-container :global(h3) {
 		font-family: var(--font-secondary);
 		/* em so it tracks the container (was 0.9rem on a 0.8rem base). */
-		font-size: 1em;
+		font-size: 1.1em;
 		padding-top: 2rem;
 		padding-bottom: 1.2rem;
+		text-decoration: underline;
+	}
+
+	.markdown-container :global(h5) {
+		font-family: var(--font-secondary);
+		color: var(--bg-color);
+		font-size: 1em;
 	}
 
 	.markdown-container :global(p) {
@@ -366,10 +373,11 @@
 		margin-bottom: 2.5rem;
 		margin-top: 1rem;
 		border-radius: var(--radius-sm);
-		border: 2px solid var(--gray-700);
+		border: 3px solid var(--gray-900);
+		border-left: 1px solid var(--bg-color);
 		padding: 0.6rem 1rem;
 		overflow-x: auto;
-		border-style: dashed;
+		/* border-style: dashed; */
 		background-color: #121212;
 	}
 

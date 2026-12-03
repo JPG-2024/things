@@ -391,7 +391,7 @@
 	 * floats. The cap keeps row items from stretching edge to edge. */
 	.article-list__content {
 		min-width: 0;
-		max-width: min(var(--article-list-max-width, 60rem), 100%);
+		max-width: min(var(--article-list-max-width, 80rem), 100%);
 		margin-inline: auto;
 	}
 
