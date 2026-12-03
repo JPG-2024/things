@@ -17,6 +17,9 @@ import type { ArticleRecord, WebStoreCategoryRecord } from '@/stores/webStore';
 import type { LlamaServerStatus } from '@/lib/utils/llamaModels';
 import type { AnalysisType } from '@/types/articleAnalysis.types';
 import type { LogLevelName, LogModule } from '@/lib/utils/appLog';
+// Type-only cycle: tabAnimationStore imports PROFILE_ARTICLE_TABS at runtime,
+// but the id union lives there. Erased on emit, so no runtime cycle.
+import type { ProfileArticleTabId } from './tabAnimationStore.svelte';
 
 export interface RawSearchMatch {
 	before: string;
@@ -142,7 +145,11 @@ export function resolveConversationSystemPrompt(value: string): string {
 	return value.trim() || CONVERSATION_SYSTEM_PROMPT_DEFAULT;
 }
 
-export const PROFILE_ARTICLE_TABS = [
+export const PROFILE_ARTICLE_TABS: {
+	id: ProfileArticleTabId;
+	label: string;
+	icon: string;
+}[] = [
 	{ id: 'articles', label: 'Articles', icon: 'LayoutGrid' },
 	{ id: 'music', label: 'Music', icon: 'Music' },
 	{ id: 'categories', label: 'Categories', icon: 'Tags' },
@@ -363,11 +370,10 @@ class ViewState {
 	chatAgentMaxIterations = $state(8);
 	// Distinct, successful tool calls required before a final answer is accepted.
 	chatAgentMinToolCalls = $state(0);
-	// Reasoning effort per agent call type. The conclusion has its own setting
-	// so the chat header's effort only drives single-completion answers.
+	// Reasoning effort per agent call type. The conclusion follows the chat
+	// header's effort (the Lightbulb), which also drives plain answers.
 	chatAgentIterationEffort = $state<ChatReasoningEffort>('none');
 	chatAgentBriefEffort = $state<ChatReasoningEffort>('none');
-	chatAgentConclusionEffort = $state<ChatReasoningEffort>('none');
 	// Agent tool caps (Settings → Chat context): how much raw context the
 	// search snippets carry, how big one snippet/result list may get and how
 	// much of a body a single read may return.

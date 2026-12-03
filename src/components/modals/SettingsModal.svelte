@@ -750,7 +750,7 @@
 					bind:value={viewState.chatAgentBriefBodyCapChars}
 				/>
 			</FieldsRow>
-			<FieldsRow columns={3}>
+			<FieldsRow columns={2}>
 				<SearchDropdownField
 					label="Agent loop reasoning"
 					capitalize={false}
@@ -764,21 +764,11 @@
 				<SearchDropdownField
 					label="Brief reasoning"
 					capitalize={false}
-					tooltip="Reasoning effort for the short per-article answers. Their thinking is shown in the article card."
+					tooltip="Reasoning effort for the short per-article answers. Their thinking is shown in the chat's reasoning panel."
 					value={viewState.chatAgentBriefEffort}
 					options={CHAT_REASONING_EFFORT_OPTIONS}
 					onChange={(value) => {
 						if (isChatReasoningEffort(value)) viewState.chatAgentBriefEffort = value;
-					}}
-				/>
-				<SearchDropdownField
-					label="Conclusion reasoning"
-					capitalize={false}
-					tooltip="Reasoning effort for the final answer written from the recovered articles. Independent from the chat header's setting."
-					value={viewState.chatAgentConclusionEffort}
-					options={CHAT_REASONING_EFFORT_OPTIONS}
-					onChange={(value) => {
-						if (isChatReasoningEffort(value)) viewState.chatAgentConclusionEffort = value;
 					}}
 				/>
 			</FieldsRow>

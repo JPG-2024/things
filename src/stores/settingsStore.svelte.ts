@@ -128,7 +128,6 @@ function serializeView() {
 		chatAgentMinToolCalls: viewState.chatAgentMinToolCalls,
 		chatAgentIterationEffort: viewState.chatAgentIterationEffort,
 		chatAgentBriefEffort: viewState.chatAgentBriefEffort,
-		chatAgentConclusionEffort: viewState.chatAgentConclusionEffort,
 		chatAgentSearchContextChars: viewState.chatAgentSearchContextChars,
 		chatAgentSnippetCapChars: viewState.chatAgentSnippetCapChars,
 		chatAgentSearchResultCap: viewState.chatAgentSearchResultCap,
@@ -296,9 +295,6 @@ function applyView(raw: unknown): void {
 	}
 	if (isChatReasoningEffort(raw.chatAgentBriefEffort)) {
 		viewState.chatAgentBriefEffort = raw.chatAgentBriefEffort;
-	}
-	if (isChatReasoningEffort(raw.chatAgentConclusionEffort)) {
-		viewState.chatAgentConclusionEffort = raw.chatAgentConclusionEffort;
 	}
 	if (typeof raw.chatAgentSearchContextChars === 'number') {
 		viewState.chatAgentSearchContextChars = clamp(
