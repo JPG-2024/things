@@ -96,48 +96,19 @@ The app runs **one linear pipeline per article**:
 - List Rust tests:
   `cargo test --manifest-path src-tauri/Cargo.toml -- --list`
 
-## Test Status
+## Testing
 
-- JS/TS tests run on `bun test` (scripts: `test`, `test:watch`, `test:agent` for the agent loop only). Types come from `@types/bun`, wired via `"types": ["svelte", "bun"]` in `tsconfig.json`.
-- Test files live next to the module under test as `*.test.ts` and import from `bun:test`.
-- Run the whole suite: `bun run test`
-- Run a single file: `bun test src/lib/utils/splitText.test.ts`
-- Existing test files at time of writing: `src/lib/utils/splitText.test.ts`, `src/lib/utils/categoryText.test.ts`, `src/lib/utils/embeddingSearch.test.ts` (pure merge logic; see `src/lib/utils/embeddingSearch.ts`), `src/lib/utils/windowAnalysis.test.ts` (window ladder + split; the processor is imported dynamically so the module stays testable without the inference stack), `src/lib/utils/inference/reasoningTags.test.ts`, `src/lib/utils/reasoningSegments.test.ts`, `src/lib/utils/cardLayout.test.ts` (card layout clamping + article capacity; see `src/lib/utils/cardLayout.ts`), `src/lib/utils/articleGridCells.test.ts` (stack previews follow profile rank while cell placement tracks the newest capture; see `src/lib/utils/articleGridCells.ts`), `src/lib/utils/wheelDelta.test.ts` (shift+wheel dominant-axis delta; see `src/lib/utils/wheelDelta.ts`), `src/lib/utils/chatScope.test.ts` (route → chat retrieval scope; see `src/lib/utils/chatScope.ts`), `src/lib/utils/libraRequest.test.ts` (Libra TTS request body omits empty/zero optional fields; see `src/lib/utils/libraRequest.ts`), `src/runners/shared/contextSizeError.test.ts`, `src/runners/shared/runCancellation.test.ts`,
-  `src/lib/utils/questionWindows.test.ts` (window QA ladder: one question over a body that
-  overflows the context, climbed with `isContextSizeError`; see `src/lib/utils/questionWindows.ts`),
-  `src/lib/utils/inference/translation.test.ts` (markdown translation: single request first,
-  zero-overlap window ladder on context overflow, session cache; see `src/lib/utils/inference/translation.ts`),
-  `src/lib/utils/inference/reasoningTitleText.test.ts` (trace clipping, heading composition and
-  language prefixes; see `src/lib/utils/inference/reasoningTitleText.ts`),
-  `src/runners/agent/tools.test.ts` (pattern normalization, merge/dedup/cap, require-all
-  intersection, snippets, body truncation and structured sources; see `src/runners/agent/tools.ts`),
-  `src/runners/agent/loop.test.ts` (tool-call loop, iteration cap, min-tool-call nudges, source
-  aggregation, per-article briefs and brief reasoning, per-call reasoning efforts, conclusion
-  fallback, AbortError/context overflow propagation, tool-result pruning and defensive message
-  copies; see `src/runners/agent/loop.ts`),
-  `src/lib/utils/inference/toolCallDelta.test.ts`
-  (streamed tool-call names survive deltas without a name; see `toolCallDelta.ts`)
-- Rust tests are unit tests embedded in their owning module via `#[cfg(test)] mod tests`.
-- Known Rust tests at time of writing (mostly in `src-tauri/src/web_store.rs`, `web_store::tests`):
-  - `query_articles_for_profile_orders_by_created_at_desc`
-  - `query_categories_with_articles_orders_by_recent_and_paginates`
-  - `query_categories_with_articles_respects_created_at_cutoff`
-  - `query_categories_with_articles_breaks_ties_deterministically`
-  - `category_exemplar_upsert_replaces_same_article_and_exposes_title`
-  - `delete_category_rows_cascades_to_exemplars_and_links`
-  - `category_exemplar_model_status_flags_stale_rows`
-  - `migrate_clear_category_exemplars_drops_old_text_once`
-  - `save_article_analysis_round_trips_and_replaces_windows`
-  - `read_article_analysis_returns_none_for_unknown_article`
-  - `list_articles_without_profile_filters_by_mode`
-  - `query_articles_favorite_filter_orders_by_favorited_at`
-  - `upsert_article_row_updates_by_id_when_the_url_form_differs`
-  - `upsert_article_row_inserts_when_no_row_matches_url_or_id`
-  - `embedding_store::tests::category_list_column_round_trips_and_filters` (LanceDB `List<Utf8>` category column + `array_contains` filter)
-  - `db_manager::tests::logs_dir_lives_outside_workspaces_and_is_created` (app-wide log dir helper)
-  - `logging::tests::module_filter_defaults_open_and_toggles_known_modules_only` (runtime per-module log filter)
-  - `logging::tests::unknown_targets_are_capped_at_warn_known_modules_keep_range` (dependency-noise whitelist)
-- If you add JS/TS tests, also add explicit package scripts so future agents have a stable entry point.
+Tests live next to the code they cover, so this file does not inventory them: an
+inventory goes stale the moment a test is added. Discover them with a glob
+(`src/**/*.test.ts`) or by listing the Rust suite (see commands above).
+
+- JS/TS: `bun test`, files as `*.test.ts` next to the module under test, importing
+  from `bun:test`. Types come from `@types/bun`, wired via
+  `"types": ["svelte", "bun"]` in `tsconfig.json`.
+- Rust: unit tests embedded in the owning module under `#[cfg(test)] mod tests`.
+- Non-obvious entry points: `test:agent` (agent loop only) and the `#[ignore]`d
+  network checks (`--lib live_ -- --ignored`). Everything else follows from the
+  convention above.
 
 ## Database Workspaces
 
@@ -395,7 +366,9 @@ Use a reactive options function (getter) when the hotkey should only fire under 
 
 - Put Rust unit tests near the Rust module they cover.
 - If introducing JS tests, prefer a single well-supported runner and add scripts in `package.json`.
-- Document a single-file or single-test invocation in this file when you add that runner.
+- Only document a new runner or a non-obvious entry point (extra suite, ignored/network
+  set) here. Do not list individual test files or test names: they are discovered from
+  the tree, and an inventory rots silently.
 - Keep tests targeted; prefer one focused regression test over broad snapshot coverage.
 
 ## Agent Workflow
