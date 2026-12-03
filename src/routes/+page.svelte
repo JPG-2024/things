@@ -7,7 +7,8 @@
 		viewState,
 		drawersState,
 		voiceSettingsState,
-		articleFilters
+		articleFilters,
+		PROFILE_ARTICLE_TABS
 	} from '@/stores/viewStore.svelte';
 	import type { AiProvider, RawSearchResult } from '@/stores/viewStore.svelte';
 	import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
@@ -283,17 +284,12 @@
 		})
 	);
 
-	// Visual tab order, matching the tabs row (PROFILE_ARTICLE_TABS): ArrowRight
-	// moves to the tab on its right, ArrowLeft to the one on its left. TTS owns
-	// the plain arrows while playback is active (seek), and overlays own them
-	// otherwise, so the switch stays disabled then.
-	const TAB_ORDER: ProfileArticleTabId[] = [
-		'articles',
-		'music',
-		'profiles',
-		'domains',
-		'categories'
-	];
+	// Visual tab order: derived from PROFILE_ARTICLE_TABS so the hotkeys always
+	// match the rendered icon order (ArrowRight moves to the tab on its right,
+	// ArrowLeft to the one on its left). TTS owns the plain arrows while
+	// playback is active (seek), and overlays own them otherwise, so the
+	// switch stays disabled then.
+	const TAB_ORDER: ProfileArticleTabId[] = PROFILE_ARTICLE_TABS.map((tab) => tab.id);
 
 	function switchTab(delta: 1 | -1) {
 		const currentIndex = TAB_ORDER.indexOf(viewState.activeProfileArticleTab);
