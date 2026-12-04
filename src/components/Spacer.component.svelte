@@ -142,7 +142,7 @@
 	.separator-line {
 		flex: 1;
 		height: 2px;
-		background: rgba(255, 255, 255, 0.08);
+		background: var(--gray-800);
 	}
 
 	.spacer-header-centered > .separator-line:first-child {

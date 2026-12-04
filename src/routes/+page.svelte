@@ -655,7 +655,7 @@
 		overflow: hidden;
 		padding: 1rem var(--page-gutter-x);
 		/* Opaque so the dashboard underneath cannot show through the overlay. */
-		background: color-mix(in srgb, var(--bg-color) 25%, black);
+		background: color-mix(in srgb, var(--bg-color) 10%, black);
 	}
 
 	.dashboard-content {
@@ -777,8 +777,9 @@
 		border-radius: 50%;
 		border: 1px solid color-mix(in srgb, var(--primary-color) 60%, transparent);
 		box-shadow: 0 0 6px color-mix(in srgb, var(--primary-color) 35%, transparent);
-		/* Only transform eases: animating box-shadow repaints every frame. */
-		transition: transform 0.15s;
+		transition:
+			box-shadow 0.15s,
+			transform 0.15s;
 	}
 
 	.color-dot-trigger:hover .color-dot {

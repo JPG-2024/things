@@ -81,7 +81,7 @@
 	   cards of a row share this top edge, so the row produces one snap point. */
 	.profile-row {
 		display: grid;
-		scroll-snap-align: start;
+		/* scroll-snap-align: start; */
 		min-width: 0;
 	}
 

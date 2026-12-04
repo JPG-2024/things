@@ -1009,7 +1009,7 @@
 	.drawer-inner {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: 2rem;
 		padding: 3rem 1.5rem;
 		width: 100%;
 	}
