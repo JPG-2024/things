@@ -6,7 +6,6 @@
 	import Icon from '@/components/Icon.svelte';
 	import Tabs from '@/components/Tabs.svelte';
 	import PromptSettingsModal from '@/components/modals/PromptSettingsModal.svelte';
-	import Button from '@/components/inputs/Button.component.svelte';
 	import RangeSelector from '@/components/inputs/RangeSelector.svelte';
 	import { articleState } from '@/stores/articleStore.svelte';
 	import { ANALYSIS_TABS, viewState } from '@/stores/viewStore.svelte';
@@ -19,6 +18,7 @@
 		windowLevelForDivisor
 	} from '@/lib/utils/windowAnalysis';
 	import type { AnalysisType, ArticleWindow } from '@/types/articleAnalysis.types';
+	import GradientDivider from './GradientDivider.svelte';
 
 	type Props = {
 		/** Windows to render. Defaults to the ones of the open article. */
@@ -60,17 +60,6 @@
 	const previewDivisor = $derived(WINDOW_DIVISOR_LADDER[sliderIndex] ?? executedLevel);
 
 	const progress = $derived(article.progress);
-
-	/**
-	 * Denominator of the per-chunk labels. While a run streams, the whole
-	 * total is known from the start, so the labels count up (`3/6`) instead of
-	 * renumbering after every arrival (`3/3` → `3/4` → …).
-	 */
-	const windowTotal = $derived(
-		isRunning && progress !== null && progress.total > 0
-			? Math.max(progress.total, visibleWindows.length)
-			: visibleWindows.length
-	);
 
 	/**
 	 * The accordion opens when an analysis starts and closes when it ends, so
@@ -236,27 +225,29 @@
 			 differ). Kept off `.analysis-shell` so the fixed backdrop of the
 			 raw-text modal is not trapped by the containment. -->
 			<div class="windows-container">
-				<Spacer title="Windows" bind:opened={windowsOpen}>
+				<Spacer title="Windows" defaultOpen>
 					<div class="chunks-grid" bind:this={gridEl}>
-						{#if isRunning && visibleWindows.length === 0}
+						<!-- 						{#if isRunning && visibleWindows.length === 0}
 							<div class="chunk-pending">waiting for the first window…</div>
-						{/if}
+						{/if} -->
 						{#each visibleWindows as window, index (window.index)}
 							<div class="chunk-item" transition:fly={{ duration: 300, y: 100 }}>
 								<div class="chunk-heading">
-									<span class="chunk-index">{index + 1}/{windowTotal}</span>
 									{#if window.data.title}
 										<span class="chunk-title">{window.data.title}</span>
 									{/if}
+									<span class="chunk-raw-trigger">
+										<Icon
+											name="Code"
+											size={22}
+											ariaLabel="View raw text"
+											tooltipProps={{ content: 'View raw text' }}
+											onClick={() => void openRawText(index)}
+										/>
+									</span>
 								</div>
 								<div class="chunk-summary">
 									<MarkdownRenderer content={window.data.summary} fontSize={0.7} />
-								</div>
-
-								<div class="chunk-action">
-									<Button icon="FileText" onClick={() => void openRawText(index)}>
-										View raw text
-									</Button>
 								</div>
 							</div>
 						{/each}
@@ -356,7 +347,6 @@
 
 	.chunk-item {
 		padding-bottom: 0.75rem;
-		border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 	}
 
 	.chunk-item:last-child {
@@ -373,51 +363,31 @@
 	.chunk-heading {
 		display: flex;
 		gap: 0.6rem;
-		align-items: baseline;
+		align-items: flex-start;
 		margin-bottom: 1rem;
 		font-family: var(--font-secondary);
-		white-space: wrap;
 	}
 
-	/* Full-width footer action for the window card. */
-	.chunk-action {
-		margin-top: 0.4rem;
-	}
-
-	.chunk-action :global(button) {
-		width: 100%;
-		font-size: 0.7rem;
-		padding: 0.35rem 0.5rem;
+	.chunk-raw-trigger {
+		display: inline-flex;
+		align-items: center;
 	}
 
 	/* Wraps to as many lines as needed: truncating here would hide part of
 	 * the window title, and the grid lets the cards grow. */
 	.chunk-title {
-		flex: 1;
-		min-width: 0;
+		width: 84%;
 		font-size: 0.8rem;
 		font-weight: bold;
 		color: var(--primary-color);
 	}
 
-	.chunk-index {
-		font-size: 0.7rem;
-		opacity: 0.45;
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
+	.final-section {
+		padding: 2rem 0;
 	}
 
 	.raw-text-modal-container {
 		padding: 0 1rem;
-	}
-
-	.chunk-raw-text {
-		font-size: 0.75rem;
-		white-space: pre-wrap;
-		padding: 2rem;
-		border: 1px solid rgba(255, 255, 255, 0.08);
-		border-radius: 4px;
-		color: gray;
 	}
 
 	.typing-cursor {
