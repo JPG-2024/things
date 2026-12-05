@@ -644,6 +644,11 @@
 				value={autoAnalysisExcludedText}
 				onChange={handleAutoAnalysisExcluded}
 			/>
+			<CheckboxField
+				label="Focus window on capture hotkey"
+				tooltip="Bring the app window to the front when the OS-global capture shortcut stores links. The shortcut still captures when this is off."
+				bind:checked={viewState.captureHotkeyFocusWindow}
+			/>
 		</div>
 	</Spacer>
 	<Spacer title="Embeddings" icon="FileDigit">

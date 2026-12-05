@@ -5,14 +5,14 @@
 //! / `tauri-plugin-global-shortcut`) do not receive keys while a Wayland-native
 //! window is focused.
 //!
-//! The portal binds the shortcut once (the user confirms the key in a dialog)
-//! and cannot unbind it. `Activated` repeats while the shortcut is held, so the
-//! adapter collapses a press/release cycle into a single activation.
+//! The portal binds shortcuts once (the user confirms the keys in a dialog)
+//! and cannot unbind them. `Activated` repeats while a shortcut is held, so the
+//! adapter collapses each press/release cycle into a single activation.
 //!
-//! Sessions are per-run, but the bound key itself is persisted by the desktop
-//! (KGlobalAccel on KDE, the permission store on GNOME). `ListShortcuts`
-//! therefore reports a previously accepted binding on the next launch, which is
-//! what lets [`GlobalShortcutMode::Probe`] skip the dialog entirely.
+//! Sessions are per-run, but the bound keys themselves are persisted by the
+//! desktop (KGlobalAccel on KDE, the permission store on GNOME). `ListShortcuts`
+//! therefore reports bindings accepted in a previous run, which is what lets
+//! [`GlobalShortcutMode::Probe`] skip the dialog entirely.
 
 use ashpd::desktop::global_shortcuts::{
     BindShortcutsOptions, GlobalShortcuts, ListShortcutsOptions, NewShortcut,
@@ -22,11 +22,12 @@ use ashpd::desktop::Session;
 use ashpd::AppID;
 use futures::channel::oneshot;
 use futures::stream::{select, StreamExt};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{
     ActivatedHandler, GlobalShortcutBackend, GlobalShortcutError, GlobalShortcutMode,
-    RegisterResult,
+    RegisterResult, ShortcutSpec,
 };
 
 /// ashpd shares one process-wide D-Bus connection (`proxy.rs` keeps it in a
@@ -86,35 +87,21 @@ impl GlobalShortcutBackend for WaylandPortalBackend {
     fn register(
         &self,
         mode: GlobalShortcutMode,
-        id: &str,
-        trigger: &str,
-        description: &str,
+        specs: &[ShortcutSpec],
         on_activated: ActivatedHandler,
     ) -> Result<RegisterResult, GlobalShortcutError> {
-        let id = id.to_owned();
-        let trigger = trigger.to_owned();
-        let description = description.to_owned();
+        let specs = specs.to_vec();
         let app_id = self.app_id.clone();
 
         let (sender, receiver) = oneshot::channel();
 
         // The portal flow is async and long-lived (it owns the session for as
-        // long as the shortcut stays bound), so it runs on the Tauri runtime.
+        // long as the shortcuts stay bound), so it runs on the Tauri runtime.
         tauri::async_runtime::spawn(async move {
             // The sender is taken by `run` as soon as the bind outcome is
             // known; if it errors before that the receiver reports a failure.
             let mut sender = Some(sender);
-            match run(
-                app_id,
-                id,
-                trigger,
-                description,
-                mode,
-                on_activated,
-                &mut sender,
-            )
-            .await
-            {
+            match run(app_id, specs, mode, on_activated, &mut sender).await {
                 Ok(()) => {}
                 Err(error) => {
                     log::error!(target: "ui", "[global-shortcut] portal backend error: {error}");
@@ -136,12 +123,10 @@ impl GlobalShortcutBackend for WaylandPortalBackend {
 
 async fn run(
     app_id: String,
-    id: String,
-    trigger: String,
-    description: String,
+    specs: Vec<ShortcutSpec>,
     mode: GlobalShortcutMode,
     on_activated: ActivatedHandler,
-    sender: &mut Option<oneshot::Sender<Result<Option<String>, GlobalShortcutError>>>,
+    sender: &mut Option<oneshot::Sender<Result<HashMap<String, String>, GlobalShortcutError>>>,
 ) -> Result<(), GlobalShortcutError> {
     register_host_app_once(app_id).await;
 
@@ -156,34 +141,47 @@ async fn run(
     // shortcut accepted in a previous run already appears here. Treat it as
     // bound when it has a non-empty trigger: an empty trigger means the user
     // removed the key assignment and we should ask again.
-    let existing = bound_trigger(&portal, &session, &id).await?;
+    let existing = bound_triggers(&portal, &session).await?;
 
     // A binding the desktop already knows is *returning*, not new: the portal
     // answers the bind without any dialog, and re-registers the session's
     // actions with KGlobalAccel (`setActions` is the only path that does it,
     // `CreateSession`'s `loadActions` never does). Without this call the
-    // component stays inactive (`isActive=false`) and key presses never reach
+    // components stay inactive (`isActive=false`) and key presses never reach
     // our listener, which is why a working shortcut died on app restart.
-    let bound = if existing.is_none() && mode == GlobalShortcutMode::Probe {
-        // Probing never asks the user to bind a shortcut that does not exist.
-        None
-    } else {
-        bind_shortcut(&portal, &session, &id, &trigger, &description).await?
-    };
+    // Probing only re-registers bindings that already exist; it never asks for
+    // a new one.
+    let to_bind: Vec<&ShortcutSpec> = specs
+        .iter()
+        .filter(|spec| mode == GlobalShortcutMode::Bind || existing.contains_key(spec.id))
+        .collect();
+
+    let mut triggers = existing.clone();
+    if !to_bind.is_empty() {
+        for (id, trigger) in bind_shortcuts(&portal, &session, &to_bind).await? {
+            triggers.insert(id, trigger);
+        }
+    }
+    triggers.retain(|id, trigger| !trigger.is_empty() && specs.iter().any(|spec| spec.id == id));
 
     log::info!(
         target: "ui",
         "[global-shortcut] {mode:?} -> {}",
-        bound.as_deref().unwrap_or("unbound")
+        if triggers.is_empty() {
+            "unbound".to_string()
+        } else {
+            triggers.iter().map(|(id, trigger)| format!("{id}={trigger}")).collect::<Vec<_>>().join(", ")
+        }
     );
 
     // Report the outcome before listening: the command only waits for this,
     // while the activation loop below lives for the rest of the app run.
+    let unbound = triggers.is_empty();
     if let Some(sender) = sender.take() {
-        let _ = sender.send(Ok(bound.clone()));
+        let _ = sender.send(Ok(triggers));
     }
 
-    if bound.is_none() {
+    if unbound {
         return Ok(());
     }
 
@@ -203,42 +201,44 @@ async fn run(
 
     // `session` (and `portal`) stay in scope for the whole loop: dropping the
     // session would end the bound shortcuts.
-    let mut is_active = false;
+    let mut active = HashSet::new();
 
     while let Some((activated_now, event_id)) = merged.next().await {
-        if event_id != id {
+        if !specs.iter().any(|spec| spec.id == event_id) {
             continue;
         }
 
         if activated_now {
-            if !is_active {
-                is_active = true;
-                on_activated();
+            if active.insert(event_id.clone()) {
+                on_activated(&event_id);
             }
         } else {
-            is_active = false;
+            active.remove(&event_id);
         }
     }
 
     Ok(())
 }
 
-/// Returns the trigger currently assigned to `id`, if the desktop already has
-/// it bound (either persisted from a previous run or bound in this session).
-async fn bind_shortcut(
+/// Binds the given shortcuts in one portal request (one dialog) and returns the
+/// triggers the desktop actually assigned.
+async fn bind_shortcuts(
     portal: &GlobalShortcuts,
     session: &Session<GlobalShortcuts>,
-    id: &str,
-    trigger: &str,
-    description: &str,
-) -> Result<Option<String>, GlobalShortcutError> {
-    let shortcut =
-        NewShortcut::new(id.to_owned(), description.to_owned()).preferred_trigger(trigger);
+    specs: &[&ShortcutSpec],
+) -> Result<HashMap<String, String>, GlobalShortcutError> {
+    let shortcuts: Vec<NewShortcut> = specs
+        .iter()
+        .map(|spec| {
+            NewShortcut::new(spec.id.to_owned(), spec.description.to_owned())
+                .preferred_trigger(spec.trigger)
+        })
+        .collect();
 
     // `bind_shortcuts` resolves once the user has interacted with the portal
     // dialog on first use; later binds reuse the stored decision.
     let request = portal
-        .bind_shortcuts(session, &[shortcut], None, BindShortcutsOptions::default())
+        .bind_shortcuts(session, &shortcuts, None, BindShortcutsOptions::default())
         .await
         .map_err(backend_error)?;
 
@@ -246,15 +246,21 @@ async fn bind_shortcut(
     Ok(response
         .shortcuts()
         .iter()
-        .find(|shortcut| shortcut.id() == id && !shortcut.trigger_description().is_empty())
-        .map(|shortcut| shortcut.trigger_description().to_owned()))
+        .filter(|shortcut| !shortcut.trigger_description().is_empty())
+        .map(|shortcut| {
+            (
+                shortcut.id().to_owned(),
+                shortcut.trigger_description().to_owned(),
+            )
+        })
+        .collect())
 }
 
-async fn bound_trigger(
+/// Triggers currently assigned in this portal session, by logical id.
+async fn bound_triggers(
     portal: &GlobalShortcuts,
     session: &Session<GlobalShortcuts>,
-    id: &str,
-) -> Result<Option<String>, GlobalShortcutError> {
+) -> Result<HashMap<String, String>, GlobalShortcutError> {
     let listed = portal
         .list_shortcuts(session, ListShortcutsOptions::default())
         .await
@@ -265,8 +271,14 @@ async fn bound_trigger(
     Ok(listed
         .shortcuts()
         .iter()
-        .find(|shortcut| shortcut.id() == id && !shortcut.trigger_description().is_empty())
-        .map(|shortcut| shortcut.trigger_description().to_owned()))
+        .filter(|shortcut| !shortcut.trigger_description().is_empty())
+        .map(|shortcut| {
+            (
+                shortcut.id().to_owned(),
+                shortcut.trigger_description().to_owned(),
+            )
+        })
+        .collect())
 }
 
 fn backend_error(error: ashpd::Error) -> GlobalShortcutError {

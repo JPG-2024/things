@@ -104,7 +104,7 @@
 	.article-thumbnail-container {
 		position: relative;
 		display: inline-flex;
-		width: 100%;
+		width: 80%;
 		aspect-ratio: 16 / 9;
 		overflow: hidden;
 		justify-content: center;

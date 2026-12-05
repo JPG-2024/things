@@ -3,6 +3,7 @@
 	import type { Snippet } from 'svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import ArticleItem from '@/components/ArticleItem/ArticleItem.svelte';
+	import ArticlePlaceholder from '@/components/ArticleItem/ArticlePlaceholder.svelte';
 	import EmptyCard from '@/components/EmptyCard.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
 	import Tabs from '@/components/Tabs.svelte';
@@ -52,6 +53,11 @@
 		loading?: boolean;
 		hasMore?: boolean;
 		onLoadMore?: () => void | Promise<void>;
+		/**
+		 * Captures waiting for their card to appear in `items`. Rendered as
+		 * leading skeleton cells; the caller owns the in-flight tracking.
+		 */
+		placeholderUrls?: string[];
 	}
 
 	let {
@@ -66,8 +72,12 @@
 		emptyMessage = 'No articles',
 		loading = false,
 		hasMore = false,
-		onLoadMore = undefined
+		onLoadMore = undefined,
+		placeholderUrls = undefined
 	}: Props = $props();
+
+	type PlaceholderCell = { kind: 'placeholder'; key: string };
+	type RenderedCell = ArticleGridCell | PlaceholderCell;
 
 	// Vertical rail owning the preset switcher. Tab ids carry the preset index
 	// so duplicate `key`s in MASONRY_PRESETS can never collide; the store stays
@@ -222,15 +232,21 @@
 	// grid back to the flat article list without refetching. When grouping is
 	// off, every article becomes its own cell, keeping the flat lists on the
 	// exact previous rendering path.
-	const gridItems = $derived(
-		groupable && viewState.groupArticlesByProfile
+	const gridItems = $derived<RenderedCell[]>([
+		// Skeletons lead the list and bypass both the favorites filter and the
+		// grouping pass: they are not articles yet.
+		...(placeholderUrls ?? []).map((url) => ({
+			kind: 'placeholder' as const,
+			key: `pending:${url}`
+		})),
+		...(groupable && viewState.groupArticlesByProfile
 			? buildArticleGridCells(displayItems)
 			: displayItems.map((article) => ({
 					kind: 'article' as const,
 					key: keyOf(article),
 					article
-				}))
-	);
+				})))
+	]);
 
 	// Post-mount mirror of `gridItems`. Svelte suppresses intro transitions for
 	// elements present during a component's initial render, so a list that is
@@ -239,7 +255,7 @@
 	// keyed {#each} see an add, so items fade/slide in on every mount — the
 	// window `tabAnimationStore` documents for tab switches.
 	// eslint-disable-next-line svelte/prefer-writable-derived
-	let renderedItems = $state<ArticleGridCell[]>([]);
+	let renderedItems = $state<RenderedCell[]>([]);
 	$effect(() => {
 		renderedItems = gridItems;
 	});
@@ -322,7 +338,13 @@
 			>
 				{#each renderedItems as cell (cell.key)}
 					<div class="article-list__item" in:cellTransition out:cellTransition>
-						{#if cell.kind === 'stack'}
+						{#if cell.kind === 'placeholder'}
+							<ArticlePlaceholder
+								{layoutKey}
+								contentMode={itemContentMode}
+								thumbnailSize={!isRowMode ? ARTICLE_GRID_THUMBNAIL : undefined}
+							/>
+						{:else if cell.kind === 'stack'}
 							<ArticlesStack {cell} {layoutKey} onClick={handleStackClick} />
 						{:else}
 							<ArticleItem

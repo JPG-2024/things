@@ -6,6 +6,7 @@
 		articleFilters
 	} from '@/stores/viewStore.svelte';
 	import { onMount } from 'svelte';
+	import { invoke } from '@tauri-apps/api/core';
 	import { listen } from '@tauri-apps/api/event';
 
 	import { afterNavigate, goto } from '$app/navigation';
@@ -36,6 +37,8 @@
 	import {
 		GLOBAL_CLIPBOARD_TRIGGER_EVENT,
 		GLOBAL_CLIPBOARD_TRIGGER_LABEL,
+		GLOBAL_CAPTURE_ONLY_TRIGGER_EVENT,
+		captureClipboardLinks,
 		readClipboardAndHandle
 	} from '@/lib/utils/clipboard';
 	import { globalShortcutStore } from '@/stores/globalShortcutStore.svelte';
@@ -76,7 +79,11 @@
 	 * calls the binding path on its own, so the desktop dialog is user-driven.
 	 */
 	async function initGlobalShortcut(): Promise<void> {
-		if (await globalShortcutStore.probe()) return;
+		const clipboardBound = await globalShortcutStore.probe();
+		// One portal session carries both bindings: the probe above populates
+		// both triggers on the Rust side, this mirrors the capture one here.
+		await globalShortcutStore.probeCapture();
+		if (clipboardBound) return;
 
 		// Unsupported platform/portal: stay quiet instead of offering a shortcut
 		// that can never be registered on this system.
@@ -91,6 +98,21 @@
 		}
 
 		shortcutPromptVisible = true;
+	}
+
+	async function handleGlobalCapture(): Promise<void> {
+		if (viewState.captureHotkeyFocusWindow) {
+			try {
+				await invoke('focus_main_window');
+			} catch (error) {
+				errorStore.report(error, {
+					feature: 'ui',
+					userMessage: 'Could not bring the window forward for the capture shortcut',
+					level: 'warn'
+				});
+			}
+		}
+		await captureClipboardLinks();
 	}
 
 	$effect(() => {
@@ -458,24 +480,28 @@
 	});
 
 	onMount(() => {
-		let unlisten: (() => void) | undefined;
+		const unlisteners: Array<() => void> = [];
 		let disposed = false;
 
-		void listen(GLOBAL_CLIPBOARD_TRIGGER_EVENT, () => {
+		function registerListener(event: string, handler: () => void): void {
+			void listen(event, handler).then((cleanup) => {
+				if (disposed) cleanup();
+				else unlisteners.push(cleanup);
+			});
+		}
+
+		registerListener(GLOBAL_CLIPBOARD_TRIGGER_EVENT, () => {
 			void readClipboardAndHandle();
-		}).then((cleanup) => {
-			if (disposed) {
-				cleanup();
-			} else {
-				unlisten = cleanup;
-			}
+		});
+		registerListener(GLOBAL_CAPTURE_ONLY_TRIGGER_EVENT, () => {
+			void handleGlobalCapture();
 		});
 
 		void initGlobalShortcut();
 
 		return () => {
 			disposed = true;
-			unlisten?.();
+			for (const unlisten of unlisteners) unlisten();
 		};
 	});
 </script>
@@ -634,7 +660,7 @@
 
 		/* Width cap of the centered article list column (ArticleList). Rows
 		 * stretch to this column; grid presets wrap inside it. */
-		--article-list-max-width: 60rem;
+		--article-list-max-width: 70rem;
 
 		/* Floating corner widget: the minimized YouTube thumbnail and the TTS
 		 * strip share this geometry so they stay stacked as one piece. */

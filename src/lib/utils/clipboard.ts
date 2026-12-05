@@ -1,20 +1,24 @@
 import { invoke } from '@tauri-apps/api/core';
 import { viewState } from '@/stores/viewStore.svelte';
 import { ttsState } from '@/stores/ttsStore.svelte';
+import { errorStore } from '@/stores/errorStore.svelte';
 import { articleManager } from '@/runners/articleManager.svelte';
-import { handlePasteUrl } from '@/lib/utils/pasteUrl';
-import { isUrlList } from '@/lib/utils/url';
+import { extractValidUrl, handlePasteUrl } from '@/lib/utils/pasteUrl';
+import { extractUrlList, isUrlList } from '@/lib/utils/url';
 import { ensureAudioContext } from '@/lib/audioContextManager';
 
 /** Must match `GLOBAL_CLIPBOARD_TRIGGER_EVENT` in the Rust backend. */
 export const GLOBAL_CLIPBOARD_TRIGGER_EVENT = 'global-clipboard-trigger';
+/** Must match `GLOBAL_CAPTURE_ONLY_TRIGGER_EVENT` in the Rust backend. */
+export const GLOBAL_CAPTURE_ONLY_TRIGGER_EVENT = 'global-capture-only-trigger';
 
 /**
- * Human-readable fallback trigger. Must stay in sync with
- * `CLIPBOARD_SHORTCUT_TRIGGER` in the Rust backend; the desktop may let the
- * user rebind it, in which case the shortcut store reports the real key.
+ * Human-readable fallback triggers. Must stay in sync with the Rust backend;
+ * the desktop may let the user rebind them, in which case the shortcut store
+ * reports the real keys.
  */
-export const GLOBAL_CLIPBOARD_TRIGGER_LABEL = 'Ctrl + Shift + V';
+export const GLOBAL_CLIPBOARD_TRIGGER_LABEL = 'Super + Alt + ↓';
+export const GLOBAL_CAPTURE_ONLY_TRIGGER_LABEL = 'Super + Alt + ↑';
 
 /**
  * Routes clipboard content through the URL/raw pipeline.
@@ -62,5 +66,27 @@ export async function readClipboardAndHandle(): Promise<void> {
 		await handleClipboardContent(trimmed);
 	} catch (error) {
 		console.warn('[clipboard-shortcut] error', error);
+	}
+}
+
+/**
+ * One-shot capture from the OS-global shortcut: every link on the clipboard
+ * goes to the background pipeline regardless of `captureOnlyOnPaste`. Prose is
+ * ignored — it has no article to capture.
+ */
+export async function captureClipboardLinks(): Promise<void> {
+	try {
+		const clipboardText = await invoke<string>('read_clipboard_text');
+		const trimmed = (clipboardText ?? '').trim();
+		if (!trimmed) return;
+		if (extractUrlList(trimmed).length === 0 && extractValidUrl(trimmed) === null) return;
+
+		await handlePasteUrl(trimmed, { forceCaptureOnly: true });
+	} catch (error) {
+		errorStore.report(error, {
+			feature: 'ui',
+			userMessage: 'Could not capture the links from the clipboard',
+			context: { source: 'global-capture-shortcut' }
+		});
 	}
 }

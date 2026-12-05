@@ -18,7 +18,6 @@
 		windowLevelForDivisor
 	} from '@/lib/utils/windowAnalysis';
 	import type { AnalysisType, ArticleWindow } from '@/types/articleAnalysis.types';
-	import GradientDivider from './GradientDivider.svelte';
 
 	type Props = {
 		/** Windows to render. Defaults to the ones of the open article. */

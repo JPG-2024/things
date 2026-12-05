@@ -248,11 +248,7 @@ fn video_anchor_count(page: &Page) -> Result<u32, String> {
 /// Polls the video-anchor count until it grows past `previous` (a new batch
 /// landed) or `timeout` expires. rustwright has no `waitForFunction`, so a
 /// Rust loop keeps the timeout semantics — same trick as `wait_for_selector`.
-fn wait_for_video_growth(
-    page: &Page,
-    previous: u32,
-    timeout: Duration,
-) -> Result<u32, String> {
+fn wait_for_video_growth(page: &Page, previous: u32, timeout: Duration) -> Result<u32, String> {
     let deadline = Instant::now() + timeout;
     loop {
         let count = video_anchor_count(page)?;

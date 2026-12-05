@@ -157,6 +157,7 @@ function serializeView() {
 			llamaAutoStart: viewState.llamaAutoStart,
 			llamaReasoning: viewState.llamaReasoning,
 			captureOnlyOnPaste: viewState.captureOnlyOnPaste,
+			captureHotkeyFocusWindow: viewState.captureHotkeyFocusWindow,
 			groupArticlesByProfile: viewState.groupArticlesByProfile
 		},
 		cardLayout: $state.snapshot(viewState.cardLayout),
@@ -391,6 +392,9 @@ function applyView(raw: unknown): void {
 	}
 	if (typeof toggles.captureOnlyOnPaste === 'boolean') {
 		viewState.captureOnlyOnPaste = toggles.captureOnlyOnPaste;
+	}
+	if (typeof toggles.captureHotkeyFocusWindow === 'boolean') {
+		viewState.captureHotkeyFocusWindow = toggles.captureHotkeyFocusWindow;
 	}
 	if (typeof toggles.groupArticlesByProfile === 'boolean') {
 		viewState.groupArticlesByProfile = toggles.groupArticlesByProfile;

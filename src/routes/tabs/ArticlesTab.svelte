@@ -5,6 +5,7 @@
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
+	import { PendingCaptures } from '@/stores/pendingCaptures.svelte';
 
 	const searchResults = $derived(viewState.rawSearchResults);
 
@@ -32,6 +33,14 @@
 	});
 
 	const searchArticles = $derived(filteredSearchResults.map((result) => result.article));
+
+	const pending = new PendingCaptures();
+	$effect(() => {
+		pending.sync([...articleCacheStore.articlesWithoutProfile, ...searchArticles]);
+	});
+	// A favorites-only view cannot show a fresh (unfavorited) capture, so a
+	// skeleton there would never hand off to a card.
+	const placeholderUrls = $derived(viewState.onlyFavorites ? [] : pending.urls);
 
 	// ArticleList works on ArticleRecord[]; the match lookup is by article
 	// identity so results are displayed even when `url` is missing.
@@ -88,6 +97,7 @@
 			itemTransition={articleItemTransition}
 			matchOf={(article) => searchMatches.get(article) ?? null}
 			emptyMessage="No matches found"
+			{placeholderUrls}
 		/>
 	{:else if noFilterResults}
 		<EmptyCard
@@ -103,6 +113,7 @@
 			loading={articleCacheStore.loadingArticles}
 			hasMore={articleCacheStore.hasMoreArticles}
 			onLoadMore={() => articleCacheStore.loadMoreArticles()}
+			{placeholderUrls}
 		/>
 	{/if}
 </div>

@@ -10,8 +10,9 @@
 	import MarkdownRenderer from '@/components/MarkdownRenderer.svelte';
 	import Toolbar from '@/components/Toolbar.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
-	import { viewState } from '@/stores/viewStore.svelte';
+	import { articleFilters, viewState } from '@/stores/viewStore.svelte';
 	import { errorStore } from '@/stores/errorStore.svelte';
+	import { PendingCaptures } from '@/stores/pendingCaptures.svelte';
 	import { generateProfileSummary } from '@/lib/utils/inference/profileSummary';
 	import {
 		deleteCategory,
@@ -44,6 +45,12 @@
 	let summaryError = $state<string | null>(null);
 	let displayedSummary = $derived(summaryText || categoryDescription || '');
 
+	const pending = new PendingCaptures();
+	$effect(() => {
+		pending.sync(articleCacheStore.categoryArticles);
+	});
+	const placeholderUrls = $derived(viewState.onlyFavorites ? [] : pending.urls);
+
 	let renderedCategoryId = $state<string | undefined>(undefined);
 	$effect(() => {
 		if (categoryId === renderedCategoryId) return;
@@ -60,6 +67,22 @@
 				viewState.categories = categories;
 			});
 		}
+	});
+
+	// A capture made from this page is tagged with the category on screen. Only
+	// this id is touched: profile/domain facets and the search term belong to
+	// the user, not to the route.
+	$effect(() => {
+		const id = categoryId;
+		const name = categoryName;
+		if (!articleFilters.has('categories', id)) {
+			articleFilters.toggleSingle('categories', id, name);
+		}
+		return () => {
+			if (articleFilters.has('categories', id)) {
+				articleFilters.toggleSingle('categories', id, name);
+			}
+		};
 	});
 
 	async function handleDeleteCategory() {
@@ -236,6 +259,7 @@
 			loading={articleCacheStore.loadingCategoryArticles}
 			hasMore={articleCacheStore.hasMoreCategoryArticles}
 			onLoadMore={() => articleCacheStore.loadMoreCategoryArticles()}
+			{placeholderUrls}
 		/>
 	</div>
 </div>

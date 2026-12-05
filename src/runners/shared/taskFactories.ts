@@ -185,6 +185,32 @@ export async function resolveArticleCategories(params: {
 	return { categoryIds, profileIds, classifiedIds };
 }
 
+/**
+ * Adds forced ids to the categories an article already has, deduplicated in
+ * that order. Persists only when at least one id is new, so a re-capture never
+ * rewrites categorization that was already decided.
+ */
+export async function mergeForcedCategoryIds(url: string, forcedIds: string[]): Promise<string[]> {
+	if (forcedIds.length === 0) return getArticleCategories(url);
+
+	const current = await getArticleCategories(url);
+	const merged = dedupeIds([...current, ...forcedIds]);
+	if (merged.length === current.length) return current;
+
+	try {
+		await assignCategoriesToArticle({ articleUrl: url, categoryIds: merged });
+	} catch (error) {
+		errorStore.report(error, {
+			feature: 'db',
+			userMessage: 'Failed to apply the selected category — the article kept its previous ones',
+			context: { url },
+			level: 'warn'
+		});
+		return current;
+	}
+	return merged;
+}
+
 /** Result of the open/failure-path profile fallback. */
 export interface InheritedProfileCategories {
 	categoryIds: string[];

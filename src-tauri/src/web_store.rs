@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use once_cell::sync::Lazy;
 use grep_matcher::Matcher;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
+use once_cell::sync::Lazy;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -5033,10 +5033,8 @@ mod tests {
     }
 
     fn temp_scan_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "notian-web-store-{label}-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("notian-web-store-{label}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }
@@ -5044,8 +5042,11 @@ mod tests {
     #[test]
     fn scan_raw_content_dir_returns_first_match_per_file_and_skips_unknown_stems() {
         let dir = temp_scan_dir("scan-first-match");
-        fs::write(dir.join("aaaa.txt"), "intro\nfirst TARGET here\nmore TARGET too\n")
-            .expect("write a");
+        fs::write(
+            dir.join("aaaa.txt"),
+            "intro\nfirst TARGET here\nmore TARGET too\n",
+        )
+        .expect("write a");
         fs::write(dir.join("aaaa-dup.txt"), "duplicate TARGET\n").expect("write a dup");
         fs::write(dir.join("bbbb.txt"), "other TARGET line\n").expect("write b");
         fs::write(dir.join("unknown.txt"), "orphan TARGET\n").expect("write orphan");
@@ -5055,8 +5056,7 @@ mod tests {
         url_index.insert("aaaa-dup".to_string(), "https://example.com/a".to_string());
         url_index.insert("bbbb".to_string(), "https://example.com/b".to_string());
 
-        let matched =
-            scan_raw_content_dir(&dir, &url_index, "target", 5, &|| false).expect("scan");
+        let matched = scan_raw_content_dir(&dir, &url_index, "target", 5, &|| false).expect("scan");
 
         let mut urls: Vec<&str> = matched.iter().map(|(url, _, _, _)| url.as_str()).collect();
         urls.sort();
@@ -5101,14 +5101,12 @@ mod tests {
         // `read_dir` order is unspecified: the cut lands after whichever file
         // was visited first, but exactly one file must have been scanned.
         assert_eq!(matched.len(), 1, "the scan cut after the first file");
-        assert!(
-            [
-                "https://example.com/a",
-                "https://example.com/b",
-                "https://example.com/c"
-            ]
-            .contains(&matched[0].0.as_str())
-        );
+        assert!([
+            "https://example.com/a",
+            "https://example.com/b",
+            "https://example.com/c"
+        ]
+        .contains(&matched[0].0.as_str()));
     }
 
     #[test]

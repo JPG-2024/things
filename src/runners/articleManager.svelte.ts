@@ -9,7 +9,7 @@
  * work; `refresh()` jumps the queue and redoes everything.
  */
 import { articleState } from '@/stores/articleStore.svelte';
-import { viewState } from '@/stores/viewStore.svelte';
+import { articleFilters, viewState } from '@/stores/viewStore.svelte';
 import { runArticle, type ArticleRunOptions } from '@/runners/articleRunner';
 import {
 	inheritProfileCategoriesIfEmpty,
@@ -31,7 +31,7 @@ import {
 } from '@/runners/shared/runCancellation';
 import { errorStore } from '@/stores/errorStore.svelte';
 import { loadingStore } from '@/stores/loadingStore.svelte';
-import type { AnalysisType, ArticleWindow } from '@/types/articleAnalysis.types';
+import type { AnalysisType, ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
 
 /** One queued article. */
 interface QueueEntry {
@@ -53,6 +53,7 @@ interface QueueEntry {
 /** What the manager is currently working on. */
 export interface ActiveRun {
 	url: string;
+	mode: ArticleMode;
 	step: string | null;
 	done: number;
 	total: number;
@@ -197,7 +198,11 @@ class ArticleManager {
 		this.queue.unshift({
 			url,
 			kind: 'run',
-			options: { mode: 'full', force: true },
+			options: {
+				mode: 'full',
+				force: true,
+				forcedCategoryIds: articleFilters.ids('categories')
+			},
 			priority: true
 		});
 		this.drain();
@@ -213,7 +218,13 @@ class ArticleManager {
 		const entry: QueueEntry = {
 			url,
 			kind: 'run',
-			options: { mode: 'full', ...options },
+			options: {
+				mode: 'full',
+				// Taken here, not at the category step: the filter can change
+				// while this entry waits in the queue.
+				forcedCategoryIds: articleFilters.ids('categories'),
+				...options
+			},
 			priority: false
 		};
 
@@ -324,7 +335,13 @@ class ArticleManager {
 				if (!entry) break;
 				processed = true;
 
-				this.active = { url: entry.url, step: null, done: 0, total: 0 };
+				this.active = {
+					url: entry.url,
+					mode: entry.options.mode ?? 'full',
+					step: null,
+					done: 0,
+					total: 0
+				};
 				loadingStore.start(`runner:${entry.url}`, {
 					source: 'frontend',
 					module: 'runner',

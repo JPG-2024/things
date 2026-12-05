@@ -161,11 +161,20 @@ mod tests {
 
         // Dependency noise (the xn/candle tensor-op flood and tracing span
         // lifecycle) dies at the filter…
-        assert!(!record_allowed(&md("xn::quantized::k_quants", log::Level::Info)));
-        assert!(!record_allowed(&md("tracing::span::active", log::Level::Trace)));
+        assert!(!record_allowed(&md(
+            "xn::quantized::k_quants",
+            log::Level::Info
+        )));
+        assert!(!record_allowed(&md(
+            "tracing::span::active",
+            log::Level::Trace
+        )));
         assert!(!record_allowed(&md("hyper::http", log::Level::Debug)));
         // …while its real warnings/errors still pass…
-        assert!(record_allowed(&md("xn::quantized::k_quants", log::Level::Warn)));
+        assert!(record_allowed(&md(
+            "xn::quantized::k_quants",
+            log::Level::Warn
+        )));
         assert!(record_allowed(&md("tracing::span", log::Level::Error)));
         // …and our modules keep the full range, gated by the module toggle.
         assert!(record_allowed(&md("db", log::Level::Trace)));
@@ -174,7 +183,10 @@ mod tests {
             "webview::src/stores/dbState.svelte.ts:10:2",
             log::Level::Info
         )));
-        assert!(record_allowed(&md("things_lib::llama_server", log::Level::Info)));
+        assert!(record_allowed(&md(
+            "things_lib::llama_server",
+            log::Level::Info
+        )));
 
         set_module_log("db".to_string(), false);
         assert!(!record_allowed(&md("db", log::Level::Info)));

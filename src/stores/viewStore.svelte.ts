@@ -342,6 +342,9 @@ class ViewState {
 	// When active, pasting a URL on the dashboard captures the article in the
 	// background instead of navigating to it.
 	captureOnlyOnPaste = $state(false);
+	// Bring the window forward when the OS-global capture shortcut fires. The
+	// shortcut itself always captures; this only controls the focus side effect.
+	captureHotkeyFocusWindow = $state(false);
 	// Chat retrieval over the LanceDB embedding tables. `tables` is
 	// a comma-separated list of task ids; a table that was never indexed is
 	// simply skipped by the search.

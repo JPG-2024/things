@@ -84,7 +84,10 @@ impl ScrapeError {
     }
 
     fn dns(host: &str) -> Self {
-        Self::new("DNS_NOT_FOUND", format!("Host \"{host}\" could not be resolved"))
+        Self::new(
+            "DNS_NOT_FOUND",
+            format!("Host \"{host}\" could not be resolved"),
+        )
     }
 
     fn fetch_status(message: impl Into<String>) -> Self {
@@ -110,7 +113,10 @@ impl ScrapeError {
     }
 
     fn extraction_empty(url: &Url) -> Self {
-        Self::new("EXTRACTION_EMPTY", format!("No main content extracted from {url}"))
+        Self::new(
+            "EXTRACTION_EMPTY",
+            format!("No main content extracted from {url}"),
+        )
     }
 
     /// A rejected URL or a dead DNS name must not be retried in the browser:
@@ -242,10 +248,7 @@ fn fetch_html(client: &reqwest::blocking::Client, url: &Url) -> Result<FetchedHt
 
         let response = client
             .get(current.as_str())
-            .header(
-                "accept",
-                "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
-            )
+            .header("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
             .header("accept-language", "en-US,en;q=0.9")
             .send()
             .map_err(|error| {
@@ -306,10 +309,7 @@ fn assert_public_landing(url: &Url) -> Result<(), ScrapeError> {
 
 /// Renders the page in the shared Chromium and dumps its HTML. The article
 /// extractor runs afterwards in Rust, so nothing is extracted in-page.
-fn fetch_rendered_html(
-    state: &BrowserState,
-    url: &Url,
-) -> Result<FetchedHtml, ScrapeError> {
+fn fetch_rendered_html(state: &BrowserState, url: &Url) -> Result<FetchedHtml, ScrapeError> {
     let host = url.host_str().unwrap_or_default();
     assert_public_host(host, url.port_or_known_default().unwrap_or(443))?;
 
@@ -554,8 +554,10 @@ mod tests {
         assert!(!ScrapeError::dns("example.invalid").allows_browser_fallback());
         assert!(!ScrapeError::invalid_url("bad").allows_browser_fallback());
         assert!(ScrapeError::fetch_status("boom").allows_browser_fallback());
-        assert!(ScrapeError::fetch_timeout(&Url::parse("https://example.com").unwrap())
-            .allows_browser_fallback());
+        assert!(
+            ScrapeError::fetch_timeout(&Url::parse("https://example.com").unwrap())
+                .allows_browser_fallback()
+        );
     }
 
     #[test]
@@ -605,7 +607,10 @@ mod tests {
 
         assert_eq!(article.title.as_deref(), Some("Example Post"));
         assert!(article.content.contains("First paragraph"));
-        assert!(!article.content.contains("<p>"), "expected markdown, got HTML");
+        assert!(
+            !article.content.contains("<p>"),
+            "expected markdown, got HTML"
+        );
         assert_eq!(
             article.image.as_deref(),
             Some("https://example.com/img/cover.jpg")
@@ -663,7 +668,11 @@ mod tests {
         let article = resolve_article(&state, &url).expect("extraction");
 
         assert!(article.content.len() > MIN_CONTENT_CHARS);
-        assert!(article.title.as_deref().unwrap_or_default().contains("Rust"));
+        assert!(article
+            .title
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Rust"));
     }
 
     // A/B harness against the Node scraper service: writes one markdown file

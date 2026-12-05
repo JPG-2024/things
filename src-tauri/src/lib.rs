@@ -79,6 +79,7 @@ pub use crate::llama_server::{
 use crate::llama_server::{kill_spawned_servers, LlamaServersState};
 pub use crate::track_download::download_track;
 mod global_shortcut;
+use std::collections::HashMap;
 use tauri::Manager;
 use tauri::RunEvent;
 use tauri_plugin_clipboard_manager::ClipboardExt;
@@ -100,62 +101,90 @@ fn global_shortcut_supported() -> bool {
     cfg!(target_os = "linux")
 }
 
-/// Reports the trigger the clipboard shortcut is bound to, without ever asking
-/// the user to bind it. Starts the activation listener when it is bound.
-#[tauri::command]
-async fn probe_global_shortcut(app: tauri::AppHandle) -> Result<Option<String>, String> {
+/// Both shortcuts share one portal session, so the first probe/register owns
+/// the binding and the activation listener; later calls read the cached keys.
+async fn ensure_shortcuts(
+    app: tauri::AppHandle,
+    mode: global_shortcut::GlobalShortcutMode,
+) -> Result<HashMap<String, String>, String> {
     if !global_shortcut_supported() {
-        return Ok(None);
+        return Ok(HashMap::new());
     }
 
-    if app
-        .state::<global_shortcut::GlobalShortcutState>()
-        .is_registered()
-    {
-        return Ok(app
-            .state::<global_shortcut::GlobalShortcutState>()
-            .trigger());
+    let state = app.state::<global_shortcut::GlobalShortcutState>();
+    if state.is_registered() {
+        return Ok(state.all_triggers());
     }
 
-    let trigger = global_shortcut::request(app.clone(), global_shortcut::GlobalShortcutMode::Probe)
+    let triggers = global_shortcut::request(app.clone(), mode)
         .await
         .map_err(|error| error.to_string())?;
-
-    if trigger.is_some() {
-        app.state::<global_shortcut::GlobalShortcutState>()
-            .mark_registered(trigger.clone());
+    if !triggers.is_empty() {
+        state.mark_registered(triggers.clone());
     }
 
-    Ok(trigger)
+    Ok(triggers)
 }
 
-/// Binds the clipboard shortcut, opening the desktop confirmation dialog when
-/// the shortcut has not been accepted before. Returns the bound trigger.
+/// Reports the trigger the clipboard shortcut is bound to, without ever asking
+/// the user to bind it. Starts the activation listeners when they are bound.
+#[tauri::command]
+async fn probe_global_shortcut(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(
+        ensure_shortcuts(app, global_shortcut::GlobalShortcutMode::Probe)
+            .await?
+            .get(global_shortcut::CLIPBOARD_SHORTCUT_ID)
+            .cloned(),
+    )
+}
+
+/// Binds the shortcuts, opening the desktop confirmation dialog when the keys
+/// have not been accepted before. Returns the bound clipboard trigger.
 #[tauri::command]
 async fn register_global_shortcut(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    if !global_shortcut_supported() {
-        return Ok(None);
+    Ok(
+        ensure_shortcuts(app, global_shortcut::GlobalShortcutMode::Bind)
+            .await?
+            .get(global_shortcut::CLIPBOARD_SHORTCUT_ID)
+            .cloned(),
+    )
+}
+
+/// Probe/bind surface for the one-shot capture shortcut. It shares the same
+/// portal session as the clipboard one.
+#[tauri::command]
+async fn probe_capture_only_shortcut(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(
+        ensure_shortcuts(app, global_shortcut::GlobalShortcutMode::Probe)
+            .await?
+            .get(global_shortcut::CAPTURE_ONLY_SHORTCUT_ID)
+            .cloned(),
+    )
+}
+
+#[tauri::command]
+async fn register_capture_only_shortcut(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(
+        ensure_shortcuts(app, global_shortcut::GlobalShortcutMode::Bind)
+            .await?
+            .get(global_shortcut::CAPTURE_ONLY_SHORTCUT_ID)
+            .cloned(),
+    )
+}
+
+/// Brings the main window forward when the capture hotkey fires from another
+/// app, for users who want to see the card appear.
+#[tauri::command]
+fn focus_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
+    window.show().map_err(|error| error.to_string())?;
+    if window.is_minimized().unwrap_or(false) {
+        window.unminimize().map_err(|error| error.to_string())?;
     }
-
-    if app
-        .state::<global_shortcut::GlobalShortcutState>()
-        .is_registered()
-    {
-        return Ok(app
-            .state::<global_shortcut::GlobalShortcutState>()
-            .trigger());
-    }
-
-    let trigger = global_shortcut::request(app.clone(), global_shortcut::GlobalShortcutMode::Bind)
-        .await
-        .map_err(|error| error.to_string())?;
-
-    if trigger.is_some() {
-        app.state::<global_shortcut::GlobalShortcutState>()
-            .mark_registered(trigger.clone());
-    }
-
-    Ok(trigger)
+    window.set_focus().map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -261,6 +290,9 @@ pub fn run() {
             global_shortcut_supported,
             probe_global_shortcut,
             register_global_shortcut,
+            probe_capture_only_shortcut,
+            register_capture_only_shortcut,
+            focus_main_window,
             index_chunks,
             search_similar_chunks,
             delete_chunks_by_article,

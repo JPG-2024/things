@@ -10,7 +10,7 @@
  * re-downloaded, an existing analysis is not re-computed.
  */
 import { articleState } from '@/stores/articleStore.svelte';
-import { articleFilters, viewState } from '@/stores/viewStore.svelte';
+import { viewState } from '@/stores/viewStore.svelte';
 import {
 	assignCategoriesToArticle,
 	getArticleAnalysis,
@@ -40,6 +40,7 @@ import {
 import {
 	buildArticleTitle,
 	inheritProfileCategoriesIfEmpty,
+	mergeForcedCategoryIds,
 	resolveArticleCategories,
 	type ArticleCategoryResolution
 } from '@/runners/shared/taskFactories';
@@ -75,6 +76,12 @@ export interface ArticleRunOptions {
 	title?: string;
 	/** Analytic to run; defaults to the active analysis tab. */
 	analysisType?: AnalysisType;
+	/**
+	 * Category ids picked when the run was enqueued. The snapshot travels with
+	 * the queue entry: a later filter change or navigation must not retag an
+	 * article whose run is already in flight.
+	 */
+	forcedCategoryIds?: string[];
 }
 
 /**
@@ -396,7 +403,11 @@ export async function runArticle(
 			// never writes links (mirrors the failure path below).
 			if (!isRunCancelled(url)) {
 				const categoryProfile = profile ?? (await decorationTask).profile ?? null;
-				const { categoryIds } = await inheritProfileCategoriesIfEmpty(url, categoryProfile);
+				await inheritProfileCategoriesIfEmpty(url, categoryProfile);
+				// The picked category is part of the capture, not the analysis:
+				// a `metadata` run skips the classifier, but the card must still
+				// show up in the category page the user captured it from.
+				const categoryIds = await mergeForcedCategoryIds(url, options.forcedCategoryIds ?? []);
 				if (categoryIds.length > 0 && articleState.isCurrent(url)) {
 					articleState.setCategories(categoryIds);
 				}
@@ -520,9 +531,9 @@ export async function runArticle(
 					summary,
 					windows,
 					profileId: categoryProfile,
-					// The category picked in the filters panel rides along with
-					// the profile and classifier results.
-					forcedCategoryIds: articleFilters.ids('categories')
+					// Snapshot taken when the entry was enqueued: a filter change
+					// mid-run must not retag this article.
+					forcedCategoryIds: options.forcedCategoryIds ?? []
 				});
 			} catch (error) {
 				// The profile ids may already be persisted even when the
@@ -588,7 +599,7 @@ export async function runArticle(
 			}
 			// The profile fallback covers the channel/domain ids; the category
 			// picked in the filters panel is applied on top of it.
-			await assignForcedFilterCategory(url);
+			await assignForcedFilterCategory(url, options.forcedCategoryIds ?? []);
 		}
 		throw error;
 	} finally {
@@ -622,15 +633,14 @@ export async function runArticle(
 }
 
 /**
- * Tags the article with the category selected in the filters panel (if any)
- * when it ended the run with none.
+ * Tags the article with the categories captured when its run was enqueued,
+ * but only when the run ended with none.
  *
- * Failure path only: the success path carries the same ids through
+ * Failure path only: the success path carries the same snapshot through
  * `resolveArticleCategories`. Best effort — a failure is reported at warn
  * level so it never masks the run error that is about to be rethrown.
  */
-async function assignForcedFilterCategory(url: string): Promise<void> {
-	const forcedIds = articleFilters.ids('categories');
+async function assignForcedFilterCategory(url: string, forcedIds: string[]): Promise<void> {
 	if (forcedIds.length === 0) return;
 
 	try {
