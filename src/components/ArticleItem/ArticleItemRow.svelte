@@ -23,10 +23,8 @@
 		unread = false
 	}: Props = $props();
 
-	// Row thumbnails keep a fixed box regardless of the masonry preset; the box
-	// itself is built by ArticleThumbnail so all sizing lives in one component.
-	const ROW_THUMB_WIDTH = 150;
-	const ROW_THUMB_HEIGHT = 80;
+	// Row sizing comes from the CSS variables ArticleListRow publishes;
+	// ArticleThumbnail only paints the box.
 </script>
 
 <div class="article-content">
@@ -34,8 +32,8 @@
 		<ArticleThumbnail
 			src={article.thumbnailSrc}
 			url={article.url}
-			width={ROW_THUMB_WIDTH}
-			height={ROW_THUMB_HEIGHT}
+			width="var(--row-thumb-width)"
+			height="var(--article-row-height)"
 			fallbackText={article.title?.trim().charAt(0) ?? ''}
 			fallbackVariant="initial"
 			{tooltip}
@@ -56,22 +54,19 @@
 <style>
 	.article-content {
 		display: grid;
-		grid-template-columns: 180px 1fr;
+		grid-template-columns: var(--row-thumb-width) 1fr;
 		align-items: center;
 		gap: 0.5rem;
 		width: 100%;
 		min-width: 0;
+		/* Row height is fixed: clip whatever would grow the cell (long titles,
+		 * search snippets) instead of pushing the next row down. */
+		max-height: var(--article-row-height);
+		overflow: hidden;
 	}
 
 	.article-content :global(.article-thumbnail-container) {
 		opacity: 0.8;
-		width: 209px !important;
-	}
-
-	.article-content :global(.article-thumbnail) {
-		object-fit: cover;
-		border-radius: var(--radius-md);
-		width: 160px !important;
 	}
 
 	.article-row-text {
@@ -81,13 +76,12 @@
 		flex-direction: column;
 		justify-content: center;
 		overflow: hidden;
-		padding-left: 2rem;
 	}
 
 	.article-content :global(.article-title) {
 		font-family: var(--font-secondary);
 		flex: none;
-		font-size: 0.8rem;
+		font-size: 1rem;
 		padding: 0 1rem;
 		overflow: hidden;
 	}

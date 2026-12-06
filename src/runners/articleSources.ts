@@ -232,7 +232,7 @@ export async function fetchYouTubeSource(
 		if (options.existingThumbnail) return { thumbnail: options.existingThumbnail };
 
 		try {
-			const thumbnailUrl = getYouTubeThumbnailUrl(videoId, 'high');
+			const thumbnailUrl = getYouTubeThumbnailUrl(videoId);
 			const { mediaDirectory, fileName } = await downloadImageUrl(
 				thumbnailUrl,
 				viewState.thumbnailReductionMagnitud

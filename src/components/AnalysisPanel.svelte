@@ -378,7 +378,7 @@
 		width: 84%;
 		font-size: 0.8rem;
 		font-weight: bold;
-		color: var(--primary-color);
+		color: var(--bg-color);
 	}
 
 	.final-section {

@@ -343,7 +343,7 @@
 	   ProfileThumb. */
 	.article-profile-thumb {
 		position: absolute;
-		left: -1rem;
+		left: -2rem;
 		top: 0.25rem;
 		display: flex;
 		align-items: center;

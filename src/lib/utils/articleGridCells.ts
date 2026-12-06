@@ -32,6 +32,11 @@ export type ArticleCell = {
 
 export type ArticleGridCell = ProfileStackCell | ArticleCell;
 
+/** A waiting capture shown as a skeleton ahead of the real cells. */
+export type PlaceholderCell = { kind: 'placeholder'; key: string };
+
+export type RenderedCell = ArticleGridCell | PlaceholderCell;
+
 type BuildOptions = {
 	/** Thumbnails shown per stack; defaults to DEFAULT_STACK_PREVIEW_COUNT. */
 	previewCount?: number;

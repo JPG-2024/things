@@ -707,7 +707,7 @@
 
 		--modal-background: rgb(22, 22, 22);
 
-		--article-border: var(--gray-900);
+		--article-border: var(--gray-800);
 
 		color: var(--gray-100);
 

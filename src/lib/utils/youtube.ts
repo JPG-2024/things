@@ -7,7 +7,7 @@ export interface YoutubeResult {
 
 export function getYouTubeThumbnailUrl(
 	videoId: string,
-	quality: 'default' | 'medium' | 'high' | 'standard' | 'maxres' = 'maxres'
+	quality: 'default' | 'medium' | 'high' | 'standard' | 'maxres' = 'medium'
 ) {
 	const qualityMap = {
 		default: 'default.jpg',

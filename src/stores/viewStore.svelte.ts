@@ -74,7 +74,7 @@ export interface MasonryPreset {
 // decides whether images/text are shown.
 export const MASONRY_PRESETS: MasonryPreset[] = [
 	{ key: 'grid', columns: 4, contentMode: 'thumbnail', padding: '2rem 4rem' },
-	{ key: 'row', columns: 1, contentMode: 'both', padding: '1rem', rowHeight: 80 }
+	{ key: 'row', columns: 1, contentMode: 'both', padding: '1rem', rowHeight: 60 }
 ];
 
 // Icon and label per preset for the vertical preset rail in ArticleList. Keyed
@@ -148,7 +148,7 @@ export const PROFILE_ARTICLE_TABS: {
 	label: string;
 	icon: string;
 }[] = [
-	{ id: 'articles', label: 'Articles', icon: 'LayoutGrid' },
+	{ id: 'articles', label: 'Articles', icon: 'Library' },
 	{ id: 'music', label: 'Music', icon: 'Music' },
 	{ id: 'categories', label: 'Categories', icon: 'Tags' },
 	{ id: 'profiles', label: 'Profiles', icon: 'Users' },
@@ -458,7 +458,7 @@ class ViewState {
 
 	ytVideoId = $derived(this.url ? new URL(this.url).searchParams.get('v') : null);
 
-	ytThumbnailUrl = $derived(this.ytVideoId ? getYouTubeThumbnailUrl(this.ytVideoId, 'high') : '');
+	ytThumbnailUrl = $derived(this.ytVideoId ? getYouTubeThumbnailUrl(this.ytVideoId) : '');
 
 	primaryColorAlpha(alpha: number): string {
 		const match = this.backgroundColor.match(/\d+/g);

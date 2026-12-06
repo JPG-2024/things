@@ -2,8 +2,6 @@
 	import { goto } from '$app/navigation';
 	import type { Snippet } from 'svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
-	import ArticleItem from '@/components/ArticleItem/ArticleItem.svelte';
-	import ArticlePlaceholder from '@/components/ArticleItem/ArticlePlaceholder.svelte';
 	import EmptyCard from '@/components/EmptyCard.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
 	import Tabs from '@/components/Tabs.svelte';
@@ -15,20 +13,19 @@
 		MASONRY_PRESET_ICONS,
 		MASONRY_PRESET_LABELS
 	} from '@/stores/viewStore.svelte';
-	import type { ArticleContentMode, LayoutKey, RawSearchMatch } from '@/stores/viewStore.svelte';
+	import type { LayoutKey, RawSearchMatch } from '@/stores/viewStore.svelte';
 	import type { ArticleRecord } from '@/stores/webStore';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
-	import { selectedArticlesStore } from '@/stores/selectedArticlesStore.svelte';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { enterLeave } from '@/lib/utils/itemTransitions';
 	import type { ItemTransition, ItemTransitionOptions } from '@/lib/utils/itemTransitions';
-	import ArticlesStack from '@/components/ArticlesStack.svelte';
+	import ArticleListRow from '@/components/ArticleList/ArticleListRow.svelte';
+	import ArticleListGrid from '@/components/ArticleList/ArticleListGrid.svelte';
 	import {
 		buildArticleGridCells,
-		type ArticleGridCell,
-		type ProfileStackCell
+		type ProfileStackCell,
+		type RenderedCell
 	} from '@/lib/utils/articleGridCells';
-	import { ARTICLE_GRID_THUMBNAIL, ARTICLE_THUMBNAIL_SIZES } from '@/constants';
 
 	interface Props {
 		items: ArticleRecord[];
@@ -76,9 +73,6 @@
 		placeholderUrls = undefined
 	}: Props = $props();
 
-	type PlaceholderCell = { kind: 'placeholder'; key: string };
-	type RenderedCell = ArticleGridCell | PlaceholderCell;
-
 	// Vertical rail owning the preset switcher. Tab ids carry the preset index
 	// so duplicate `key`s in MASONRY_PRESETS can never collide; the store stays
 	// the single source of truth (the Alt+ArrowUp/Down hotkeys below stay in sync).
@@ -115,12 +109,6 @@
 			: viewState.masonryPreset
 	);
 	const isRowMode = $derived(activePreset?.key === 'row');
-	// Normalized for ArticleItem: every grid preset renders its thumbnail layout.
-	const layoutKey = $derived<LayoutKey>(isRowMode ? 'row' : 'grid');
-	const itemContentMode = $derived<ArticleContentMode>(isRowMode ? 'both' : 'thumbnail');
-	// Fixed grid card size. One source drives both the ArticleItem thumbnail
-	// box (`thumbnailSize`) and the wrapping column width in the styles below.
-	const gridItemWidth = $derived(ARTICLE_THUMBNAIL_SIZES[ARTICLE_GRID_THUMBNAIL].width);
 
 	// The only-favorites view gets its own empty copy: the caller's message
 	// ("No articles", "No music articles") would be a lie when the toggle is
@@ -330,45 +318,29 @@
 			</div>
 		{/if}
 		{#if gridItems.length > 0}
-			<div
-				class="article-list__items"
-				class:row={isRowMode}
-				class:grid={!isRowMode}
-				style="--grid-item-width: {gridItemWidth}px"
-			>
-				{#each renderedItems as cell (cell.key)}
-					<div class="article-list__item" in:cellTransition out:cellTransition>
-						{#if cell.kind === 'placeholder'}
-							<ArticlePlaceholder
-								{layoutKey}
-								contentMode={itemContentMode}
-								thumbnailSize={!isRowMode ? ARTICLE_GRID_THUMBNAIL : undefined}
-							/>
-						{:else if cell.kind === 'stack'}
-							<ArticlesStack {cell} {layoutKey} onClick={handleStackClick} />
-						{:else}
-							<ArticleItem
-								article={cell.article}
-								{layoutKey}
-								contentMode={itemContentMode}
-								thumbnailOnly={!isRowMode}
-								thumbnailSize={!isRowMode ? ARTICLE_GRID_THUMBNAIL : undefined}
-								tooltip={isRowMode ? null : (cell.article.title ?? null)}
-								unread={!cell.article.viewed}
-								selected={selectedArticlesStore.selectedUrls.has(cell.article.url ?? '')}
-								matchSnippet={matchOf?.(cell.article) ?? undefined}
-								showFavorite
-								showProfileThumb
-								favorite={cell.article.favorite === true}
-								onToggleFavorite={handleToggleFavorite}
-								onClick={handleArticleClick}
-								onHoverEnter={handleArticleHoverEnter}
-								onHoverLeave={handleArticleHoverLeave}
-							/>
-						{/if}
-					</div>
-				{/each}
-			</div>
+			{#if isRowMode}
+				<ArticleListRow
+					cells={renderedItems}
+					{cellTransition}
+					{matchOf}
+					onClick={handleArticleClick}
+					onHoverEnter={handleArticleHoverEnter}
+					onHoverLeave={handleArticleHoverLeave}
+					onToggleFavorite={handleToggleFavorite}
+					onStackClick={handleStackClick}
+				/>
+			{:else}
+				<ArticleListGrid
+					cells={renderedItems}
+					{cellTransition}
+					{matchOf}
+					onClick={handleArticleClick}
+					onHoverEnter={handleArticleHoverEnter}
+					onHoverLeave={handleArticleHoverLeave}
+					onToggleFavorite={handleToggleFavorite}
+					onStackClick={handleStackClick}
+				/>
+			{/if}
 			{#if hasMore}
 				<LoadMoreSentinel onLoadMore={() => onLoadMore?.()} disabled={loading} />
 			{/if}
@@ -422,34 +394,6 @@
 		gap: 2rem;
 		padding: 0.2rem 2rem;
 		width: 100%;
-	}
-
-	/* The only two container shapes: `row` is a plain column of full-width
-	 * rows, `grid` a wrapping flex row of fixed-width thumbnail cards
-	 * (--grid-item-width is set from ARTICLE_THUMBNAIL_SIZES). */
-	.article-list__items {
-		display: flex;
-		justify-content: center;
-		gap: 2rem;
-		padding: 2rem;
-	}
-
-	.article-list__items.row {
-		flex-direction: column;
-	}
-
-	.article-list__items.grid {
-		flex-direction: row;
-		flex-wrap: wrap;
-	}
-
-	.article-list__item {
-		min-width: 0;
-		min-height: 90px;
-	}
-
-	.article-list__items.grid .article-list__item {
-		flex: 0 0 var(--grid-item-width);
 	}
 
 	.article-list__loading {

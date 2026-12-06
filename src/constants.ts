@@ -8,8 +8,7 @@ export const RAW_PROCESS_LIMIT = 1000;
 export const ARTICLE_THUMBNAIL_SIZES = {
 	xs: { width: 80, height: 64 },
 	sm: { width: 90, height: 50 },
-	md: { width: 170, height: 96 },
-	lg: { width: 200, height: 116 }
+	md: { width: 170, height: 96 }
 } as const;
 export type ArticleFixedThumbnailSize = keyof typeof ARTICLE_THUMBNAIL_SIZES;
 export type ArticleThumbnailSize = ArticleFixedThumbnailSize | 'fill';
@@ -30,14 +29,6 @@ export const WHEEL_NAVIGATION_QUIET_MS = 140;
 export const ENTITY_ARTICLE_THUMBNAIL = 'sm';
 /** Gap between article grid cells inside an EntityCard (px). */
 export const ENTITY_CARD_GAP_PX = 12;
-
-/**
- * Thumbnail preset for ArticleList's thumbnail (grid) mode: a fixed, uniform
- * card size that the flex row wraps responsively. Sourced from the existing
- * `ARTICLE_THUMBNAIL_SIZES` presets so there is no new magic number; change
- * this one line to resize every grid thumbnail.
- */
-export const ARTICLE_GRID_THUMBNAIL = 'lg';
 
 /**
  * Responsive card grid of the entity tabs (Profiles/Domains/Categories): the

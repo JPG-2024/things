@@ -1,32 +1,23 @@
 <script lang="ts">
-	import { ARTICLE_THUMBNAIL_SIZES, type ArticleThumbnailSize } from '@/constants';
-	import type { ArticleContentMode, LayoutKey } from '@/stores/viewStore.svelte';
+	import type { LayoutKey } from '@/stores/viewStore.svelte';
 
 	interface Props {
 		layoutKey?: LayoutKey;
-		thumbnailSize?: ArticleThumbnailSize;
-		contentMode?: ArticleContentMode;
+		thumbWidth?: number;
+		thumbHeight?: number;
 	}
 
-	let { layoutKey = 'grid', thumbnailSize = undefined, contentMode = undefined }: Props = $props();
+	let { layoutKey = 'grid', thumbWidth = undefined, thumbHeight = undefined }: Props = $props();
 
-	const size = $derived(
-		thumbnailSize && thumbnailSize !== 'fill' ? ARTICLE_THUMBNAIL_SIZES[thumbnailSize] : undefined
+	const thumbStyle = $derived(
+		thumbWidth !== undefined && thumbHeight !== undefined
+			? `width: ${thumbWidth}px; height: ${thumbHeight}px;`
+			: undefined
 	);
 </script>
 
 <div class="placeholder" class:row={layoutKey === 'row'} aria-hidden="true">
-	<div
-		class="thumb shimmer"
-		class:sized={!!size}
-		style={size ? `width: ${size.width}px; height: ${size.height}px;` : undefined}
-	></div>
-	<!-- 	<div class="bars" class:wide={layoutKey === 'row'}>
-		<div class="bar shimmer"></div>
-		{#if layoutKey === 'row' || contentMode !== 'thumbnail'}
-			<div class="bar shimmer short"></div>
-		{/if}
-	</div> -->
+	<div class="thumb shimmer" style={thumbStyle}></div>
 </div>
 
 <style>
@@ -34,7 +25,6 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 0.8rem;
 		width: 80%;
 		padding: 0.3rem;
 		pointer-events: none;
@@ -51,29 +41,13 @@
 		border-radius: var(--radius-md);
 	}
 
-	.thumb.sized {
+	/* Row placeholders take the same fixed box as the real row cells, so the
+	 * skeleton lines up with the article thumbnails and stack thumbs. */
+	.placeholder.row .thumb {
+		width: var(--row-thumb-width);
+		height: var(--article-row-height);
 		aspect-ratio: auto;
 		flex-shrink: 0;
-	}
-
-	.bars {
-		display: flex;
-		flex-direction: column;
-		gap: 0.4rem;
-		width: 100%;
-	}
-
-	.bars.wide {
-		padding-left: 0.5rem;
-	}
-
-	.bar {
-		height: 0.7rem;
-		border-radius: var(--radius-sm);
-	}
-
-	.bar.short {
-		width: 60%;
 	}
 
 	.shimmer {

@@ -51,7 +51,7 @@ class PlayerState {
 		this.open({
 			mediaDirectory: '',
 			thumbnailImage: '',
-			thumbnailImageSrc: thumbnailSrc ?? getYouTubeThumbnailUrl(videoId, 'high'),
+			thumbnailImageSrc: thumbnailSrc ?? getYouTubeThumbnailUrl(videoId),
 			videoId,
 			url
 		});

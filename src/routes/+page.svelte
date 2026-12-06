@@ -683,7 +683,7 @@
 		flex-shrink: 0;
 		/* Horizontal inset comes from main's --page-gutter-x (was 2rem, which
 		   misaligned the toolbar against the article grid). */
-		padding: var(--toolbar-padding);
+		padding: var(--toolbar-padding) 4rem;
 		opacity: 1;
 		background-image: var(--toolbar-gradient, none);
 		box-shadow: inset 0 0 10px color-mix(in srgb, var(--primary-color) 20%, transparent);

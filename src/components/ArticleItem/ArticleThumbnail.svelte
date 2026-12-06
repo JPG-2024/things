@@ -8,10 +8,10 @@
 	interface Props {
 		src?: string | null;
 		url?: string | null;
-		/** Fixed box width in px; with `height`, opts out of the fluid 16:9 ratio. */
-		width?: number;
-		/** Fixed box height in px; with `width`, opts out of the fluid 16:9 ratio. */
-		height?: number;
+		/** Fixed box width (px number or CSS length string); with `height`, opts out of the fluid 16:9 ratio. */
+		width?: number | string;
+		/** Fixed box height (px number or CSS length string); with `width`, opts out of the fluid 16:9 ratio. */
+		height?: number | string;
 		fallbackText?: string | null;
 		fallbackVariant?: 'text' | 'initial';
 		unread?: boolean;
@@ -31,6 +31,17 @@
 
 	// A fixed box (explicit width + height) opts out of the fluid 16:9 ratio.
 	const sized = $derived(width !== undefined && height !== undefined);
+
+	/** Numbers are px; strings pass through as CSS lengths (`var()`, rem, …). */
+	function cssLength(value: number | string): string {
+		return typeof value === 'number' ? `${value}px` : value;
+	}
+
+	const boxStyle = $derived(
+		width !== undefined && height !== undefined
+			? `width: ${cssLength(width)}; height: ${cssLength(height)};`
+			: undefined
+	);
 
 	// Only YouTube videos can be played in the floating player.
 	const videoId = $derived(url ? youTubeVideoId(url) : null);
@@ -67,12 +78,7 @@
 	ArticleItem layout without any JS measurement. The query container is only
 	needed for the placeholder: with an image there is no `cqi` to resolve, and
 	a wheel of entity cards mounts one container per thumbnail. -->
-<div
-	class="article-thumbnail-container"
-	class:sized
-	class:placeholder={!src}
-	style={sized ? `width: ${width}px; height: ${height}px;` : undefined}
->
+<div class="article-thumbnail-container" class:sized class:placeholder={!src} style={boxStyle}>
 	{#if unread}
 		<span class="unread-dot" aria-hidden="true"></span>
 	{/if}
@@ -103,11 +109,11 @@
 <style>
 	.article-thumbnail-container {
 		position: relative;
-		display: inline-flex;
-		width: 80%;
+		width: 100%;
 		aspect-ratio: 16 / 9;
 		overflow: hidden;
-		justify-content: center;
+		display: flex;
+		align-items: center;
 	}
 
 	/* Only the placeholder resolves `cqi` units. */
@@ -117,11 +123,10 @@
 
 	.article-thumbnail {
 		display: block;
-		width: 100%;
 		height: 100%;
 		object-fit: cover;
 		border-radius: var(--radius-md);
-		border: 2px solid var(--article-border);
+		border: 4px solid var(--article-border);
 	}
 
 	.article-thumbnail-container.sized {

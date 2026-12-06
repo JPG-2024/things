@@ -224,7 +224,7 @@
 			playerStore.open({
 				mediaDirectory: article.mediaDirectory ?? '',
 				thumbnailImage: article.thumbnail ?? '',
-				thumbnailImageSrc: article.thumbnailSrc ?? getYouTubeThumbnailUrl(videoId, 'high'),
+				thumbnailImageSrc: article.thumbnailSrc ?? getYouTubeThumbnailUrl(videoId),
 				videoId,
 				url
 			});
@@ -530,7 +530,7 @@
 					aria-label={pinned ? 'Restore video player size' : 'Maximize video player'}
 					title={pinned ? 'Restore video player size' : 'Maximize video player'}
 				>
-					<Icon name={pinned ? 'Minimize2' : 'Maximize2'} size={14} color="white" />
+					<Icon name={pinned ? 'Minimize2' : 'Maximize2'} size={24} color="white" />
 				</button>
 				{#if currentProfile}
 					<div class="player-profile">
