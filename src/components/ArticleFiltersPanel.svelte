@@ -152,7 +152,6 @@
 						onSelect={(item) => {
 							if (section.kind === 'categories') {
 								articleFilters.toggleSingle('categories', item.id, item.name);
-								articleFilters.filtersPanelVisible = false;
 							} else {
 								goto(`/profile/${item.id}`);
 							}
