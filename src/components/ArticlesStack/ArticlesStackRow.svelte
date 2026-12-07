@@ -38,7 +38,7 @@
 
 	.articles-stack__row-title {
 		font-family: var(--font-secondary);
-		font-size: 1rem;
+		font-size: var(--font-size-article-title);
 		overflow: hidden;
 		text-align: left;
 		text-wrap: wrap;

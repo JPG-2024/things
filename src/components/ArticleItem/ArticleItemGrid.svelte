@@ -88,7 +88,7 @@
 	}
 
 	.article-thumbnail-title :global(.article-title) {
-		font-size: 0.7rem;
+		font-size: var(--font-size-article-title);
 		line-height: 1.4;
 	}
 </style>

@@ -669,6 +669,8 @@
 		--float-mini-width: 260px;
 		--float-mini-height: 146px; /* 260 * 9/16 — keep in sync with the width */
 
+		--font-size-article-title: 0.9rem;
+
 		--glow-sm: drop-shadow(0 0 5px color-mix(in srgb, var(--primary-color) 80%, transparent));
 		--glow-md: drop-shadow(0 0 10px color-mix(in srgb, var(--primary-color) 40%, transparent));
 		--glow-lg: drop-shadow(0 0 15px color-mix(in srgb, var(--primary-color) 40%, transparent));
