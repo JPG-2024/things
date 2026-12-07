@@ -627,6 +627,11 @@
 			</div>
 		</div>
 	</Spacer>
+	<Spacer title="Databases" icon="Database">
+		<div class="inference-section">
+			<DatabaseManager />
+		</div>
+	</Spacer>
 	<Spacer title="Analysis" icon="ScanSearch">
 		<div class="inference-section">
 			<SearchDropdownField
@@ -863,11 +868,6 @@
 	<Spacer title="Global shortcut" icon="Keyboard">
 		<div class="inference-section">
 			<GlobalShortcutSettings />
-		</div>
-	</Spacer>
-	<Spacer title="Databases" icon="Database">
-		<div class="inference-section">
-			<DatabaseManager />
 		</div>
 	</Spacer>
 	<Spacer title="Cards" icon="LayoutGrid">
