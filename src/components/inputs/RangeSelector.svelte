@@ -160,7 +160,8 @@
 		top: 1px;
 		bottom: 1px;
 		left: 1px;
-		width: calc(var(--pct) * (100% - 2px));
+		/* Termina en el centro del thumb: visible (~7px) aun en el mínimo. */
+		width: calc(var(--pct) * (100% - 20px) + 20px);
 		border-radius: 100px;
 		background: linear-gradient(
 			90deg,
