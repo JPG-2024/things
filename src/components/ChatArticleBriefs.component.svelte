@@ -88,18 +88,12 @@
 	.article-brief__source {
 		all: unset;
 		display: flex;
-
 		align-items: center;
 		gap: 0.45rem;
 		width: 100%;
 		padding: 0.25rem 0.75rem;
 		cursor: pointer;
-		color: var(--primary-color);
 		font-size: 0.7rem;
-	}
-
-	.article-brief__source:hover {
-		background: rgba(255, 255, 255, 0.04);
 	}
 
 	.article-brief__index {
@@ -110,14 +104,13 @@
 		height: 1.1rem;
 		padding: 0 0.2rem;
 		border-radius: var(--radius-sm);
-		background: rgba(255, 255, 255, 0.1);
-		font-size: 0.65rem;
+		font-size: 0.7rem;
 		flex-shrink: 0;
 	}
 
 	.article-brief__title {
 		flex: 1;
-		color: var(--primary-color);
+		color: white;
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
