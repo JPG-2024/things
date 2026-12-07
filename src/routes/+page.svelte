@@ -454,7 +454,7 @@
 					onclick={() => voiceSettingsState.openTts()}
 					aria-label="Open settings"
 				>
-					<Icon name="AudioWaveform" />
+					<Icon name="AudioWaveform" size={25} />
 				</button>
 
 				<button
@@ -463,7 +463,7 @@
 					onclick={() => drawersState.open('settings')}
 					aria-label="Open settings"
 				>
-					<Icon name="SlidersHorizontal" />
+					<Icon name="SlidersHorizontal" size={25} />
 				</button>
 
 				<ToolbarDivider />
@@ -655,7 +655,7 @@
 		overflow: hidden;
 		padding: 1rem var(--page-gutter-x);
 		/* Opaque so the dashboard underneath cannot show through the overlay. */
-		background: color-mix(in srgb, var(--bg-color) 10%, black);
+		background: color-mix(in srgb, var(--gray-900) 93%, transparent);
 	}
 
 	.dashboard-content {
