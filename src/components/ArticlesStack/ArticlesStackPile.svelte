@@ -13,12 +13,17 @@
 
 	// Overlap pile: the first article in profile display order anchors the pile
 	// (straight, at the pile's top-left), and each older thumb steps down-right
-	// and tilts a bit more behind it. The fan points DOWNWARD (positive y); in
-	// grid the pile's bottom padding absorbs it, in row the thumb box clips it.
-	// Steps come from --stack-fan-x/--stack-fan-y, declared per variant below.
+	// and shrinks a little more behind it. The fan points DOWNWARD (positive y);
+	// in grid the pile's bottom padding absorbs it, in row the thumb box clips
+	// it. Steps come from --stack-fan-x/--stack-fan-y/--stack-scale-step,
+	// declared per variant below. Scaling toward each layer's own center keeps
+	// the fan spacing untouched; the transform order (translate, then scale)
+	// matters: reversing it would compress the steps of deeper layers too.
 	function layerStyle(index: number, total: number): string {
 		const depth = index;
-		const transform = `translate(calc(var(--stack-fan-x) * ${depth}), calc(var(--stack-fan-y) * ${depth}))`;
+		const transform =
+			`translate(calc(var(--stack-fan-x) * ${depth}), calc(var(--stack-fan-y) * ${depth})) ` +
+			`scale(calc(1 - var(--stack-scale-step) * ${depth}))`;
 		return `transform: ${transform}; z-index: ${total - index};`;
 	}
 </script>
@@ -79,6 +84,7 @@
 		padding-bottom: 40px;
 		--stack-fan-x: 20px;
 		--stack-fan-y: 19px;
+		--stack-scale-step: 0.1;
 	}
 
 	/* Row: the pile fills the row thumb box, which clips the fan, so no bottom
@@ -86,8 +92,9 @@
 	.articles-stack__pile.row {
 		width: var(--row-thumb-width, 100px);
 		padding-bottom: 0;
-		--stack-fan-x: calc(var(--row-thumb-width, 100px) * 0.2);
+		--stack-fan-x: calc(var(--row-thumb-width, 100px) * 0.26);
 		--stack-fan-y: calc(var(--article-row-height, 60px) * 0);
+		--stack-scale-step: 0.2;
 	}
 
 	.articles-stack__spacer {

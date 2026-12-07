@@ -335,6 +335,7 @@
 		align-items: center;
 		gap: 1rem;
 		width: 100%;
+		margin-bottom: 1rem;
 	}
 
 	/* Single click target for the whole profile row: `ProfileThumb` is rendered

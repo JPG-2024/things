@@ -352,6 +352,14 @@
 		z-index: 6;
 	}
 
+	/* Row cards: the thumb fills the card height, so center the favicon on it
+	   instead of pinning it to the corner like the grid. The star renders
+	   between the card and the thumb, hence the general sibling combinator. */
+	.article-card.row ~ .article-profile-thumb {
+		top: 50%;
+		transform: translateY(-50%);
+	}
+
 	/* Raw-text articles have no profile/domain picture: show the same icon
 	   the Topbar falls back to in postview, shaped like the avatar. It overlaps
 	   the card button, so it must never steal the article click. */

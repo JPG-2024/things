@@ -123,6 +123,7 @@
 
 	.article-thumbnail {
 		display: block;
+		width: 100%;
 		height: 100%;
 		object-fit: cover;
 		border-radius: var(--radius-md);
@@ -187,17 +188,16 @@
 	}
 
 	.article-thumbnail-placeholder {
+		--font-size-article-title: 0.65rem;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		width: 100%;
 		height: 100%;
 		padding: 0.4rem;
-		padding-top: 1rem;
-		border-radius: inherit;
+		border-radius: var(--radius-md);
+		border: 4px solid var(--article-border);
 		color: rgba(255, 255, 255, 0.75);
-		font-size: clamp(0.5rem, 10cqi, 0.7rem);
-		line-height: 1.15;
 		text-align: center;
 		overflow: hidden;
 	}
