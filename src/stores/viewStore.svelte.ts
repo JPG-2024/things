@@ -149,6 +149,7 @@ export const PROFILE_ARTICLE_TABS: {
 	icon: string;
 }[] = [
 	{ id: 'articles', label: 'Articles', icon: 'Library' },
+	{ id: 'raw', label: 'Raw', icon: 'ClipboardType' },
 	{ id: 'music', label: 'Music', icon: 'Music' },
 	{ id: 'categories', label: 'Categories', icon: 'Tags' },
 	{ id: 'profiles', label: 'Profiles', icon: 'Users' },
@@ -406,12 +407,7 @@ class ViewState {
 				: null
 	);
 
-	activeProfileArticleTab = $state<'profiles' | 'articles' | 'music' | 'categories' | 'domains'>(
-		'articles'
-	);
-	showOnlyRawArticles = $state(false);
-	/** Shows only the articles that were captured but not analysed yet. */
-	showOnlyImportedArticles = $state(false);
+	activeProfileArticleTab = $state<ProfileArticleTabId>('articles');
 	/** Groups the articles grid into per-profile stack cells (Alt+G). */
 	groupArticlesByProfile = $state(true);
 	/**

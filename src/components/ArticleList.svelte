@@ -6,7 +6,6 @@
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
 	import Tabs from '@/components/Tabs.svelte';
 	import ToggleIcon from '@/components/ToggleIcon.svelte';
-	import InitialArticlesToggle from '@/components/InitialArticlesToggle.svelte';
 	import {
 		viewState,
 		MASONRY_PRESETS,
@@ -309,7 +308,6 @@
 				tooltipProps={{ content: 'group articles by profile (Alt+G)' }}
 			/>
 		{/if}
-		<InitialArticlesToggle />
 	</div>
 	<div class="article-list__content">
 		{#if headerLeft}

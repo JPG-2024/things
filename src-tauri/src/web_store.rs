@@ -3774,6 +3774,9 @@ struct ArticlesWithoutProfileFilter {
     /// `metadata` restricts the list to captured-but-not-analysed articles.
     /// `full` restricts it to analysed ones. `None` means "any mode".
     mode: Option<String>,
+    /// `Some(true)` keeps only pasted raw-text articles (`url LIKE 'raw-%'`),
+    /// `Some(false)` drops them, `None` keeps both.
+    only_raw_text: Option<bool>,
     only_without_profile: Option<bool>,
     /// `Some(true)` restricts the list to favorites (`favorited_at IS NOT
     /// NULL`); `Some(false)` to non-favorites; `None` keeps the full list.
@@ -3879,6 +3882,14 @@ fn query_articles_without_profile(
         params.push(Box::new(mode.to_string()));
     }
 
+    if let Some(only_raw_text) = filter.only_raw_text {
+        where_clauses.push(if only_raw_text {
+            "a.url LIKE 'raw-%'".to_string()
+        } else {
+            "a.url NOT LIKE 'raw-%'".to_string()
+        });
+    }
+
     if let Some(favorite_only) = filter.favorite {
         if favorite_only {
             where_clauses.push("a.favorited_at IS NOT NULL".to_string());
@@ -3940,6 +3951,7 @@ pub async fn list_articles_without_profile(
     domain_ids: Option<Vec<String>>,
     date_from: Option<String>,
     mode: Option<String>,
+    only_raw_text: Option<bool>,
     favorite: Option<bool>,
 ) -> Result<ArticlesWithoutProfileResponse, String> {
     let conn = get_db(&app)?;
@@ -3953,6 +3965,7 @@ pub async fn list_articles_without_profile(
             domain_ids,
             date_from,
             mode,
+            only_raw_text,
             only_without_profile,
             favorite,
         },
@@ -5649,6 +5662,70 @@ mod tests {
         .expect("query all");
 
         assert_eq!(all.articles.len(), 3);
+    }
+
+    #[test]
+    fn list_articles_without_profile_filters_raw_text_rows() {
+        let conn = build_in_memory_db();
+
+        for (id, url) in [
+            ("raw", "raw-1700000000000"),
+            ("web", "https://example.com/raw-notes"),
+            ("other", "https://example.com/other"),
+        ] {
+            conn.execute(
+                "INSERT INTO web_articles (id, url, created_at, title, updated_at, viewed)
+                 VALUES (?1, ?2, 1, ?1, 1, 0)",
+                params![id, url],
+            )
+            .expect("insert article");
+        }
+
+        let raw = query_articles_without_profile(
+            &conn,
+            &ArticlesWithoutProfileFilter {
+                only_raw_text: Some(true),
+                only_without_profile: Some(false),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .expect("query raw");
+
+        assert_eq!(
+            raw.articles.iter().map(|a| a.url.as_deref()).collect::<Vec<_>>(),
+            vec![Some("raw-1700000000000")],
+            "only the `raw-` prefixed url matches (a LIKE prefix, not a substring)"
+        );
+
+        let not_raw = query_articles_without_profile(
+            &conn,
+            &ArticlesWithoutProfileFilter {
+                only_raw_text: Some(false),
+                only_without_profile: Some(false),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .expect("query non raw");
+
+        assert_eq!(not_raw.articles.len(), 2);
+
+        // Not asking for the filter keeps both kinds.
+        let every = query_articles_without_profile(
+            &conn,
+            &ArticlesWithoutProfileFilter {
+                only_without_profile: Some(false),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .expect("query all");
+
+        assert_eq!(every.articles.len(), 3);
     }
 
     #[test]

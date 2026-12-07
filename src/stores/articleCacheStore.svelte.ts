@@ -15,7 +15,6 @@ import { SvelteMap } from 'svelte/reactivity';
 import { TAB_PAGE_CONFIG, type CardLayout } from '@/constants';
 import { articleCapacity } from '@/lib/utils/cardLayout';
 import { viewState } from '@/stores/viewStore.svelte';
-import type { ArticleMode } from '@/types/articleAnalysis.types';
 
 const PROFILES_PAGE_SIZE = TAB_PAGE_CONFIG.profiles.pageSize;
 const DOMAINS_PAGE_SIZE = TAB_PAGE_CONFIG.domains.pageSize;
@@ -42,8 +41,8 @@ type ArticlesParams = {
 	profileIds?: string[];
 	domainIds?: string[];
 	dateFrom?: string;
-	/** `metadata` restricts the list to captured-but-not-analysed articles. */
-	mode?: ArticleMode;
+	/** `true` restricts the list to pasted raw-text articles (the Raw tab). */
+	onlyRawText?: boolean;
 	/** `true` = only favorites (Shift+F toggle); absent = every article. */
 	favorite?: true;
 };
@@ -67,7 +66,7 @@ function buildArticlesSignature(params: ArticlesParams): string {
 		profileIds: sortedIds(params.profileIds),
 		domainIds: sortedIds(params.domainIds),
 		dateFrom: params.dateFrom ?? null,
-		mode: params.mode ?? null,
+		onlyRawText: params.onlyRawText ?? null,
 		favorite: params.favorite ?? null
 	});
 }
@@ -86,7 +85,7 @@ async function fetchArticlesPage(
 		profileIds: params.profileIds,
 		domainIds: params.domainIds,
 		dateFrom: params.dateFrom,
-		mode: params.mode,
+		onlyRawText: params.onlyRawText,
 		favorite: params.favorite
 	});
 
@@ -151,6 +150,17 @@ class ArticleCacheStore {
 	 * query answers the article↔category link.
 	 */
 	private readonly music = new PaginationResource<ArticleRecord, ArticlesParams>(
+		ARTICLES_PAGE_SIZE,
+		buildArticlesSignature,
+		fetchArticlesPage
+	);
+
+	/**
+	 * Raw tab: pasted raw-text articles (`url LIKE 'raw-%'`), in its own
+	 * resource so paging the pastes never evicts the articles list (and vice
+	 * versa). Same facet machinery, pinned to `onlyRawText: true`.
+	 */
+	private readonly raw = new PaginationResource<ArticleRecord, ArticlesParams>(
 		ARTICLES_PAGE_SIZE,
 		buildArticlesSignature,
 		fetchArticlesPage
@@ -293,6 +303,18 @@ class ArticleCacheStore {
 		return this.music.hasMore;
 	}
 
+	get rawArticles(): ArticleRecord[] {
+		return this.raw.visibleItems;
+	}
+
+	get loadingRawArticles(): boolean {
+		return this.raw.loading;
+	}
+
+	get hasMoreRawArticles(): boolean {
+		return this.raw.hasMore;
+	}
+
 	get categoriesWithArticles(): CategoryWithArticles[] {
 		const pages: CategoryWithArticles[] = [];
 		for (const [categoryId, entry] of this.categoryPages) {
@@ -350,7 +372,6 @@ class ArticleCacheStore {
 		profileIds?: string[];
 		domainIds?: string[];
 		dateFrom?: string;
-		mode?: ArticleMode;
 		favorite?: true;
 	}) {
 		await this.articles.fetch(
@@ -361,7 +382,6 @@ class ArticleCacheStore {
 				profileIds: options?.profileIds,
 				domainIds: options?.domainIds,
 				dateFrom: options?.dateFrom,
-				mode: options?.mode,
 				favorite: options?.favorite
 			},
 			{ force: options?.force, loadMore: options?.loadMore }
@@ -382,7 +402,6 @@ class ArticleCacheStore {
 		profileIds?: string[];
 		domainIds?: string[];
 		dateFrom?: string;
-		mode?: ArticleMode;
 		favorite?: true;
 	}) {
 		await this.music.fetch(
@@ -392,7 +411,6 @@ class ArticleCacheStore {
 				profileIds: options?.profileIds,
 				domainIds: options?.domainIds,
 				dateFrom: options?.dateFrom,
-				mode: options?.mode,
 				favorite: options?.favorite
 			},
 			{ force: options?.force, loadMore: options?.loadMore }
@@ -403,15 +421,46 @@ class ArticleCacheStore {
 		await this.music.loadMore();
 	}
 
+	/**
+	 * Fetches the raw-text list — the same facet machinery as the articles
+	 * list, pinned to `onlyRawText: true` and to the whole table
+	 * (`onlyWithoutProfile: false`: a paste carries the synthetic `raw-text`
+	 * profile, so the default profile-less clause would hide every one of
+	 * them). Facets stay global: a profile facet empties this tab because no
+	 * paste belongs to a channel.
+	 */
+	async fetchRawArticles(options?: {
+		force?: boolean;
+		loadMore?: boolean;
+		categoryIds?: string[];
+		profileIds?: string[];
+		domainIds?: string[];
+		dateFrom?: string;
+		favorite?: true;
+	}) {
+		await this.raw.fetch(
+			{
+				onlyRawText: true,
+				onlyWithoutProfile: false,
+				categoryIds: options?.categoryIds,
+				profileIds: options?.profileIds,
+				domainIds: options?.domainIds,
+				dateFrom: options?.dateFrom,
+				favorite: options?.favorite
+			},
+			{ force: options?.force, loadMore: options?.loadMore }
+		);
+	}
+
+	async loadMoreRawArticles(): Promise<void> {
+		await this.raw.loadMore();
+	}
+
 	/** Fetches the paginated article list of one profile into its own cache. */
-	async fetchProfileArticles(
-		profileId: string,
-		options?: { force?: boolean; mode?: ArticleMode; favorite?: true }
-	) {
+	async fetchProfileArticles(profileId: string, options?: { force?: boolean; favorite?: true }) {
 		await this.getOrCreateProfileResource(profileId).fetch(
 			{
 				profileId,
-				mode: options?.mode,
 				favorite: options?.favorite
 			},
 			{ force: options?.force }
@@ -600,6 +649,7 @@ class ArticleCacheStore {
 		this.domains.invalidate();
 		this.articles.invalidate();
 		this.music.invalidate();
+		this.raw.invalidate();
 		for (const resource of this.profileArticlesResources.values()) {
 			resource.invalidate();
 		}
@@ -622,6 +672,7 @@ class ArticleCacheStore {
 			this.domains.refreshLoaded(),
 			this.articles.refreshLoaded(),
 			this.music.refreshLoaded(),
+			this.raw.refreshLoaded(),
 			this.categoryArticlesResource.refreshLoaded(),
 			...[...this.profileArticlesResources.values()].map((resource) => resource.refreshLoaded()),
 			this.refreshLoadedCategoryPages()
@@ -743,6 +794,7 @@ class ArticleCacheStore {
 
 		this.articles.replace((items) => items.map(patch));
 		this.music.replace((items) => items.map(patch));
+		this.raw.replace((items) => items.map(patch));
 
 		for (const resource of this.profileArticlesResources.values()) {
 			resource.replace((items) => items.map(patch));
@@ -755,6 +807,7 @@ class ArticleCacheStore {
 			if (favorite) {
 				this.articles.invalidate();
 				this.music.invalidate();
+				this.raw.invalidate();
 				this.categoryArticlesResource.invalidate();
 				for (const resource of this.profileArticlesResources.values()) {
 					resource.invalidate();
@@ -762,6 +815,7 @@ class ArticleCacheStore {
 			} else {
 				this.pruneFavoriteRow(this.articles, url);
 				this.pruneFavoriteRow(this.music, url);
+				this.pruneFavoriteRow(this.raw, url);
 				this.pruneFavoriteRow(this.categoryArticlesResource, url);
 				for (const resource of this.profileArticlesResources.values()) {
 					this.pruneFavoriteRow(resource, url);
@@ -859,6 +913,11 @@ class ArticleCacheStore {
 		this.music.total = Math.max(0, this.music.total - removedMusic);
 		this.music.offset = this.music.items.length;
 		this.music.hasMore = this.music.offset < this.music.total;
+
+		const removedRaw = this.raw.remove(hasUrl);
+		this.raw.total = Math.max(0, this.raw.total - removedRaw);
+		this.raw.offset = this.raw.items.length;
+		this.raw.hasMore = this.raw.offset < this.raw.total;
 
 		// Prune every cached per-profile list too, keeping each resource's
 		// pagination counters consistent so its next loadMore stays aligned.

@@ -75,14 +75,13 @@
 	$effect(() => {
 		const categoryId = musicCategoryId;
 		if (!categoryId) return;
-		const onlyRaw = viewState.showOnlyRawArticles;
-		const showOnlyImported = viewState.showOnlyImportedArticles;
 		void articleCacheStore.fetchMusic({
 			categoryId,
-			onlyWithoutProfile: onlyRaw,
+			// Explicit: omitting it would hit the Rust default (profile-less
+			// rows only) and hide the music of every channel.
+			onlyWithoutProfile: false,
 			profileIds: articleFilters.ids('profiles'),
 			domainIds: articleFilters.ids('domains'),
-			mode: showOnlyImported ? 'metadata' : undefined,
 			// Read here (not inside the store) so the effect re-runs on toggle.
 			favorite: viewState.onlyFavorites ? true : undefined
 		});

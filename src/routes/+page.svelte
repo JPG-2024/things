@@ -43,6 +43,7 @@
 	import ProfilesTab from './tabs/ProfilesTab.svelte';
 	import CategoriesTab from './tabs/CategoriesTab.svelte';
 	import ArticlesTab from './tabs/ArticlesTab.svelte';
+	import RawTab from './tabs/RawTab.svelte';
 	import MusicTab from './tabs/MusicTab.svelte';
 	import DomainsTab from './tabs/DomainsTab.svelte';
 
@@ -427,9 +428,6 @@
 						tooltipProps={{ content: 'capture only (no analysis)' }}
 					/>
 				</button>
-				<!-- 	<button type="button" class="settings-trigger" aria-label="Toggle show all articles">
-		<ToggleIcon name="Library" bind:checked={viewState.showOnlyRawArticles} size={18} />
-	</button> -->
 				<ToolbarDivider />
 				<button type="button" class="settings-trigger" aria-label="Toggle embeddings generation">
 					<ToggleIcon
@@ -531,6 +529,8 @@
 			<MusicTab />
 		{:else if viewState.activeProfileArticleTab === 'categories'}
 			<CategoriesTab />
+		{:else if viewState.activeProfileArticleTab === 'raw'}
+			<RawTab />
 		{:else}
 			<ArticlesTab />
 		{/if}

@@ -6,7 +6,13 @@ import {
 	type ItemTransition
 } from '@/lib/utils/itemTransitions';
 
-export type ProfileArticleTabId = 'articles' | 'music' | 'categories' | 'domains' | 'profiles';
+export type ProfileArticleTabId =
+	| 'articles'
+	| 'raw'
+	| 'music'
+	| 'categories'
+	| 'domains'
+	| 'profiles';
 
 // After a tab switch, items that mount within this window inherit the switch
 // direction. Later mounts (load-more, search swaps) fall back to the default.
@@ -18,6 +24,7 @@ class TabAnimationState {
 	switchedAt = $state(0);
 	presets = $state<Record<ProfileArticleTabId, AnimationPreset>>({
 		articles: 'slide',
+		raw: 'slide',
 		music: 'slide',
 		categories: 'slide',
 		domains: 'slide',

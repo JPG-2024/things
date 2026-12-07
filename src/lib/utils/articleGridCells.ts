@@ -1,4 +1,5 @@
 import type { ArticleRecord } from '@/stores/webStore';
+import { isRawArticleUrl } from '@/lib/utils/rawArticles';
 
 export const DEFAULT_STACK_PREVIEW_COUNT = 3;
 
@@ -75,10 +76,10 @@ function cellRecency(cell: ArticleGridCell): number | null {
 
 /**
  * Groups a flat article list into masonry cells: profiles with 2+ articles
- * become one stack cell each, everything else (single-article profiles and
- * profile-less articles) stays a plain article cell. Cells are ordered by
- * recency — a stack ranks by its group's newest capture — so fresh articles
- * never hide inside older stacks.
+ * become one stack cell each, everything else (single-article profiles,
+ * profile-less articles and pasted raw-text articles) stays a plain article
+ * cell. Cells are ordered by recency — a stack ranks by its group's newest
+ * capture — so fresh articles never hide inside older stacks.
  *
  * Pure derivation over whatever is currently loaded: pages loaded later merge
  * into the existing stack (stable `profile:<id>` key), and a group that drops
@@ -95,7 +96,9 @@ export function buildArticleGridCells(
 
 	for (const article of articles) {
 		const profileId = article.profileId ?? null;
-		if (!profileId) {
+		// Pastes of raw text carry the synthetic `raw-text` profile, so grouping
+		// alone would collapse every paste into one stack. They always stay flat.
+		if (!profileId || isRawArticleUrl(article.url)) {
 			cells.push({ kind: 'article', key: articleCellKeyOf(article), article });
 			continue;
 		}

@@ -8,6 +8,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { compactMarkdown } from '@/lib/utils/splitter';
+import { isRawArticleUrl } from '@/lib/utils/rawArticles';
 import { extractArticle } from '@/lib/utils/articleExtractor';
 import { downloadImageUrl, getMediaSrc } from '@/lib/utils/files';
 import { downloadFavicon } from '@/lib/urlRouter/faviconDownloader';
@@ -374,7 +375,7 @@ export async function fetchRawSource(text: string): Promise<SourceResult> {
 
 /** Extracts the source of an url. */
 export function detectSource(url: string): ArticleSource {
-	if (url.startsWith('raw-')) return 'raw';
+	if (isRawArticleUrl(url)) return 'raw';
 	if (/(youtube\.com\/watch\?v=|youtu\.be\/)/.test(url)) return 'youtube';
 	return 'web';
 }

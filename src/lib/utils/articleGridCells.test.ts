@@ -89,6 +89,17 @@ describe('buildArticleGridCells', () => {
 		expect(cell.article).toBe(solo);
 	});
 
+	test('never stacks pasted raw-text articles, even when they share a profile', () => {
+		const cells = buildArticleGridCells([
+			article({ url: 'raw-1700000000000', profileId: 'raw-text', createdAt: 500 }),
+			article({ url: 'raw-1700000000001', profileId: 'raw-text', createdAt: 400 })
+		]);
+
+		expect(cells).toHaveLength(2);
+		expect(cells.every((cell) => cell.kind === 'article')).toBe(true);
+		expect(cells.map((cell) => cell.key)).toEqual(['raw-1700000000000', 'raw-1700000000001']);
+	});
+
 	test('keeps profile-less articles as plain cells interleaved by recency', () => {
 		const cells = buildArticleGridCells([
 			article({ profileId: null, createdAt: 500 }),

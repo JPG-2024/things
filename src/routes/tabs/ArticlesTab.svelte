@@ -75,14 +75,13 @@
 	});
 
 	$effect(() => {
-		const onlyRaw = viewState.showOnlyRawArticles;
-		const showOnlyImported = viewState.showOnlyImportedArticles;
+		// `onlyWithoutProfile` stays explicit: omitting it would hit the Rust
+		// default (profile-less rows only) instead of this tab's whole list.
 		void articleCacheStore.fetchArticlesWithoutProfile({
-			onlyWithoutProfile: onlyRaw,
+			onlyWithoutProfile: false,
 			profileIds: articleFilters.ids('profiles'),
 			domainIds: articleFilters.ids('domains'),
 			categoryIds: articleFilters.ids('categories'),
-			mode: showOnlyImported ? 'metadata' : undefined,
 			// Read here (not inside the store) so the effect re-runs on toggle.
 			favorite: viewState.onlyFavorites ? true : undefined
 		});

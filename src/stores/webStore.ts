@@ -1244,6 +1244,8 @@ export async function getArticlesWithoutProfile(options?: {
 	dateFrom?: string;
 	/** `metadata` restricts the list to captured-but-not-analysed articles. */
 	mode?: ArticleMode;
+	/** `true` = only pasted raw-text articles (`url LIKE 'raw-%'`). */
+	onlyRawText?: boolean;
 	/** `true` = only favorites, `false` = only non-favorites, absent = all. */
 	favorite?: boolean;
 }): Promise<ArticlesWithoutProfileResponse> {
@@ -1261,6 +1263,7 @@ export async function getArticlesWithoutProfile(options?: {
 			domainIds: options?.domainIds ?? null,
 			dateFrom: options?.dateFrom ?? null,
 			mode: options?.mode ?? null,
+			onlyRawText: options?.onlyRawText ?? null,
 			favorite: options?.favorite ?? null
 		});
 
