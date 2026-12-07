@@ -18,6 +18,8 @@
 		getRandomYouTubeArticleInSameProfile
 	} from '@/stores/webStore';
 
+	const ICONS_SIZE = 20;
+
 	const active = $derived(playerStore.active);
 	const minimized = $derived(playerStore.minimized);
 	const maximized = $derived(playerStore.maximized);
@@ -527,10 +529,15 @@
 					type="button"
 					class="player-action player-maximize"
 					onclick={() => playerStore.togglePin()}
-					aria-label={pinned ? 'Restore video player size' : 'Maximize video player'}
-					title={pinned ? 'Restore video player size' : 'Maximize video player'}
 				>
-					<Icon name={pinned ? 'Minimize2' : 'Maximize2'} size={24} color="white" />
+					<Icon
+						name={pinned ? 'Minimize2' : 'Maximize2'}
+						size={ICONS_SIZE}
+						color="white"
+						tooltipProps={{
+							content: pinned ? 'Restore video player size' : 'Maximize video player'
+						}}
+					/>
 				</button>
 				{#if currentProfile}
 					<div class="player-profile">
@@ -541,7 +548,7 @@
 								tooltip={currentProfile.name ?? 'View profile'}
 								tooltipProps={{ position: 'bottom' }}
 								ariaLabel={currentProfile.name ?? 'View profile'}
-								size={28}
+								size={ICONS_SIZE}
 								onClick={goToProfile}
 							/>
 						{:else}
@@ -549,39 +556,41 @@
 								type="button"
 								class="player-action player-profile-fallback"
 								onclick={goToProfile}
-								aria-label={currentProfile.name ?? 'View profile'}
-								title={currentProfile.name ?? 'View profile'}
 							>
-								<Icon name="User" size={14} color="white" />
+								<Icon
+									name="User"
+									size={ICONS_SIZE}
+									color="white"
+									tooltipProps={{ content: currentProfile.name ?? 'View profile' }}
+								/>
 							</button>
 						{/if}
 					</div>
 				{/if}
 				<div class="player-actions">
-					<button
-						class="player-action"
-						onclick={() => playerStore.minimize()}
-						aria-label="Minimize video player"
-						title="Minimize video player"
-					>
-						−
+					<button class="player-action" onclick={() => playerStore.minimize()}>
+						<Icon
+							name="Image"
+							size={ICONS_SIZE}
+							color="white"
+							tooltipProps={{ content: 'Minimize video player' }}
+						/>
 					</button>
-					<button
-						type="button"
-						class="player-action player-open-article"
-						onclick={goToArticle}
-						aria-label="Open article"
-						title="Open article"
-					>
-						<Icon name="FileText" size={14} color="white" />
+					<button type="button" class="player-action player-open-article" onclick={goToArticle}>
+						<Icon
+							name="FileText"
+							size={ICONS_SIZE}
+							color="white"
+							tooltipProps={{ content: 'Open article' }}
+						/>
 					</button>
-					<button
-						class="player-action"
-						onclick={() => playerStore.close()}
-						aria-label="Close video player"
-						title="Close video player"
-					>
-						×
+					<button class="player-action" onclick={() => playerStore.close()}>
+						<Icon
+							name="X"
+							size={ICONS_SIZE}
+							color="white"
+							tooltipProps={{ content: 'Close video player' }}
+						/>
 					</button>
 				</div>
 
@@ -589,19 +598,25 @@
 					class="player-action player-shuffle"
 					onclick={() => void shuffle('category')}
 					disabled={shuffling}
-					aria-label="Play a random video from the same category"
-					title="Random video from same category (R)"
 				>
-					<Icon name="Shuffle" size={14} color="white" />
+					<Icon
+						name="Shuffle"
+						size={ICONS_SIZE}
+						color="white"
+						tooltipProps={{ content: 'Play a random video from the same category' }}
+					/>
 				</button>
 				<button
 					class="player-action player-profile-shuffle"
 					onclick={() => void shuffle('profile')}
 					disabled={shuffling}
-					aria-label="Play a random video from the same profile"
-					title="Random video from same profile (Shift+R)"
 				>
-					<Icon name="Shuffle" size={14} color="white" />
+					<Icon
+						name="Shuffle"
+						size={ICONS_SIZE}
+						color="white"
+						tooltipProps={{ content: 'Play a random video from the same profile' }}
+					/>
 				</button>
 			</div>
 
@@ -783,7 +798,7 @@
 		right: -0.6rem;
 		z-index: 2;
 		display: flex;
-		gap: 0.25rem;
+		gap: 1rem;
 	}
 
 	.player-action {
@@ -809,16 +824,6 @@
 		opacity: 1;
 	}
 
-	.player-open-article:hover {
-		background: rgb(70, 70, 70);
-	}
-
-	/* The avatar fallback sits on a dark ring; keep its hover dark too so the
-	 * white icon never lands on a light `--bg-color`. */
-	.player-profile-fallback:hover {
-		background: rgb(70, 70, 70);
-	}
-
 	/* Bottom-right shuffle control. It keeps its own dark hover so the white
 	   icon never lands on a light `--bg-color` (the frame sits over video). */
 	.player-shuffle {
@@ -826,10 +831,6 @@
 		right: -0.5rem;
 		bottom: 0.3rem;
 		z-index: 2;
-	}
-
-	.player-shuffle:hover {
-		background: rgb(70, 70, 70);
 	}
 
 	.player-shuffle:disabled {
