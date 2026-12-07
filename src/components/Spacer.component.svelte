@@ -169,14 +169,6 @@
 		transform: rotate(90deg);
 	}
 
-	.spacer-title {
-		font-family: var(--font-secondary);
-		color: var(--primary-color);
-		font-weight: bold;
-		font-size: 0.8rem;
-		text-transform: capitalize;
-	}
-
 	.collapse-icon {
 		opacity: 0.5;
 	}
