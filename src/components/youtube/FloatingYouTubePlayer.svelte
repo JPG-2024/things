@@ -788,17 +788,13 @@
 		z-index: 2;
 	}
 
-	.player-maximize:hover {
-		background: rgb(70, 70, 70);
-	}
-
 	.player-actions {
 		position: absolute;
 		top: 0.3rem;
 		right: -0.6rem;
 		z-index: 2;
 		display: flex;
-		gap: 1rem;
+		gap: 0.5rem;
 	}
 
 	.player-action {
@@ -807,7 +803,7 @@
 		align-items: center;
 		width: 1.4rem;
 		height: 1.4rem;
-		padding: 0;
+		padding: 5px;
 		border: none;
 		/* border: 1px solid var(--bg-color); */
 		border-radius: var(--radius-sm);
