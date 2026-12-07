@@ -33,8 +33,6 @@ export interface WindowPayload {
 	summary: string;
 	/** Analytic that produced it; absent on rows written before the switch. */
 	analysisType?: AnalysisType;
-	/** True for the synthetic window that holds a direct final block (level 1). */
-	direct?: boolean;
 	[key: string]: unknown;
 }
 

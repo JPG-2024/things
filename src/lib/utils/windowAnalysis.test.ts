@@ -108,7 +108,6 @@ describe('splitArticleIntoWindows', () => {
 describe('analyzeWindows', () => {
 	let windowCalls = 0;
 	let mergeCalls = 0;
-	let directCalls = 0;
 
 	// Registered before `analyzeWindows` runs: its processor import is
 	// dynamic, so the mock must be in place first. A field added to the
@@ -125,12 +124,8 @@ describe('analyzeWindows', () => {
 							title: 'Window title'
 						};
 					},
-					combineChunks: async () => {
+					combineChunks: async (_results: unknown, options?: { onToken?: (t: string) => void }) => {
 						mergeCalls++;
-						return { summary: 'final summary' };
-					},
-					finalDirect: async (_text: string, options?: { onToken?: (t: string) => void }) => {
-						directCalls++;
 						options?.onToken?.('final ');
 						options?.onToken?.('summary');
 						return { summary: 'final summary' };
@@ -157,10 +152,9 @@ describe('analyzeWindows', () => {
 		});
 	});
 
-	test('level 1 runs the final block directly, with no window pass', async () => {
+	test('level 1 runs a whole-body window pass, then streams the merge', async () => {
 		windowCalls = 0;
 		mergeCalls = 0;
-		directCalls = 0;
 		const tokens: string[] = [];
 		const { analyzeWindows } = await import('./windowAnalysis');
 		const result = await analyzeWindows('a'.repeat(200), {
@@ -168,16 +162,16 @@ describe('analyzeWindows', () => {
 			onFinalToken: (token) => tokens.push(token)
 		});
 
-		expect(directCalls).toBe(1);
-		expect(windowCalls).toBe(0);
-		expect(mergeCalls).toBe(0);
+		expect(windowCalls).toBe(1);
+		expect(mergeCalls).toBe(1);
 		expect(tokens).toEqual(['final ', 'summary']);
 		expect(result.summary).toBe('final summary');
+		expect(result.divisor).toBe(1);
 		expect(result.windows).toHaveLength(1);
-		expect(result.windows[0].data).toMatchObject({
-			summary: 'final summary',
-			analysisType: 'summary',
-			direct: true
+		expect(result.windows[0].data).toEqual({
+			summary: 'window summary',
+			title: 'Window title',
+			analysisType: 'summary'
 		});
 	});
 });

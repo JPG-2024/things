@@ -11,10 +11,9 @@ function contextError(): Error {
 interface StubStats {
 	windowCalls: number;
 	mergeCalls: number;
-	directCalls: number;
 }
 
-/** Processor stub: every call returns a partial, the final block streams. */
+/** Processor stub: every call returns a partial, the final merge streams. */
 function stubProcessor(
 	stats: StubStats,
 	options: { climbOnWholeBody?: boolean } = {}
@@ -30,20 +29,13 @@ function stubProcessor(
 			stream?.onToken?.('- ');
 			stream?.onToken?.('takeaway');
 			return { takeaways: results.length ? '- takeaway' : '' };
-		},
-		finalDirect: async (_text, stream) => {
-			stats.directCalls++;
-			if (options.climbOnWholeBody) throw contextError();
-			stream?.onToken?.('- ');
-			stream?.onToken?.('direct');
-			return { takeaways: '- direct' };
 		}
 	};
 }
 
 describe('analyzeTakeaways', () => {
 	test('streams the final merge and reports window progress', async () => {
-		const stats: StubStats = { windowCalls: 0, mergeCalls: 0, directCalls: 0 };
+		const stats: StubStats = { windowCalls: 0, mergeCalls: 0 };
 		const tokens: string[] = [];
 		const attempts: number[] = [];
 		const progress: Array<[number, number]> = [];
@@ -61,14 +53,13 @@ describe('analyzeTakeaways', () => {
 		expect(progress.map(([index]) => index)).toEqual([0, 1]);
 		expect(tokens).toEqual(['- ', 'takeaway']);
 		expect(stats.mergeCalls).toBe(1);
-		expect(stats.directCalls).toBe(0);
 		expect(result.summary).toBe('- takeaway');
 		expect(result.divisor).toBe(2);
 		expect(result.windows[0].data).toMatchObject({ analysisType: 'takeaways' });
 	});
 
-	test('level 1 streams the final block with no window pass', async () => {
-		const stats: StubStats = { windowCalls: 0, mergeCalls: 0, directCalls: 0 };
+	test('level 1 runs a whole-body window pass, then streams the merge', async () => {
+		const stats: StubStats = { windowCalls: 0, mergeCalls: 0 };
 		const tokens: string[] = [];
 		const result = await analyzeTakeaways(BODY, {
 			divisor: 1,
@@ -76,21 +67,20 @@ describe('analyzeTakeaways', () => {
 			onFinalToken: (token) => tokens.push(token)
 		});
 
-		expect(stats.directCalls).toBe(1);
-		expect(stats.windowCalls).toBe(0);
-		expect(stats.mergeCalls).toBe(0);
-		expect(tokens).toEqual(['- ', 'direct']);
-		expect(result.summary).toBe('- direct');
+		expect(stats.windowCalls).toBe(1);
+		expect(stats.mergeCalls).toBe(1);
+		expect(tokens).toEqual(['- ', 'takeaway']);
+		expect(result.summary).toBe('- takeaway');
+		expect(result.divisor).toBe(1);
 		expect(result.windows).toHaveLength(1);
 		expect(result.windows[0].data).toMatchObject({
-			summary: '- direct',
-			analysisType: 'takeaways',
-			direct: true
+			summary: 'window 1000',
+			analysisType: 'takeaways'
 		});
 	});
 
 	test('climbs the ladder on a context overflow and restarts the attempt', async () => {
-		const stats: StubStats = { windowCalls: 0, mergeCalls: 0, directCalls: 0 };
+		const stats: StubStats = { windowCalls: 0, mergeCalls: 0 };
 		const attempts: number[] = [];
 		const result = await analyzeTakeaways(BODY, {
 			divisor: 1,
@@ -99,7 +89,6 @@ describe('analyzeTakeaways', () => {
 		});
 
 		expect(attempts).toEqual([1, 2]);
-		expect(stats.directCalls).toBe(1);
 		expect(result.divisor).toBe(2);
 		expect(stats.mergeCalls).toBe(1);
 		expect(result.summary).toBe('- takeaway');

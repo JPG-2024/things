@@ -27,11 +27,7 @@
 	let { windows = undefined }: Props = $props();
 
 	const article = $derived(articleState.currentArticle);
-	// The synthetic window of a level-1 direct final block is storage detail:
-	// the panel shows the final block once, never a duplicate card.
-	const visibleWindows = $derived(
-		(windows ?? article.analysis?.windows ?? []).filter((window) => !window.data?.direct)
-	);
+	const visibleWindows = $derived(windows ?? article.analysis?.windows ?? []);
 	const summary = $derived(article.analysis?.summary ?? '');
 	const isRunning = $derived(article.status === 'running' && article.step === 'analysis');
 	const isStreamingFinal = $derived(isRunning && article.finalStreaming !== null);

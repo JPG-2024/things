@@ -27,10 +27,11 @@ export interface WindowSummaryProcessorConfig {
 export interface WindowSummaryProcessor {
 	/** Summarizes one window. */
 	processChunk: (chunk: string, index: number) => Promise<WindowSummaryChunkData>;
-	/** Merges the window summaries into one summary. */
-	combineChunks: (results: WindowSummaryChunkData[]) => Promise<WindowSummaryFinal>;
-	/** Final block straight from the raw body, without a window merge (level 1). */
-	finalDirect: (text: string, options?: CombineOptions) => Promise<WindowSummaryFinal>;
+	/** Merges the window summaries into one summary; the final call streams. */
+	combineChunks: (
+		results: WindowSummaryChunkData[],
+		options?: CombineOptions
+	) => Promise<WindowSummaryFinal>;
 }
 
 /** Result of extracting the takeaways of one window. */
@@ -71,8 +72,6 @@ export interface TakeawaysProcessor {
 		results: TakeawaysChunkData[],
 		options?: CombineOptions
 	) => Promise<TakeawaysFinal>;
-	/** Final block straight from the raw body, without a window merge (level 1). */
-	finalDirect: (text: string, options?: CombineOptions) => Promise<TakeawaysFinal>;
 }
 
 /** Definition of a processor: its type tag and how to build it. */

@@ -17,7 +17,6 @@ import {
 import type {
 	CombineOptions,
 	TakeawaysChunkData,
-	TakeawaysFinal,
 	TakeawaysProcessorConfig,
 	TakeawaysProcessorDef
 } from './types';
@@ -41,7 +40,7 @@ export const windowTakeawaysProcessor: TakeawaysProcessorDef = {
 
 		/**
 		 * Final block of the run: one streamed call over stitched window
-		 * takeaways, or over the raw body when the window level is 1.
+		 * takeaways.
 		 */
 		const finalBlock = async (text: string, options?: CombineOptions): Promise<string> => {
 			const response = await chatCompletions(
@@ -105,10 +104,6 @@ export const windowTakeawaysProcessor: TakeawaysProcessorDef = {
 					console.warn('[windowTakeaways] final merge failed, keeping stitched takeaways', error);
 					return { takeaways: stitched };
 				}
-			},
-			finalDirect: async (text, options): Promise<TakeawaysFinal> => {
-				const takeaways = await finalBlock(text.trim(), options);
-				return { takeaways: takeaways || text.trim() };
 			}
 		};
 	}

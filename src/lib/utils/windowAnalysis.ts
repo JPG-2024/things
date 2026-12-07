@@ -2,10 +2,10 @@
  * Window analysis — the shared engine of both article analytics.
  *
  * Two processors (summary and takeaways) use the same split → process → merge
- * loop. At window level 1 there is no merge: one final call reads the whole
- * body. When the context overflows, the run climbs the window-divisor ladder
- * (`1 → 2 → 4 → 8 → 16`) and the level it *actually* executed is reported
- * back, so the caller can store it instead of deducing it.
+ * loop: every window is compressed first, then the merge call compresses the
+ * stitched window results. When the context overflows, the run climbs the
+ * window-divisor ladder (`1 → 2 → 4 → 8 → 16`) and the level it *actually*
+ * executed is reported back, so the caller can store it instead of deducing it.
  */
 import { splitByLevels, splitByMarkdownHeaders } from '@/lib/utils/splitText';
 import { isContextSizeError } from '@/runners/shared/contextSizeError';
@@ -48,8 +48,8 @@ export interface WindowSlice {
 export interface AnalysisRunOptions {
 	/**
 	 * Window divisor to start with. `null` splits by markdown headings
-	 * instead (the web behaviour): no knob, no clamp. `1` reads the whole body
-	 * in one final call, without an intermediate window pass.
+	 * instead (the web behaviour): no knob, no clamp. `1` summarizes the
+	 * whole body as a single window before the merge.
 	 */
 	divisor: number | null;
 	/** Splits by markdown headings instead of by level. */
@@ -62,9 +62,9 @@ export interface AnalysisRunOptions {
 	onAttempt?: (total: number) => void;
 	/** Called after every window is processed, to stream progress. */
 	onWindow?: (window: ArticleWindow, index: number, total: number) => void;
-	/** Called when the final block (merge or direct call) starts. */
+	/** Called when the final block (the merge call) starts. */
 	onFinalStart?: () => void;
-	/** Streams the final block (the merge call, or the direct level-1 call). */
+	/** Streams the final block (the merge call). */
 	onFinalToken?: (token: string) => void;
 }
 
@@ -232,7 +232,7 @@ async function runWindowPipeline<TChunk, TResult>(
 	}
 }
 
-/** Options of one final-block call (merge or direct). */
+/** Options of the final (merge) call. */
 interface FinalCallOptions {
 	signal?: AbortSignal;
 	onToken?: (token: string) => void;
@@ -240,24 +240,21 @@ interface FinalCallOptions {
 
 /**
  * The part of a processor the shared engine needs: how to process one window,
- * how to build its stored payload, and how to produce the final block either
- * from stitched windows or straight from the raw body.
+ * how to build its stored payload, and how to produce the final block from
+ * the stitched window results.
  */
 interface AnalysisAdapter<TChunk> {
 	processChunk: (text: string, index: number, signal?: AbortSignal) => Promise<TChunk>;
 	toWindowData: (chunk: TChunk) => WindowPayload;
-	finalWindowData: (final: string) => WindowPayload;
 	combine: (chunks: TChunk[], options: FinalCallOptions) => Promise<string>;
-	finalDirect: (text: string, options: FinalCallOptions) => Promise<string>;
 }
 
 /**
  * Runs one analytic through the shared window engine.
  *
- * At level 1 the whole body goes straight to the final prompt and is stored
- * as one synthetic window (`direct: true`) so persistence, embeddings and the
- * cached-analysis checks keep working. A context overflow there climbs to the
- * next rung and falls through to the normal window + merge path.
+ * Every divisor goes through the same split → process → merge loop, so the
+ * final block is always a compression of already-compressed window results.
+ * A context overflow climbs the divisor ladder and re-runs the loop.
  */
 async function runAnalysis<TChunk>(
 	content: string,
@@ -265,35 +262,9 @@ async function runAnalysis<TChunk>(
 	adapter: AnalysisAdapter<TChunk>
 ): Promise<AnalysisRunResult> {
 	const windows: ArticleWindow[] = [];
-	let divisor = options.divisor;
-
-	if (divisor === 1 && !options.splitByHeaders) {
-		options.onAttempt?.(1);
-		try {
-			options.onFinalStart?.();
-			const final = await adapter.finalDirect(content, {
-				signal: options.signal,
-				onToken: options.onFinalToken
-			});
-			const window: ArticleWindow = {
-				index: 0,
-				start: 0,
-				end: content.length,
-				data: { ...adapter.finalWindowData(final), direct: true }
-			};
-			windows.push(window);
-			options.onWindow?.(window, 0, 1);
-			return { windows, summary: final, divisor: 1 };
-		} catch (error) {
-			if (!isContextSizeError(error)) throw error;
-			const next = nextWindowDivisor(1);
-			if (next === undefined) throw error;
-			divisor = next;
-		}
-	}
 
 	const { result, divisor: executed } = await runWindowPipeline<TChunk, string>(content, {
-		divisor,
+		divisor: options.divisor,
 		splitByHeaders: options.splitByHeaders,
 		signal: options.signal,
 		onAttempt: (total) => {
@@ -323,8 +294,8 @@ async function runAnalysis<TChunk>(
 }
 
 /**
- * Runs the summary processor. Its final block is the merged summary (or the
- * direct one at level 1); every window also carries a title.
+ * Runs the summary processor. Its final block is the merged summary; every
+ * window also carries a title.
  */
 export async function analyzeWindows(
 	content: string,
@@ -344,10 +315,8 @@ export async function analyzeWindows(
 			...(data.title ? { title: data.title } : {}),
 			analysisType: 'summary'
 		}),
-		finalWindowData: (final) => ({ summary: final, analysisType: 'summary' }),
-		combine: async (chunks) => (await processor.combineChunks(chunks)).summary,
-		finalDirect: async (text, finalOptions) =>
-			(await processor.finalDirect(text, finalOptions)).summary
+		combine: async (chunks, finalOptions) =>
+			(await processor.combineChunks(chunks, finalOptions)).summary
 	});
 }
 
@@ -372,10 +341,7 @@ export async function analyzeTakeaways(
 	return runAnalysis<TakeawaysChunkData>(content, options, {
 		processChunk: (text, index, signal) => processor.processChunk(text, index, { signal }),
 		toWindowData: (data) => ({ summary: data.takeaways, analysisType: 'takeaways' }),
-		finalWindowData: (final) => ({ summary: final, analysisType: 'takeaways' }),
 		combine: async (chunks, finalOptions) =>
-			(await processor.combineChunks(chunks, finalOptions)).takeaways,
-		finalDirect: async (text, finalOptions) =>
-			(await processor.finalDirect(text, finalOptions)).takeaways
+			(await processor.combineChunks(chunks, finalOptions)).takeaways
 	});
 }

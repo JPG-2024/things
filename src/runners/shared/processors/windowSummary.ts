@@ -18,6 +18,7 @@ import {
 	DEFAULT_TITLE_COMPLETION_OPTIONS
 } from '@/lib/utils/inference/constants';
 import type {
+	CombineOptions,
 	WindowSummaryChunkData,
 	WindowSummaryFinal,
 	WindowSummaryProcessorConfig,
@@ -61,9 +62,8 @@ export const windowSummaryProcessor: WindowSummaryProcessorDef = {
 		};
 
 		/**
-		 * Final block of the run: one call over stitched window summaries, or
-		 * over the raw body when the window level is 1 (no merge). The prompt
-		 * works for both inputs and streams when a listener is attached.
+		 * Final block of the run: one call over the stitched window summaries.
+		 * Streams when a listener is attached.
 		 */
 		const finalBlock = async (
 			text: string,
@@ -127,25 +127,25 @@ export const windowSummaryProcessor: WindowSummaryProcessorDef = {
 					...(title ? { title } : {})
 				};
 			},
-			combineChunks: async (results: WindowSummaryChunkData[]): Promise<WindowSummaryFinal> => {
+			combineChunks: async (
+				results: WindowSummaryChunkData[],
+				options?: CombineOptions
+			): Promise<WindowSummaryFinal> => {
 				const combined = stitchSummaries(results);
 				if (!combined) return { summary: '' };
 
 				try {
-					const summary = await finalBlock(combined);
+					const summary = await finalBlock(combined, options);
 					// An empty answer (censored model, thinking-only close) keeps
 					// the stitched window summaries instead of losing the run.
 					return { summary: summary || combined };
 				} catch (error) {
+					// An aborted run must propagate so the caller can stop cleanly;
+					// any other failure keeps the stitched summaries on screen.
+					if (error instanceof DOMException && error.name === 'AbortError') throw error;
 					console.warn('[windowSummary] final combine failed, keeping stitched summaries', error);
 					return { summary: combined };
 				}
-			},
-			finalDirect: async (text, options): Promise<WindowSummaryFinal> => {
-				const summary = await finalBlock(text.trim(), options);
-				// Keep the body as the last resort: the run must still produce a
-				// final block when the model answers nothing.
-				return { summary: summary || text.trim() };
 			}
 		};
 	}
