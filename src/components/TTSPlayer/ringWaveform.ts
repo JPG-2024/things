@@ -32,7 +32,7 @@ const RING_DEFAULTS: RingDefaults = {
 	baseRadiusRatio: 0.3,
 	maxDeviationRatio: 0.15,
 	maxStrokeWidthRatio: 0.08,
-	minPoints: 48
+	minPoints: 22
 };
 
 const DEFAULT_CONFIG: WaveformDrawConfig = {
