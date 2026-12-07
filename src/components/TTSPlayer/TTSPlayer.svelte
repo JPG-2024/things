@@ -46,9 +46,9 @@
 
 	const waveColor = $derived.by(() => {
 		const alpha = config.strokeAlpha;
-		if (alpha >= 1) return viewState.backgroundColor;
-		const match = viewState.backgroundColor.match(/(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
-		if (!match) return viewState.backgroundColor;
+		if (alpha >= 1) return viewState.primaryColor;
+		const match = viewState.primaryColor.match(/(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+		if (!match) return viewState.primaryColor;
 		return `rgba(${match[1]}, ${match[2]}, ${match[3]}, ${alpha})`;
 	});
 

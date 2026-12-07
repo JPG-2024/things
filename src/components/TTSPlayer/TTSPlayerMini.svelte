@@ -64,7 +64,7 @@
 					<Icon
 						name={ttsState.isPlaying ? 'Pause' : 'Play'}
 						size={20}
-						color={viewState.primaryColor}
+						color={viewState.backgroundColor}
 					/>
 				</button>
 
@@ -77,7 +77,7 @@
 					}}
 					aria-label="Stop"
 				>
-					<Icon name="Square" size={16} color={viewState.primaryColor} />
+					<Icon name="Square" size={16} color={viewState.backgroundColor} />
 				</button>
 
 				{#if remainingLabel}
@@ -150,7 +150,7 @@
 	}
 
 	.tts-player-mini__time {
-		color: var(--primary-color);
+		color: white;
 		opacity: 0.85;
 		font-size: 0.72rem;
 		font-weight: 600;
@@ -159,7 +159,7 @@
 	}
 
 	.tts-player-mini__voice-chunk {
-		color: var(--primary-color);
+		color: white;
 		opacity: 0.7;
 		font-size: 0.72rem;
 		font-weight: 600;

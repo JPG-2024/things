@@ -166,7 +166,7 @@
 			90deg,
 			var(--gray-800) 50%,
 			color-mix(in srgb, var(--bg-color) 20%, transparent),
-			color-mix(in srgb, var(--primary-color) 10%, var(--primary-color))
+			color-mix(in srgb, var(--bg-color) 10%, var(--bg-color))
 		);
 
 		transition:
