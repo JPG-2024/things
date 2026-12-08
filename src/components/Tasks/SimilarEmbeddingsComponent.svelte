@@ -9,10 +9,10 @@
 	} from '@/lib/utils/embeddingStore';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { viewState } from '@/stores/viewStore.svelte';
-	import { getArticleThumbnailByUrl } from '@/stores/webStore';
+	import { thumbnailsByUrls } from '@/lib/utils/thumbnailsByUrls.svelte';
+	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import type { ArticleWindow } from '@/types/articleAnalysis.types';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { untrack } from 'svelte';
 
 	type Props = {
 		id: string;
@@ -79,7 +79,6 @@
 	let searchResults = $state<SearchChunkResult[]>([]);
 	let error = $state<string | null>(null);
 	let hasSearched = $state(false);
-	let thumbnails = $state<Record<string, string | null>>({});
 
 	const effectiveResults = $derived(externalResults ?? searchResults);
 
@@ -96,21 +95,7 @@
 		return [...map.values()];
 	});
 
-	async function loadThumbnails(groups: GroupedResult[]) {
-		const entries = await Promise.all(
-			groups.map(async (g) => [g.articleUrl, await getArticleThumbnailByUrl(g.articleUrl)] as const)
-		);
-		thumbnails = { ...thumbnails, ...Object.fromEntries(entries) };
-	}
-
-	// Resolve thumbnails for the current groups. The cache check reads
-	// `thumbnails` untracked so updating it never re-triggers this effect.
-	$effect(() => {
-		const groups = groupedResults;
-		untrack(() => {
-			void loadThumbnails(groups.filter((g) => !(g.articleUrl in thumbnails)));
-		});
-	});
+	const thumbnails = thumbnailsByUrls(() => groupedResults.map((group) => group.articleUrl));
 
 	async function navigateToArticle(url: string, profileId?: string) {
 		if (profileId) viewState.currentProfileId = profileId;
@@ -184,11 +169,19 @@
 						onclick={() => navigateToArticle(group.articleUrl, group.chunks[0]?.profileId)}
 						use:tooltip={{ content: tooltipText, position: 'bottom' }}
 					>
-						{#if thumbnails[group.articleUrl]}
-							<img class="similar-thumb" src={thumbnails[group.articleUrl]} alt="" />
-						{:else}
-							<div class="similar-thumb-fallback">{group.chunks.length}</div>
-						{/if}
+						<!-- Rounded media thumb, not a profile avatar: same shape/src
+						     mechanics. The chunk-count badge doubles as the in-flight and
+						     no-thumbnail fallback. -->
+						<ProfileThumb
+							src={thumbnails.get(group.articleUrl) ?? null}
+							size={64}
+							shape="rounded"
+							decorative
+						>
+							{#snippet fallback()}
+								<div class="similar-thumb-fallback">{group.chunks.length}</div>
+							{/snippet}
+						</ProfileThumb>
 					</button>
 				{/each}
 			</div>
@@ -236,30 +229,23 @@
 		cursor: pointer;
 		border-radius: var(--radius-md);
 		overflow: hidden;
-	}
-
-	.similar-thumb {
-		width: 5rem;
-		height: 4rem;
-		object-fit: cover;
-		border-radius: var(--radius-md);
 		opacity: 0.8;
 		transition: opacity 0.2s ease;
 	}
 
-	.similar-thumb-btn:hover .similar-thumb {
+	.similar-thumb-btn:hover {
 		opacity: 1;
 	}
 
+	/* Matches ProfileThumb's square edge so the fallback never reflows the row. */
 	.similar-thumb-fallback {
-		width: 5rem;
-		height: 4rem;
+		width: 64px;
+		height: 64px;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		background: rgba(255, 255, 255, 0.05);
 		border-radius: var(--radius-md);
 		font-size: 0.75rem;
-		opacity: 0.7;
 	}
 </style>

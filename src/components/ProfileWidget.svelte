@@ -5,6 +5,7 @@
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { goto } from '$app/navigation';
+	import { openProfile } from '@/lib/utils/url';
 	import { isDomainProfile, type ArticleProfile, type ArticleRecord } from '@/stores/webStore';
 	import { viewState } from '@/stores/viewStore.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
@@ -26,8 +27,7 @@
 	const gridRows = $derived(collapsed ? 1 : layout.rows);
 
 	async function goToprofile() {
-		viewState.currentProfileId = profileWithArticles.id;
-		goto(`/profile/${profileWithArticles.id}`);
+		void openProfile(profileWithArticles.id);
 	}
 
 	/**
@@ -103,7 +103,8 @@
 				<div class="img-button">
 					<ProfileThumb
 						src={profileWithArticles.profilePictureSrc}
-						alt={profileWithArticles.name}
+						tooltip={profileWithArticles.name}
+						profileId={profileWithArticles.id}
 						ariaLabel="View profile"
 						size={32}
 						onClick={goToprofile}
@@ -234,29 +235,6 @@
 		transition:
 			opacity 0.15s,
 			transform 0.15s;
-	}
-
-	:global(.widget:hover) .profile-star,
-	.profile-star.favorite,
-	.profile-star:focus-visible {
-		opacity: 1;
-	}
-
-	.profile-star:hover {
-		transform: scale(1.15);
-	}
-
-	.profile-star :global(svg) {
-		fill: transparent;
-	}
-
-	.profile-star.favorite :global(svg) {
-		fill: var(--primary-color);
-	}
-
-	.img-button:hover :global(img.profile-thumb) {
-		transform: scale(1.1);
-		z-index: 20;
 	}
 
 	.spin {

@@ -3,7 +3,6 @@
 	import type { ProfileStackCell } from '@/lib/utils/articleGridCells';
 	import type { LayoutKey } from '@/stores/viewStore.svelte';
 	import FavoriteButton from '@/components/FavoriteButton.svelte';
-	import Icon from '@/components/Icon.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import ArticlesStackRow from './ArticlesStackRow.svelte';
 	import ArticlesStackGrid from './ArticlesStackGrid.svelte';
@@ -53,15 +52,17 @@
 	{/if}
 	<!-- Attribution at the stack card's bottom-left corner (mirrors
 	     ArticleItem's thumb). Non-interactive: the stack button keeps
-	     navigating to the profile page. -->
+	     navigating to the profile page. Raw stacks have no channel picture:
+	     ProfileThumb's built-in badge takes the slot. -->
 	<span class="articles-stack__profile" aria-hidden="true">
-		{#if frontArticle?.profilePictureSrc}
-			<ProfileThumb src={frontArticle.profilePictureSrc} size={30} decorative />
-		{:else if frontArticle?.url?.startsWith('raw-')}
-			<span class="articles-stack__raw-badge">
-				<Icon name="ClipboardType" size={20} color="var(--bg-color)" />
-			</span>
-		{/if}
+		<ProfileThumb
+			src={frontArticle?.profilePictureSrc ?? null}
+			size={30}
+			decorative
+			elevated
+			profileId={frontArticle?.profileId ?? frontArticle?.profile ?? null}
+			fallback={frontArticle?.url?.startsWith('raw-') ? 'badge' : null}
+		/>
 	</span>
 </button>
 
@@ -112,21 +113,5 @@
 		left: -2rem;
 		top: 0.25rem;
 		z-index: 11;
-	}
-
-	.articles-stack__profile :global(.profile-thumb) {
-		box-shadow:
-			0 0 0 1px rgba(0, 0, 0, 0.4),
-			0 1px 2px rgba(0, 0, 0, 0.35);
-	}
-
-	/* Raw-text stack: no profile/domain picture, so the same icon the
-	   Topbar falls back to in postview, shaped like the avatar. */
-	.articles-stack__raw-badge {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 22px;
-		height: 22px;
 	}
 </style>

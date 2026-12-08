@@ -1,13 +1,12 @@
 <script lang="ts">
 	import EmojiString from '@/components/EmojiString.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
-	import { tooltip, type TooltipOptions } from '@/lib/actions/tooltip';
+	import { profileTooltip } from '@/lib/actions/profileTooltip';
 
 	export interface EntityBarItem {
 		id: string;
 		name: string;
 		profilePictureSrc?: string | null;
-		summary?: string | null;
 	}
 
 	interface Props {
@@ -33,12 +32,6 @@
 	function isActive(item: EntityBarItem): boolean {
 		return activeIds.includes(item.id);
 	}
-
-	function entityTooltip(item: EntityBarItem): TooltipOptions {
-		return item.summary
-			? { title: item.name, content: item.summary, variant: 'summary', ignoreMenuCtx: true }
-			: { content: item.name, ignoreMenuCtx: true };
-	}
 </script>
 
 <div class="entity-bar">
@@ -46,6 +39,11 @@
 		{#if separators && index > 0}
 			<span class="entity-divider" aria-hidden="true"></span>
 		{/if}
+		<!-- ignoreMenuCtx: the only EntityBar consumer lives inside the filters
+			popup, where a menu is always open; without this flag the suppression
+			rule would keep these tooltips permanently hidden. The tooltip hangs on
+			the whole button (picture-less entities have no thumb to host it): the
+			`profileTooltip` action lazily swaps the name for the profile summary. -->
 		<button
 			type="button"
 			class="entity"
@@ -55,11 +53,8 @@
 			onmouseenter={() => onHoverEnter?.(item)}
 			onmouseleave={() => onHoverLeave?.()}
 			aria-label={item.name}
-			use:tooltip={entityTooltip(item)}
+			use:profileTooltip={{ profileId: item.id, content: item.name, ignoreMenuCtx: true }}
 		>
-			<!-- ignoreMenuCtx: the only EntityBar consumer lives inside the filters
-				popup, where a menu is always open; without this flag the suppression
-				rule would keep these tooltips permanently hidden. -->
 			{#if item.profilePictureSrc}
 				<ProfileThumb src={item.profilePictureSrc} size={50} shape="rounded" decorative />
 			{:else}

@@ -13,6 +13,8 @@
 		nameDetail?: string;
 		/** Optional round thumbnail (e.g. profile picture). Omit for name-only bars. */
 		thumbSrc?: string | null;
+		/** When set with `thumbSrc`, the thumb lazily shows this profile's summary. */
+		profileId?: string | null;
 		/** Icon shown in place of the thumb when `thumbSrc` is missing (e.g. 'User'). */
 		fallbackIcon?: string;
 		/** Optional icon rendered at the left of the name (e.g. 'Tag'). */
@@ -23,7 +25,16 @@
 		actions?: Snippet;
 	}
 
-	let { name, nameDetail, thumbSrc, fallbackIcon, iconName, onBack, actions }: Props = $props();
+	let {
+		name,
+		nameDetail,
+		thumbSrc,
+		profileId = null,
+		fallbackIcon,
+		iconName,
+		onBack,
+		actions
+	}: Props = $props();
 
 	function handleBack() {
 		if (onBack) {
@@ -48,7 +59,7 @@
 			{#if name}
 				<div class="identity">
 					{#if thumbSrc}
-						<ProfileThumb src={thumbSrc} tooltip={name} size={40} decorative />
+						<ProfileThumb src={thumbSrc} tooltip={name} {profileId} size={40} decorative />
 					{:else if fallbackIcon}
 						<Icon name={fallbackIcon} ariaLabel={name} />
 					{/if}

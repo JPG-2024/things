@@ -6,6 +6,7 @@
 	import Icon from '@/components/Icon.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
+	import { openProfile } from '@/lib/utils/url';
 	import { getYouTubeThumbnailUrl } from '@/lib/utils/youtube';
 	import { isYouTubeEndedEvent, youTubeVideoId } from '@/lib/utils/youtube/helpers';
 	import { playerStore } from '@/stores/playerStore.svelte';
@@ -132,15 +133,12 @@
 
 	function goToProfile(): void {
 		if (!currentProfile) return;
-		viewState.currentProfileId = currentProfile.profileId;
-		void goto(`/profile/${encodeURIComponent(currentProfile.profileId)}`).catch(
-			(error: unknown) => {
-				errorStore.report(error, {
-					feature: 'ui',
-					userMessage: 'Failed to open the profile page'
-				});
-			}
-		);
+		void openProfile(currentProfile.profileId).catch((error: unknown) => {
+			errorStore.report(error, {
+				feature: 'ui',
+				userMessage: 'Failed to open the profile page'
+			});
+		});
 	}
 
 	function goToArticle(): void {
@@ -544,10 +542,9 @@
 						{#if currentProfile.pictureSrc}
 							<ProfileThumb
 								src={currentProfile.pictureSrc}
-								alt={currentProfile.name ?? ''}
 								tooltip={currentProfile.name ?? 'View profile'}
 								tooltipProps={{ position: 'bottom' }}
-								ariaLabel={currentProfile.name ?? 'View profile'}
+								profileId={currentProfile.profileId}
 								size={ICONS_SIZE}
 								onClick={goToProfile}
 							/>

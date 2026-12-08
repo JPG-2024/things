@@ -3,8 +3,9 @@
 	/* import { createHotkey } from '@tanstack/svelte-hotkeys'; */
 	import { viewState } from '@/stores/viewStore.svelte';
 	import { articleManager } from '@/runners/articleManager.svelte';
-	import { downloadFavicon } from '@/lib/urlRouter/faviconDownloader';
+	import { downloadFavicon, faviconSrcForDomain } from '@/lib/urlRouter/faviconDownloader';
 	import Icon from '@/components/Icon.svelte';
+	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import { navigateBack } from '@/stores/navigationHistory.svelte';
 	interface Props {
 		children?: Snippet;
@@ -26,7 +27,7 @@
 			return;
 		}
 
-		const googleUrl = `https://www.google.com/s2/favicons?sz=64&domain=${viewState.domainUrl}`;
+		const googleUrl = faviconSrcForDomain(viewState.domainUrl);
 		faviconSrc = googleUrl;
 
 		(async () => {
@@ -55,11 +56,7 @@
 		>
 
 		<button type="button" class="favicon-btn" aria-label="Navigate back">
-			{#if faviconSrc}
-				<img class="favicon" src={faviconSrc} alt="" />
-			{:else}
-				<Icon name="ClipboardType" />
-			{/if}
+			<ProfileThumb src={faviconSrc} size={30} shape="rounded" decorative fallback="badge" />
 		</button>
 	</div>
 
@@ -131,19 +128,6 @@
 		display: inline-flex;
 		align-items: center;
 		left: 0;
-	}
-
-	.favicon {
-		border-radius: var(--radius-sm);
-		width: 30px;
-		height: 30px;
-	}
-
-	.favicon-placeholder {
-		border-radius: var(--radius-md);
-		width: 28px;
-		height: 28px;
-		background: color-mix(in srgb, var(--bg-color) 15%, transparent);
 	}
 
 	/* Left cluster: the back arrow and the favicon stay together so the favicon

@@ -16,6 +16,7 @@
 	import type { ArticleRecord } from '@/stores/webStore';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
+	import { openProfile } from '@/lib/utils/url';
 	import { enterLeave } from '@/lib/utils/itemTransitions';
 	import type { ItemTransition, ItemTransitionOptions } from '@/lib/utils/itemTransitions';
 	import ArticleListRow from '@/components/ArticleList/ArticleListRow.svelte';
@@ -181,7 +182,7 @@
 	);
 
 	function handleStackClick(cell: ProfileStackCell) {
-		goto(`/profile/${encodeURIComponent(cell.profileId)}`);
+		void openProfile(cell.profileId);
 	}
 
 	// Stars are persisted through the cache store, which repaints every loaded

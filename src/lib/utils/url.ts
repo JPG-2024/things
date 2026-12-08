@@ -3,6 +3,7 @@ export const SITES_ROUTES: Record<string, string> = {
 };
 
 import { goto } from '$app/navigation';
+import { viewState } from '@/stores/viewStore.svelte';
 
 // View-transition-name helpers live in a pure module so they stay importable
 // (and testable) without pulling in `$app/navigation`. Re-exported here to
@@ -12,6 +13,16 @@ export { toVTName, toThumbnailVTName } from '@/lib/utils/vtNames';
 // Programmatic navigation. The global onNavigate hook coordinates view transitions.
 export function navigate(route: string, options?: { replaceState?: boolean }) {
 	return goto(route, { replaceState: options?.replaceState ?? false });
+}
+
+/**
+ * Opens a profile page. Pre-sets `currentProfileId` (the route sets it too, on
+ * mount — this only avoids a misaligned frame during the transition) and
+ * encodes the id so domain ids (`youtube.com/@handle`) survive the path hop.
+ */
+export function openProfile(profileId: string): Promise<void> {
+	viewState.currentProfileId = profileId;
+	return goto(`/profile/${encodeURIComponent(profileId)}`);
 }
 
 export function stripQueryParams(url: string): string {

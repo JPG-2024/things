@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { openProfile } from '@/lib/utils/url';
 	import type { ArticleRecord } from '@/stores/webStore';
 	import { viewState } from '@/stores/viewStore.svelte';
 	import type { ArticleContentMode, LayoutKey, RawSearchMatch } from '@/stores/viewStore.svelte';
@@ -113,7 +113,7 @@
 	 *  own `handleCardClick`. */
 	function handleProfileClick(): void {
 		if (!profileThumbId) return;
-		void goto(`/profile/${encodeURIComponent(profileThumbId)}`);
+		void openProfile(profileThumbId);
 	}
 
 	// Title rendered below the thumbnail. Only the ArticleList thumbnail-only
@@ -208,24 +208,20 @@
 		{/if}
 		{#if showCornerThumb}
 			<!-- Attribution at the card corner, a sibling of the card button so a
-			     profile click never opens the article. The interactive variant
-			     uses ProfileThumb's own button (hover is forwarded); the raw
-			     badge stays decorative and cannot steal the article click. -->
+			     profile click never opens the article. The button only exists
+			     when the profile is openable (hover is forwarded); raw articles
+			     get ProfileThumb's built-in badge, which stays non-interactive. -->
 			<span class="article-profile-thumb">
-				{#if openableCorner}
-					<ProfileThumb
-						src={article.profilePictureSrc}
-						size={30}
-						ariaLabel="Open profile"
-						onClick={handleProfileClick}
-						onMouseEnter={() => onHoverEnter(article)}
-						onMouseLeave={onHoverLeave}
-					/>
-				{:else if article.url?.startsWith('raw-')}
-					<span class="article-raw-badge" aria-hidden="true">
-						<Icon name="ClipboardType" size={20} color="var(--bg-color)" />
-					</span>
-				{/if}
+				<ProfileThumb
+					src={article.profilePictureSrc}
+					size={30}
+					ariaLabel="Open profile"
+					profileId={profileThumbId}
+					onClick={openableCorner ? handleProfileClick : undefined}
+					onMouseEnter={() => onHoverEnter(article)}
+					onMouseLeave={onHoverLeave}
+					fallback={article.url?.startsWith('raw-') ? 'badge' : null}
+				/>
 			</span>
 		{/if}
 	</div>
@@ -358,18 +354,5 @@
 	.article-card.row ~ .article-profile-thumb {
 		top: 50%;
 		transform: translateY(-50%);
-	}
-
-	/* Raw-text articles have no profile/domain picture: show the same icon
-	   the Topbar falls back to in postview, shaped like the avatar. It overlaps
-	   the card button, so it must never steal the article click. */
-	.article-raw-badge {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 24px;
-		height: 24px;
-		border-radius: 50%;
-		pointer-events: none;
 	}
 </style>

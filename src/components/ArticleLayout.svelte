@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
-	import { goto } from '$app/navigation';
 	import { articleState } from '@/stores/articleStore.svelte';
 	import { viewState } from '@/stores/viewStore.svelte';
 	import Image from '@/components/Image.svelte';
@@ -14,9 +13,9 @@
 	import { youTubeVideoId } from '@/runners/articleSources';
 	import FullContentModal from './FullContentModal.svelte';
 	import { readRawContent } from '@/lib/utils/rawContent';
-	import { downloadFavicon } from '@/lib/urlRouter/faviconDownloader';
+	import { openProfile } from '@/lib/utils/url';
+	import { downloadFavicon, faviconSrcForDomain } from '@/lib/urlRouter/faviconDownloader';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
-	import Icon from '@/components/Icon.svelte';
 
 	const article = $derived(articleState.currentArticle);
 
@@ -34,7 +33,7 @@
 			return;
 		}
 
-		faviconSrc = `https://www.google.com/s2/favicons?sz=64&domain=${domain}`;
+		faviconSrc = faviconSrcForDomain(domain);
 		void downloadFavicon(domain).then((result) => {
 			// A slower download for a previously open domain must not repaint
 			// the thumb after the article (and its domain) changed.
@@ -138,8 +137,7 @@
 
 	function goToProfile() {
 		if (!article.profile) return;
-		viewState.currentProfileId = article.profile;
-		goto(`/profile/${article.profile}`);
+		void openProfile(article.profile);
 	}
 </script>
 
@@ -149,11 +147,9 @@
 	 * everything in rows below it) never shifts when the title lands. -->
 	<div class="article-header">
 		<span class="title-thumb">
-			{#if faviconSrc}
-				<img class="domain-thumb" src={faviconSrc} alt="" />
-			{:else}
-				<Icon name="ClipboardType" size={30} />
-			{/if}
+			<!-- Remote favicon passes straight through ProfileThumb's src check;
+			     raw articles have no domain, so they get its ClipboardType badge. -->
+			<ProfileThumb src={faviconSrc} size={30} shape="rounded" decorative fallback="badge" />
 		</span>
 		<RevealText text={readyTitle} reveal={viewState.loaded} fontSize="0.95rem" dot />
 	</div>
@@ -191,6 +187,7 @@
 							alt={article.profile ?? ''}
 							size={50}
 							decorative
+							profileId={article.profile ?? null}
 						/>
 					{/if}
 					{#if article.profile}
@@ -284,12 +281,6 @@
 		flex-shrink: 0;
 		width: 30px;
 		height: 30px;
-	}
-
-	.domain-thumb {
-		width: 30px;
-		height: 30px;
-		border-radius: var(--radius-sm);
 	}
 
 	/* Why the article is empty after a failed run: the stored error message

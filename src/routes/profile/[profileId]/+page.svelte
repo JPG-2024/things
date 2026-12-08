@@ -211,6 +211,7 @@
 			<ProfileTopbar
 				name={profile?.name}
 				thumbSrc={profile?.profilePictureSrc}
+				profileId={profile?.id ?? null}
 				fallbackIcon="User"
 				onBack={handleBack}
 			/>

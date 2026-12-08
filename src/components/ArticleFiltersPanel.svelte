@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { fade } from 'svelte/transition';
 	import { cubicIn, cubicOut } from 'svelte/easing';
-	import { goto } from '$app/navigation';
+	import { openProfile } from '@/lib/utils/url';
 	import EntityBar from '@/components/EntityBar.svelte';
 	import type { EntityBarItem } from '@/components/EntityBar.svelte';
 	import {
@@ -108,8 +108,7 @@
 						profiles.map((profile) => ({
 							id: profile.id,
 							name: profile.name,
-							profilePictureSrc: profile.profilePictureSrc ?? null,
-							summary: profile.summary
+							profilePictureSrc: profile.profilePictureSrc ?? null
 						})),
 						'profiles',
 						query,
@@ -122,8 +121,7 @@
 						domains.map((domain) => ({
 							id: domain.id,
 							name: domain.name,
-							profilePictureSrc: domain.profilePictureSrc ?? null,
-							summary: domain.summary
+							profilePictureSrc: domain.profilePictureSrc ?? null
 						})),
 						'domains',
 						query,
@@ -154,7 +152,7 @@
 								articleFilters.toggleSingle('categories', item.id, item.name);
 								articleFilters.filtersPanelVisible = false;
 							} else {
-								goto(`/profile/${item.id}`);
+								void openProfile(item.id);
 							}
 						}}
 					/>

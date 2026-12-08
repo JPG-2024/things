@@ -5,10 +5,14 @@ export interface DownloadedFavicon {
 	src: string;
 }
 
+/** Google's on-the-fly favicon URL: paints immediately while the local copy downloads. */
+export function faviconSrcForDomain(domainUrl: string): string {
+	return `https://www.google.com/s2/favicons?sz=64&domain=${domainUrl}`;
+}
+
 export async function downloadFavicon(domainUrl: string): Promise<DownloadedFavicon | null> {
 	try {
-		const googleUrl = `https://www.google.com/s2/favicons?sz=64&domain=${domainUrl}`;
-		const { fileName } = await downloadImageUrl(googleUrl);
+		const { fileName } = await downloadImageUrl(faviconSrcForDomain(domainUrl));
 		const src = await getMediaSrc(fileName);
 		return { fileName, src };
 	} catch (error) {

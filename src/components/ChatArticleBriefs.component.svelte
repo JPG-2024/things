@@ -6,24 +6,11 @@
 	import type { AgentArticle } from '@/runners/agent/loop';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { viewState } from '@/stores/viewStore.svelte';
-	import { getArticleThumbnailByUrl } from '@/stores/webStore';
+	import { thumbnailsByUrls } from '@/lib/utils/thumbnailsByUrls.svelte';
 
 	let { articles }: { articles: AgentArticle[] } = $props();
 
-	let thumbnails = $state<Record<string, string | null>>({});
-
-	const urls = $derived(articles.map((article) => article.url));
-
-	$effect(() => {
-		const current = urls;
-		const pending = current.filter((url) => !(url in thumbnails));
-		if (pending.length === 0) return;
-		void Promise.all(
-			pending.map(async (url) => [url, await getArticleThumbnailByUrl(url)] as const)
-		).then((entries) => {
-			thumbnails = { ...thumbnails, ...Object.fromEntries(entries) };
-		});
-	});
+	const thumbnails = thumbnailsByUrls(() => articles.map((article) => article.url));
 
 	async function navigateToArticle(url: string, profileId?: string | null) {
 		if (profileId) viewState.currentProfileId = profileId;
@@ -37,11 +24,11 @@
 	<div class="article-briefs">
 		{#each articles as article, index (article.url)}
 			<div class="article-brief">
-				{#if thumbnails[article.url]}
+				{#if thumbnails.get(article.url)}
 					<!-- Decorative: the wrapper button owns navigation, so no nested
 						     interactive elements. -->
 					<ProfileThumb
-						src={thumbnails[article.url]}
+						src={thumbnails.get(article.url)}
 						alt={article.title ?? article.url}
 						size={80}
 						shape="rounded"

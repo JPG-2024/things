@@ -2,10 +2,9 @@
 	import Card from '@/components/Card.svelte';
 	import Icon from '@/components/Icon.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
-	import type { TooltipOptions } from '@/lib/actions/tooltip';
 	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
-	import { navigate, toVTName } from '@/lib/utils/url';
+	import { navigate, openProfile, toVTName } from '@/lib/utils/url';
 	import { VIEW_TRANSITIONS_ENABLED } from '@/lib/utils/vtNames';
 	import {
 		deleteProfileById,
@@ -16,7 +15,6 @@
 	} from '@/stores/webStore';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
 
 	interface Props {
 		categoryId: string;
@@ -31,12 +29,6 @@
 	let profile = $state<ArticleProfile | null>(null);
 	let isLoading = $state(false);
 	let isDeleting = $state(false);
-
-	const thumbTooltip = $derived<TooltipOptions>(
-		profile?.summary
-			? { title: name, content: profile.summary, variant: 'summary' }
-			: { content: name }
-	);
 
 	async function loadData() {
 		isLoading = true;
@@ -73,7 +65,7 @@
 	}
 
 	function handleNavigateToProfile() {
-		goto(`/profile/${categoryId}`);
+		void openProfile(categoryId);
 	}
 
 	async function handleDeleteProfile() {
@@ -128,7 +120,8 @@
 						<ProfileThumb
 							src={profile.profilePictureSrc}
 							alt={name}
-							tooltipProps={thumbTooltip}
+							tooltip={name}
+							profileId={categoryId}
 							ariaLabel={`View all articles from ${name}`}
 							size={50}
 							onClick={handleNavigateToProfile}
