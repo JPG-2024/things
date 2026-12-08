@@ -7359,9 +7359,9 @@ checksum = "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d"
 
 [[package]]
 name = "rustwright"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f039d66fc7ad2484fbf78a9ab17b897bc2c33babad14af413adce44eceed4b2d"
+checksum = "8a50659fad6461e48fc770da5fc2acdb9703bf9a103214428ebed523db7324af"
 dependencies = [
  "rustwright-core",
  "serde",
@@ -7370,9 +7370,9 @@ dependencies = [
 
 [[package]]
 name = "rustwright-core"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19a35cef397594d2f6e0c1326cb84e1511350b5dac9965491201957a8b8d24e1"
+checksum = "2145f43e6aa61e4ce2c545e3ca01e7780e918cfc7b6812e1f48e1e9f0e79f753"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
