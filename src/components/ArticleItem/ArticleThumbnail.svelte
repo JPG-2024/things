@@ -167,7 +167,6 @@
 		height: 1.75rem;
 		border-radius: 50%;
 		background: rgba(0, 0, 0, 0.7);
-		box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
 		line-height: 0;
 		cursor: pointer;
 		opacity: 0;

@@ -93,7 +93,6 @@
 		height: var(--knob-size);
 		background: white;
 		border-radius: 50%;
-		box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
 		transition: transform 220ms;
 		position: relative;
 		z-index: 2;

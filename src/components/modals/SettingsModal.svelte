@@ -1074,9 +1074,7 @@
 		margin-top: 0.3rem;
 		flex-shrink: 0;
 		background: rgb(255, 140, 109);
-		transition:
-			background 0.2s,
-			box-shadow 0.2s;
+		transition: background 0.2s;
 	}
 
 	.health-dot.up {
