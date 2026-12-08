@@ -2374,6 +2374,41 @@ pub async fn update_profile_summary(
     update_profile_summary_row(&conn, &id, summary)
 }
 
+/// Reads the generated summary of a profile card (channel or domain). The
+/// domain-first branch mirrors `update_profile_summary_row`, so an id present
+/// in both tables reports the domain row even when its summary is NULL.
+fn profile_summary_row(conn: &Connection, id: &str) -> Result<Option<String>, String> {
+    let domain: Option<Option<String>> = conn
+        .query_row(
+            "SELECT summary FROM web_domains WHERE id = ?1 COLLATE NOCASE",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+    if let Some(summary) = domain {
+        return Ok(summary);
+    }
+
+    Ok(conn
+        .query_row(
+            "SELECT summary FROM web_profiles WHERE id = ?1 COLLATE NOCASE",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .flatten())
+}
+
+/// Reads the profile summary for the hover tooltip; `None` = no row or no
+/// summary yet (the caller caches the miss, so treat both the same).
+#[tauri::command]
+pub async fn get_profile_summary(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    let conn = get_db(&app)?;
+    profile_summary_row(&conn, &id)
+}
+
 /// Remembers (or clears) a pipeline failure on the article row.
 ///
 /// A non-NULL `error_message` makes `articleManager.open()` skip the run: a
@@ -6490,6 +6525,63 @@ mod tests {
             domain.summary.as_deref(),
             Some("A site about cats."),
             "upsert must preserve the stored summary"
+        );
+    }
+
+    #[test]
+    fn profile_summary_row_prefers_domain_and_misses_are_none() {
+        let conn = build_in_memory_db();
+        insert_domain_row(&conn, "dup.example");
+        insert_profile_row(&conn, "dup.example", "youtube.com");
+        insert_profile_row(&conn, "@channel", "youtube.com");
+
+        // An id present in both tables reports the domain row (domain-first,
+        // like the update path), even when both carry distinct summaries.
+        conn.execute(
+            "UPDATE web_domains SET summary = 'domain wins' WHERE id = 'dup.example'",
+            [],
+        )
+        .expect("set domain summary");
+        conn.execute(
+            "UPDATE web_profiles SET summary = 'profile loses' WHERE id = 'dup.example'",
+            [],
+        )
+        .expect("set profile summary");
+        assert_eq!(
+            profile_summary_row(&conn, "dup.example")
+                .expect("dup summary")
+                .as_deref(),
+            Some("domain wins")
+        );
+
+        // A domain row without a summary still wins: NULL, never a fall-through
+        // to the profile row.
+        conn.execute(
+            "UPDATE web_domains SET summary = NULL WHERE id = 'dup.example'",
+            [],
+        )
+        .expect("clear domain summary");
+        assert_eq!(
+            profile_summary_row(&conn, "dup.example").expect("dup summary"),
+            None,
+            "NULL domain summary must not fall through to the profile row"
+        );
+
+        // Channel branch reads the profile table.
+        assert!(profile_summary_row(&conn, "@channel").expect("channel summary").is_none());
+        update_profile_summary_row(&conn, "@channel", Some("Covers science.".into()))
+            .expect("write channel summary");
+        assert_eq!(
+            profile_summary_row(&conn, "@channel")
+                .expect("channel summary")
+                .as_deref(),
+            Some("Covers science.")
+        );
+
+        // Unknown id reads as None (the caller memoizes the miss).
+        assert_eq!(
+            profile_summary_row(&conn, "missing.example").expect("missing summary"),
+            None
         );
     }
 

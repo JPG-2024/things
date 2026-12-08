@@ -317,13 +317,8 @@ async function resolveMediaSrc<T extends object, K extends string>(
 ): Promise<T & { [P in K]?: string | null }> {
 	const raw = (item as Record<string, unknown>)[field];
 
-	// Any already-resolved src (URL, dev `/@fs/...` path) is used as-is.
-	if (
-		typeof raw === 'string' &&
-		raw.length > 0 &&
-		!raw.includes('://') &&
-		!isResolvedMediaSrc(raw)
-	) {
+	// Any already-resolved src (asset URL, remote URL, dev `/@fs/...` path) is used as-is.
+	if (typeof raw === 'string' && raw.length > 0 && !isResolvedMediaSrc(raw)) {
 		const resolved = await getMediaSrc(raw);
 		return { ...item, [srcField]: resolved } as T & { [P in K]?: string | null };
 	}
@@ -571,11 +566,47 @@ export async function getProfiles(options?: ProfilesOptions): Promise<ArticlePro
 	return fetchProfiles();
 }
 
+/**
+ * Profile summary by id, memoized per session (hover-triggered, see
+ * `ProfileThumb`). Follows the `getArticleThumbnailByUrl` pattern: the in-flight
+ * promise is cached so rapid re-hovers share one fetch, and misses (unknown id
+ * or profile without a summary) resolve to `null` and are memoized too, so the
+ * DB is hit at most once per profile per cache generation.
+ */
+const _profileSummaryById = new Map<string, Promise<string | null>>();
+
+/**
+ * Reads a profile's generated summary on demand. Card-list caches already carry
+ * it, so a warm cache answers without IPC.
+ */
+export async function getProfileSummary(profileId: string): Promise<string | null> {
+	const caches: (ArticleProfile[] | null)[] = [_cachedProfiles, ..._cachedProfilesByKind.values()];
+	for (const cached of caches) {
+		const hit = cached?.find((profile) => profile.id === profileId);
+		if (hit) {
+			return hit.summary ?? null;
+		}
+	}
+
+	let promise = _profileSummaryById.get(profileId);
+	if (!promise) {
+		promise = invoke<string | null>('get_profile_summary', { id: profileId }).catch((error) => {
+			// A missing tooltip is a benign degradation: fail to `null` (memoized)
+			// instead of rejecting into the hover handler.
+			console.error(`Error querying profile summary (id='${profileId}'):`, error);
+			return null;
+		});
+		_profileSummaryById.set(profileId, promise);
+	}
+	return promise;
+}
+
 export function invalidateProfilesCache(): void {
 	_cachedProfiles = null;
 	_pendingProfilesPromise = null;
 	_cachedProfilesByKind.clear();
 	_pendingProfilesByKind.clear();
+	_profileSummaryById.clear();
 }
 
 export async function getProfile(profileId: string): Promise<ArticleProfile | null> {

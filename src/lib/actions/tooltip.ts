@@ -147,13 +147,19 @@ export function hideTooltip(): void {
 export function tooltip(node: HTMLElement, options: TooltipOptions = {}) {
 	let resolved = resolve(options);
 	let hovered = false;
-	let listening = false;
+
+	// `hovered` tracks the pointer even without content: a host whose content
+	// arrives late (e.g. a lazily fetched profile summary) must pop the tooltip
+	// on the *first* hover, when `update()` lands while still inside the node.
+	function maybeShow(): void {
+		if (!hovered || !hasContent(resolved)) return;
+		if (!resolved.ignoreMenuCtx && node.closest(POPUP_OPEN_SELECTOR)) return;
+		show(node, resolved);
+	}
 
 	function handleEnter(): void {
-		if (!hasContent(resolved)) return;
-		if (!resolved.ignoreMenuCtx && node.closest(POPUP_OPEN_SELECTOR)) return;
 		hovered = true;
-		show(node, resolved);
+		maybeShow();
 	}
 
 	function handleLeave(): void {
@@ -162,44 +168,110 @@ export function tooltip(node: HTMLElement, options: TooltipOptions = {}) {
 		hide(node);
 	}
 
-	// Hosts without content (a thumbnail with no title yet) attach nothing at
-	// all; the listeners appear the moment the content does.
-	function attach(): void {
-		if (listening) return;
-		listening = true;
-		node.addEventListener('mouseenter', handleEnter);
-		node.addEventListener('mouseleave', handleLeave);
-	}
-
-	function detach(): void {
-		if (!listening) return;
-		listening = false;
-		node.removeEventListener('mouseenter', handleEnter);
-		node.removeEventListener('mouseleave', handleLeave);
-	}
-
-	if (hasContent(resolved)) attach();
+	node.addEventListener('mouseenter', handleEnter);
+	node.addEventListener('mouseleave', handleLeave);
 
 	return {
 		update(next: TooltipOptions = {}) {
 			resolved = resolve(next);
 			if (!hasContent(resolved)) {
-				if (hovered) {
-					hovered = false;
-					hide(node);
-				}
-				detach();
+				hide(node);
 				return;
 			}
-			attach();
-			if (hovered) show(node, resolved);
+			maybeShow();
 		},
 		destroy() {
-			detach();
+			node.removeEventListener('mouseenter', handleEnter);
+			node.removeEventListener('mouseleave', handleLeave);
 			if (hovered) {
 				hovered = false;
 				hide(node);
 			}
+		}
+	};
+}
+
+export interface DeferredTooltipOptions extends TooltipOptions {
+	/** Fetches the deferred content; runs at most once per hover episode. */
+	load?: (() => Promise<string | null>) | null;
+	/** Identity of the deferred data: changing it drops the cached result. */
+	key?: unknown;
+}
+
+/**
+ * Tooltip whose `content` may arrive after the first hover: while `load` is
+ * pending (or absent) the base options render as-is; once it resolves, the
+ * tooltip re-renders with the loaded text as `content` and the original label
+ * promoted to `title` (summary variant). The wrapper never blocks the pointer:
+ * the base `tooltip` action re-shows via its `update()` while still hovered.
+ */
+export function deferredTooltip(node: HTMLElement, options: DeferredTooltipOptions = {}) {
+	// Picks the `TooltipOptions` fields out of the deferred input (drop `load`/`key`).
+	function toBase(opts: DeferredTooltipOptions): TooltipOptions {
+		return {
+			content: opts.content,
+			title: opts.title,
+			position: opts.position,
+			ignoreMenuCtx: opts.ignoreMenuCtx,
+			variant: opts.variant
+		};
+	}
+
+	function project(opts: DeferredTooltipOptions): TooltipOptions {
+		const base = toBase(opts);
+		if (result === null) return base;
+		return {
+			...base,
+			title: base.title ?? base.content ?? '',
+			content: result,
+			variant: base.variant ?? 'summary'
+		};
+	}
+
+	let current = options;
+	let result: string | null = null;
+	let requested = false;
+	let lastKey = options.key;
+	// Discards a `load()` that resolves after the key changed under it.
+	let epoch = 0;
+
+	const tip = tooltip(node, project(options));
+
+	function handleEnter(): void {
+		if (!current.load || requested) return;
+		requested = true;
+		const requestEpoch = epoch;
+		current.load().then((loaded) => {
+			if (requestEpoch !== epoch) return;
+			result = loaded;
+			tip.update(project(current));
+		});
+	}
+
+	// A leave ends the episode: the next hover may refetch (the summary can be
+	// generated while the pointer is away; the store memo decides the cost).
+	function handleLeave(): void {
+		requested = false;
+	}
+
+	node.addEventListener('mouseenter', handleEnter);
+	node.addEventListener('mouseleave', handleLeave);
+
+	return {
+		update(next: DeferredTooltipOptions = {}) {
+			if (next.key !== lastKey) {
+				lastKey = next.key;
+				result = null;
+				requested = false;
+				epoch += 1;
+			}
+			current = next;
+			tip.update(project(next));
+		},
+		destroy() {
+			node.removeEventListener('mouseenter', handleEnter);
+			node.removeEventListener('mouseleave', handleLeave);
+			tip.destroy();
 		}
 	};
 }
