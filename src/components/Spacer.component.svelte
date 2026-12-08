@@ -13,6 +13,8 @@
 		opened?: boolean;
 		forcedClosed?: boolean;
 		showOnlyContent?: boolean;
+		/** Rendered in place of `children` while the accordion is closed. */
+		collapsedSlot?: Snippet;
 		children?: Snippet;
 	};
 
@@ -25,6 +27,7 @@
 		opened = $bindable(),
 		forcedClosed = false,
 		showOnlyContent = false,
+		collapsedSlot,
 		children
 	}: Props = $props();
 
@@ -79,6 +82,10 @@
 			<div class="spacer-content" transition:slide={{ axis: 'y', duration: 100 }}>
 				{@render children?.()}
 			</div>
+		{:else if collapsedSlot}
+			<div class="spacer-content spacer-collapsed" transition:slide={{ axis: 'y', duration: 100 }}>
+				{@render collapsedSlot()}
+			</div>
 		{/if}
 	</div>
 {:else if title}
@@ -111,6 +118,10 @@
 		{#if effectiveOpen}
 			<div class="spacer-content" transition:slide={{ axis: 'y', duration: 100 }}>
 				{@render children?.()}
+			</div>
+		{:else if collapsedSlot}
+			<div class="spacer-content spacer-collapsed" transition:slide={{ axis: 'y', duration: 100 }}>
+				{@render collapsedSlot()}
 			</div>
 		{/if}
 	</div>
@@ -175,6 +186,10 @@
 
 	.spacer-content {
 		width: 100%;
-		padding: 1rem 0;
+		padding: 2rem 0;
+	}
+
+	.spacer-collapsed {
+		padding: 0.5rem 0;
 	}
 </style>

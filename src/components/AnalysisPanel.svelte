@@ -57,13 +57,21 @@
 	const progress = $derived(article.progress);
 
 	/**
-	 * The accordion opens when an analysis starts and closes when it ends, so
-	 * the windows stream in visibly and then get out of the way. Only the run
-	 * drives it: a manual toggle afterwards is never fought, because the
-	 * effect reacts to `isRunning`, never to `windowsOpen`.
+	 * Stored windows start collapsed: the title list is enough when the
+	 * article was not processed now. A run opens the panel so its windows
+	 * stream in visibly, then closes it when the run succeeds. Neither effect
+	 * reads `windowsOpen`, so a manual toggle is never fought mid-article.
 	 */
 	let windowsOpen = $state(false);
 	let runActive = false;
+	let shownUrl = '';
+
+	$effect(() => {
+		if (article.url === shownUrl) return;
+		shownUrl = article.url;
+		runActive = false;
+		windowsOpen = false;
+	});
 
 	$effect(() => {
 		if (isRunning) {
@@ -170,6 +178,14 @@
 	}
 </script>
 
+{#snippet CollapsedWindows()}
+	<ol class="chunk-title-list">
+		{#each visibleWindows as window (window.index)}
+			<li>{window.data.title ?? `Window ${window.index + 1}`}</li>
+		{/each}
+	</ol>
+{/snippet}
+
 <div class="analysis-shell">
 	<!-- Always rendered, so both the analysis type and the prompts are
 		 configurable even before the first run. -->
@@ -220,7 +236,7 @@
 			 differ). Kept off `.analysis-shell` so the fixed backdrop of the
 			 raw-text modal is not trapped by the containment. -->
 			<div class="windows-container">
-				<Spacer title="Windows" defaultOpen>
+				<Spacer title="Windows" bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
 					<div class="chunks-grid" bind:this={gridEl}>
 						<!-- 						{#if isRunning && visibleWindows.length === 0}
 							<div class="chunk-pending">waiting for the first window…</div>
@@ -355,6 +371,25 @@
 		font-style: italic;
 	}
 
+	.chunk-title-list {
+		margin: 0;
+		padding: 1.25rem 0;
+		padding-left: 1rem;
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+		font-size: 0.8rem;
+		font-family: var(--font-secondary);
+	}
+
+	.chunk-title-list li {
+		list-style-type: square;
+	}
+
+	.chunk-title-list li::marker {
+		color: var(--bg-color);
+	}
+
 	.chunk-heading {
 		display: flex;
 		gap: 0.6rem;
@@ -378,7 +413,6 @@
 	}
 
 	.final-section {
-		padding: 2rem 0;
 	}
 
 	.raw-text-modal-container {
