@@ -4,9 +4,12 @@ pub use crate::youtube::{get_youtube_transcript_timed, get_youtube_transcript_ti
 mod browser;
 pub use crate::browser::BrowserState;
 
+mod browser_session;
+pub use crate::browser_session::{web_login, web_session_status};
+
 mod youtube_scrape;
 pub use crate::youtube_scrape::{
-    get_youtube_video_owner, scrape_youtube_profile, set_youtube_browser_path,
+    get_youtube_video_owner, scrape_youtube_feed, scrape_youtube_profile, set_youtube_browser_path,
     youtube_browser_status,
 };
 
@@ -216,6 +219,15 @@ pub fn run() {
                 eprintln!("logging init failed: {error}");
             }
             db_manager::migrate_legacy_layout(app.handle())?;
+            // App-wide Chromium profile: a signed-in session for the scrapers.
+            // Non-fatal: scraping still works logged out; only authenticated
+            // destinations degrade.
+            let browser_state = app.state::<BrowserState>();
+            if let Err(error) = db_manager::browser_profile_dir(app.handle())
+                .and_then(|dir| browser_state.set_profile_dir(Some(dir.display().to_string())))
+            {
+                log::error!(target: "ui", "browser profile dir failed: {error}");
+            }
             // Serves the YouTube player wrapper for the floating player; the
             // webview origin is a custom protocol in prod, which YouTube's
             // embed refuses (see embed_server.rs). Must not fail startup:
@@ -275,9 +287,12 @@ pub fn run() {
             get_youtube_transcript_timed,
             get_youtube_transcript_timed_text,
             scrape_youtube_profile,
+            scrape_youtube_feed,
             get_youtube_video_owner,
             youtube_browser_status,
             set_youtube_browser_path,
+            web_login,
+            web_session_status,
             extract_web_article,
             youtube_embed_url,
             download_and_save_image,

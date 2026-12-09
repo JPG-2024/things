@@ -329,11 +329,24 @@ Use a reactive options function (getter) when the hotkey should only fire under 
   the old Node scraper used). There is no sidecar and no HTTP scraping service:
   YouTube calls `scrape_youtube_profile` / `get_youtube_video_owner` and web
   articles call `extract_web_article`, all with `invoke`.
-- `rustwright` is pinned (`=0.3.0`) because the crate is alpha.
+- `rustwright` is pinned (`=0.3.1`) because the crate is alpha.
 - `browser.rs` owns the single Chromium: one per process, launched lazily and
   shared by both scrapers. Every command runs the synchronous crate API inside
   `spawn_blocking`. A channel scroll can take ~75 s, so never call it inline on
   the async runtime. The browser is closed on `RunEvent::Exit`.
+- Chromium launches on an app-wide profile
+  (`app_data_dir()/browser_profile`, `0700`, outside `workspaces/` so it never
+  reaches a workspace ZIP). `browser_session.rs` owns the site registry
+  (`LOGIN_SITES`): `web_login(site_id)` opens a visible window on the shared
+  slot and closes it when the site's DOM probe passes, `web_session_status`
+  checks on demand from Settings → Scraping. `browser_headful` is the only path
+  that replaces the browser on that profile; `browser()` refuses to launch
+  while a login is open. Our code never reads the cookie DB: sign-in state is a
+  DOM probe.
+- `scrape_youtube_feed` (`history | liked | watch_later`) needs that session and
+  reuses the channel scroll machinery. Feed rows carry `&list=`/`&index=`, so
+  collection canonicalizes each URL to `watch?v=<id>` before counting, or the
+  scroll budget would be spent on fake uniques.
 - Chromium is a runtime dependency (discovered from the system, override with
   Settings → Scraping → Chromium path, exposed as `set_youtube_browser_path`).
   `youtube_browser_status` feeds the "Chromium (scrapers)" health dot.
@@ -345,6 +358,8 @@ Use a reactive options function (getter) when the hotkey should only fire under 
   and the page the browser landed on afterwards.
 - Network checks are `#[ignore]`d so the suite stays offline:
   `cargo test --manifest-path src-tauri/Cargo.toml --lib live_ -- --ignored`.
+  The feed checks additionally need the signed-in profile:
+  `THINGS_BROWSER_PROFILE=~/.local/share/com.juangargiulo.things/browser_profile`.
   The article A/B harness against the old Node scraper reads
   `/tmp/opencode/ab-urls.txt` and writes markdown to `/tmp/opencode/ab-rust`.
 

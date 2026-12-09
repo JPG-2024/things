@@ -16,8 +16,14 @@
 	import ToggleField from '@/components/inputs/fields/ToggleField.component.svelte';
 	import { viewState } from '../../stores/viewStore.svelte';
 	import { scrapStore } from '@/stores/scrapStore.svelte';
+	import { loadingStore } from '@/stores/loadingStore.svelte';
 	import { ttsState } from '@/stores/ttsStore.svelte';
 	import { errorStore } from '@/stores/errorStore.svelte';
+	import {
+		BROWSER_SESSION_SITES,
+		getBrowserSessionStatus,
+		loginBrowserSession
+	} from '@/lib/utils/browserSessions';
 	import {
 		CARD_COLUMN_MAX,
 		CARD_COLUMN_MIN,
@@ -78,6 +84,91 @@
 	let opencodeModels = $state<string[]>([]);
 	let opencodeModelsError = $state<string | null>(null);
 	let loadingOpencodeModels = $state(false);
+
+	/** `unavailable` = no Chromium binary, so no probe can run. */
+	type BrowserSessionStatus = 'checking' | 'signed-in' | 'signed-out' | 'unavailable';
+	let browserSessionStatuses = $state<Record<string, BrowserSessionStatus>>({});
+	let loggingInSite = $state<string | null>(null);
+
+	/** The article runner and the scrapes share the one Chromium. */
+	const browserBusy = $derived(
+		loadingStore.backendEntries.some(
+			(entry) => entry.module === 'capture' || entry.module === 'runner'
+		)
+	);
+
+	function setBrowserSessionStatus(siteId: string, status: BrowserSessionStatus) {
+		browserSessionStatuses = { ...browserSessionStatuses, [siteId]: status };
+	}
+
+	function browserSessionLabel(status: BrowserSessionStatus | undefined): string {
+		switch (status) {
+			case 'signed-in':
+				return 'Signed in';
+			case 'signed-out':
+				return 'No session';
+			case 'unavailable':
+				return 'Chromium unavailable';
+			case 'checking':
+				return 'Checking…';
+			default:
+				return 'Not checked';
+		}
+	}
+
+	async function checkBrowserSession(siteId: string) {
+		setBrowserSessionStatus(siteId, 'checking');
+		try {
+			const signedIn = await getBrowserSessionStatus(siteId);
+			setBrowserSessionStatus(siteId, signedIn ? 'signed-in' : 'signed-out');
+		} catch (error) {
+			setBrowserSessionStatus(siteId, 'unavailable');
+			errorStore.report(error, {
+				feature: 'capture',
+				userMessage: 'Could not check the browser session',
+				level: 'warn'
+			});
+		}
+	}
+
+	/** On demand: opening the section, never a poller (no Chromium just to idle). */
+	function refreshBrowserSessions() {
+		for (const site of BROWSER_SESSION_SITES) {
+			if (!viewState.scrapBrowserUp) {
+				setBrowserSessionStatus(site.id, 'unavailable');
+				continue;
+			}
+			void checkBrowserSession(site.id);
+		}
+	}
+
+	async function handleBrowserLogin(siteId: string) {
+		if (loggingInSite) return;
+		const site = BROWSER_SESSION_SITES.find((entry) => entry.id === siteId);
+		const label = site?.name ?? siteId;
+		loggingInSite = siteId;
+		loadingStore.start(`session:${siteId}`, {
+			source: 'backend',
+			module: 'capture',
+			label,
+			message: 'waiting for sign-in…'
+		});
+		try {
+			await loginBrowserSession(siteId);
+			loadingStore.finish(`session:${siteId}`);
+			await checkBrowserSession(siteId);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			loadingStore.fail(`session:${siteId}`, message);
+			errorStore.report(error, {
+				feature: 'capture',
+				userMessage: `Could not sign in to ${label}`,
+				level: 'warn'
+			});
+		} finally {
+			loggingInSite = null;
+		}
+	}
 
 	function toOptions(entries: LlamaModelEntry[]) {
 		return entries.map((model) => ({ label: model.name, value: model.name }));
@@ -285,6 +376,7 @@
 			if (key) opencodeApiKey = key;
 		});
 		void refreshOpencodeModels();
+		refreshBrowserSessions();
 	});
 
 	async function handleRebuildCategoryIndex() {
@@ -950,6 +1042,37 @@
 				tooltip="Binary used by the embedded scrapers (YouTube channels and web articles). Leave empty to auto-detect Chromium/Chrome from the system."
 				bind:value={scrapStore.chromiumPath}
 			/>
+			<div class="services-block">
+				<span class="services-title">Browser sessions</span>
+				<p class="helper-text">
+					Sign in once in the visible window; the shared profile keeps the session for the scrapers
+					(history, liked videos, watch later, private pages).
+				</p>
+				{#each BROWSER_SESSION_SITES as site (site.id)}
+					{@const status = browserSessionStatuses[site.id]}
+					<div class="service-row">
+						<div class="service-main">
+							<span class="service-label">{site.name}</span>
+							<span
+								class="session-status"
+								class:ok={status === 'signed-in'}
+								class:warn={status === 'checking'}
+							>
+								{browserSessionLabel(status)}
+							</span>
+						</div>
+						<Button
+							onClick={() => handleBrowserLogin(site.id)}
+							disabled={loggingInSite !== null ||
+								browserBusy ||
+								status === 'checking' ||
+								!viewState.scrapBrowserUp}
+						>
+							{loggingInSite === site.id ? 'Waiting…' : 'Log in'}
+						</Button>
+					</div>
+				{/each}
+			</div>
 		</div>
 	</Spacer>
 	{#if import.meta.env.DEV}
@@ -1171,6 +1294,19 @@
 		padding: 0.5rem;
 		border-radius: 0.375rem;
 		word-break: break-word;
+	}
+
+	.session-status {
+		font-size: 0.75rem;
+		color: rgba(255, 255, 255, 0.5);
+	}
+
+	.session-status.ok {
+		color: rgb(140, 220, 160);
+	}
+
+	.session-status.warn {
+		color: rgb(255, 200, 100);
 	}
 
 	.auth-status.success {

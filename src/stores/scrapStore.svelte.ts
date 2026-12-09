@@ -26,6 +26,14 @@ export interface YouTubeVideo {
 	title: string;
 }
 
+/** Payload of `scrape_youtube_feed` (authenticated feeds). */
+export interface ScrapedFeed {
+	/** `history | liked | watch_later` */
+	feed: string;
+	videos: YouTubeVideo[];
+	scroll: { limit: number; rounds: number; reason: string };
+}
+
 export interface YoutubeProfile {
 	id: string;
 	profilePath: string;

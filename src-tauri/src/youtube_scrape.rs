@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 use rustwright::{ActionOptions, GotoOptions, Page};
 use serde::{Deserialize, Serialize};
 
-use crate::browser::{navigate, open_page, BrowserState};
+use crate::browser::{
+    navigate, open_page, wait_for_selector, BrowserState, POLL_INTERVAL, SELECTOR_TIMEOUT,
+};
 
 const DOMAIN: &str = "youtube.com";
 
@@ -37,12 +39,8 @@ const SCROLL_DELAY: Duration = Duration::from_millis(1500);
 const QUIET_DELAY: Duration = Duration::from_millis(600);
 /// Consecutive quiet rounds before concluding the channel ended.
 const STABLE_ROUNDS: u32 = 2;
-/// Selector budget for the main content shell and the owner anchor.
-const SELECTOR_TIMEOUT: Duration = Duration::from_secs(15);
 /// The channel header renders later than the shell and may not exist at all.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(5);
-/// Polling interval of the selector wait.
-const POLL_INTERVAL: Duration = Duration::from_millis(150);
 
 /// One video listed on a channel page.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -74,6 +72,15 @@ pub struct ScrapedProfile {
     pub scroll: ScrollInfo,
 }
 
+/// An authenticated feed page (`history`, liked, watch later).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ScrapedFeed {
+    /// `history | liked | watch_later`
+    pub feed: String,
+    pub videos: Vec<ScrapedVideo>,
+    pub scroll: ScrollInfo,
+}
+
 /// Owner of a video: the channel handle without the leading `@`.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct VideoOwner {
@@ -86,36 +93,6 @@ struct ProfilePath {
     /// `@`, `channel/`, `c/` or `user/`.
     prefix: String,
     id: String,
-}
-
-/// Waits for `selector` by polling the DOM. `rustwright` has no
-/// `waitForSelector`, and a Rust-side loop keeps the timeout semantics of the
-/// original service (a fixed budget, polled every [`POLL_INTERVAL`]).
-fn wait_for_selector(page: &Page, selector: &str, timeout: Duration) -> Result<(), String> {
-    let probe = format!(
-        "(() => document.querySelector({}) !== null)()",
-        serde_json::to_string(selector).map_err(|error| error.to_string())?
-    );
-    let deadline = Instant::now() + timeout;
-
-    loop {
-        let found = page
-            .evaluate(&probe, None, ActionOptions::default())
-            .map_err(|error| format!("Selector probe for \"{selector}\" failed: {error}"))?;
-
-        if found.as_bool().unwrap_or(false) {
-            return Ok(());
-        }
-
-        if Instant::now() >= deadline {
-            return Err(format!(
-                "Timeout {}ms exceeded waiting for \"{selector}\"",
-                timeout.as_millis()
-            ));
-        }
-
-        std::thread::sleep(POLL_INTERVAL);
-    }
 }
 
 /// Video anchors of the channel page. Embedded verbatim from the scraper
@@ -140,6 +117,19 @@ const SCROLL_TO_BOTTOM_JS: &str =
 /// Keep the selector in sync with [`COLLECT_VIDEOS_JS`].
 const COUNT_VIDEOS_JS: &str =
     "(() => document.querySelectorAll(\"#content a[href*='/watch?v=']\").length)()";
+
+/// YouTube shows a sign-in prompt instead of feed rows when the profile has
+/// no session. Only the DOM is inspected: never the profile or its cookies.
+/// The topbar's sign-in control points at `ServiceLogin` in today's UI;
+/// `#sign-in-button`/`SignIn` cover older renderers.
+const SIGN_IN_PROMPT_JS: &str = r##"(() => document.querySelector('#sign-in-button, a[href*="accounts.google.com/ServiceLogin"], a[href*="accounts.google.com/SignIn"]') !== null)()"##;
+
+/// Budget for the topbar/empty-state prompt: the masthead renders after the
+/// shell, so a single read right after `#content` would miss it.
+const SIGN_IN_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+const NO_SESSION_ERROR: &str =
+    "No YouTube session — log in from Settings → Scraping → Browser sessions.";
 
 /// The avatar, not the banner: the banner is optional and shifts image order.
 const PROFILE_IMAGE_JS: &str = r##"(() => {
@@ -184,6 +174,37 @@ fn collect_videos(page: &Page) -> Result<Vec<ScrapedVideo>, String> {
         .map_err(|error| format!("Video collection failed: {error}"))?;
 
     serde_json::from_value(value).map_err(|error| format!("Unexpected video list shape: {error}"))
+}
+
+/// Playlist and history rows link with `&list=…&index=…`; the canonical watch
+/// URL is what dedupe and the unique counter must compare, so feed collection
+/// rewrites every URL before counting or scrolling.
+fn watch_id(url: &str) -> Option<&str> {
+    let query = url.split_once('?')?.1;
+    let query = query.split('#').next().unwrap_or(query);
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("v="))
+        .filter(|value| !value.is_empty())
+}
+
+fn feed_video(video: ScrapedVideo) -> ScrapedVideo {
+    match watch_id(&video.url) {
+        Some(id) => ScrapedVideo {
+            url: format!("https://www.youtube.com/watch?v={id}"),
+            ..video
+        },
+        None => video,
+    }
+}
+
+fn collect_page_videos(page: &Page, canonical: bool) -> Result<Vec<ScrapedVideo>, String> {
+    let videos = collect_videos(page)?;
+    Ok(if canonical {
+        videos.into_iter().map(feed_video).collect()
+    } else {
+        videos
+    })
 }
 
 fn page_header_text(page: &Page) -> Result<Vec<String>, String> {
@@ -263,6 +284,7 @@ fn scroll_profile(
     page: &Page,
     videos: &mut Vec<ScrapedVideo>,
     limit: u32,
+    canonical: bool,
 ) -> Result<ScrollInfo, String> {
     let round_budget = max_rounds(limit);
     let mut rounds = 0;
@@ -275,7 +297,7 @@ fn scroll_profile(
             .map_err(|error| format!("Scroll failed: {error}"))?;
         let _ = wait_for_video_growth(page, before, wait_budget(stable))?;
 
-        videos.extend(collect_videos(page)?);
+        videos.extend(collect_page_videos(page, canonical)?);
         rounds += 1;
 
         let next = unique_count(videos);
@@ -391,7 +413,7 @@ fn scrape_profile_sync(
 
         let mut videos = collect_videos(&page)?;
         let scroll_info = if scroll {
-            scroll_profile(&page, &mut videos, limit)?
+            scroll_profile(&page, &mut videos, limit, false)?
         } else {
             ScrollInfo {
                 limit,
@@ -406,6 +428,102 @@ fn scrape_profile_sync(
             videos: dedupe(videos),
             profile_image,
             page_header_text,
+            scroll: scroll_info,
+        })
+    })();
+
+    let _ = page.close(Default::default());
+    result
+}
+
+/// Feed page URL for the supported authenticated destinations.
+fn feed_url(feed: &str) -> Result<String, String> {
+    Ok(match feed {
+        "history" => format!("https://{DOMAIN}/feed/history"),
+        "liked" => format!("https://{DOMAIN}/playlist?list=LL"),
+        "watch_later" => format!("https://{DOMAIN}/playlist?list=WL"),
+        other => return Err(format!("Unknown YouTube feed \"{other}\"")),
+    })
+}
+
+fn sign_in_prompt_visible(page: &Page) -> Result<bool, String> {
+    let value = page
+        .evaluate(SIGN_IN_PROMPT_JS, None, ActionOptions::default())
+        .map_err(|error| format!("Sign-in prompt probe failed: {error}"))?;
+
+    Ok(value.as_bool().unwrap_or(false))
+}
+
+fn wait_for_sign_in_prompt(page: &Page, timeout: Duration) -> Result<bool, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if sign_in_prompt_visible(page)? {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+/// A consent interstitial (`consent.youtube.com`) or a login hand-off lands
+/// outside the feed; an empty page there is "not signed in", not "empty feed".
+fn on_youtube(url: &str) -> bool {
+    [
+        "://www.youtube.com/",
+        "://youtube.com/",
+        "://m.youtube.com/",
+    ]
+    .iter()
+    .any(|host| url.contains(host))
+}
+
+fn feed_sync(
+    state: &BrowserState,
+    feed: &str,
+    scroll: bool,
+    limit: u32,
+) -> Result<ScrapedFeed, String> {
+    let url = feed_url(feed)?;
+    let browser = state.browser()?;
+    let page = open_page(&browser)?;
+
+    let result = (|| -> Result<ScrapedFeed, String> {
+        navigate(
+            &page,
+            &url,
+            GotoOptions::default().wait_until("domcontentloaded"),
+        )
+        .map_err(|error| error.message)?;
+        wait_for_selector(&page, "#content", SELECTOR_TIMEOUT)?;
+
+        let mut videos = collect_page_videos(&page, true)?;
+
+        // An empty signed-out feed renders a sign-in prompt instead of rows;
+        // a consent hand-off lands outside YouTube entirely. An account with
+        // a genuinely empty list stays an empty success.
+        if videos.is_empty() {
+            let url = page.url();
+            let outside = !url.is_empty() && !on_youtube(&url);
+            if outside || wait_for_sign_in_prompt(&page, SIGN_IN_PROBE_TIMEOUT)? {
+                return Err(NO_SESSION_ERROR.to_string());
+            }
+        }
+
+        let scroll_info = if scroll {
+            scroll_profile(&page, &mut videos, limit, true)?
+        } else {
+            ScrollInfo {
+                limit,
+                rounds: 0,
+                reason: "disabled".to_string(),
+            }
+        };
+
+        Ok(ScrapedFeed {
+            feed: feed.to_string(),
+            videos: dedupe(videos),
             scroll: scroll_info,
         })
     })();
@@ -469,6 +587,26 @@ pub async fn scrape_youtube_profile(
     })
     .await
     .map_err(|error| format!("Scrape task failed: {error}"))?
+}
+
+/// Scrapes an authenticated feed (`history | liked | watch_later`).
+///
+/// Requires a signed-in profile (Settings → Scraping → Browser sessions):
+/// without a session YouTube renders a sign-in prompt and the command fails
+/// with an actionable error.
+#[tauri::command]
+pub async fn scrape_youtube_feed(
+    state: tauri::State<'_, BrowserState>,
+    feed: String,
+    scroll: bool,
+    limit: Option<u32>,
+) -> Result<ScrapedFeed, String> {
+    let limit = normalize_limit(limit)?;
+    let state = state.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || feed_sync(&state, &feed, scroll, limit))
+        .await
+        .map_err(|error| format!("Feed scrape task failed: {error}"))?
 }
 
 /// Resolves the owner (`@handle`) of a video id.
@@ -561,6 +699,66 @@ mod tests {
         assert_eq!(normalize_limit(Some(MAX_LIMIT)).unwrap(), MAX_LIMIT);
         assert!(normalize_limit(Some(0)).is_err());
         assert!(normalize_limit(Some(MAX_LIMIT + 1)).is_err());
+    }
+
+    #[test]
+    fn feed_url_maps_the_three_authenticated_destinations() {
+        assert_eq!(
+            feed_url("history").unwrap(),
+            "https://youtube.com/feed/history"
+        );
+        assert_eq!(
+            feed_url("liked").unwrap(),
+            "https://youtube.com/playlist?list=LL"
+        );
+        assert_eq!(
+            feed_url("watch_later").unwrap(),
+            "https://youtube.com/playlist?list=WL"
+        );
+        assert!(feed_url("subscriptions").is_err());
+    }
+
+    #[test]
+    fn on_youtube_accepts_feed_hosts_and_rejects_offsite_landings() {
+        assert!(on_youtube("https://www.youtube.com/feed/history"));
+        assert!(on_youtube("https://youtube.com/playlist?list=LL"));
+        assert!(on_youtube("https://m.youtube.com/feed/history"));
+        assert!(!on_youtube("https://consent.youtube.com/m?continue=x"));
+        assert!(!on_youtube(""));
+    }
+
+    #[test]
+    fn watch_id_reads_the_video_param() {
+        assert_eq!(
+            watch_id("https://www.youtube.com/watch?v=abc123"),
+            Some("abc123")
+        );
+        assert_eq!(
+            watch_id("https://www.youtube.com/watch?v=abc123&list=LL&index=4"),
+            Some("abc123")
+        );
+        assert_eq!(
+            watch_id("https://www.youtube.com/watch?list=LL&v=abc123#t=10"),
+            Some("abc123")
+        );
+        assert_eq!(watch_id("https://www.youtube.com/playlist?list=LL"), None);
+        assert_eq!(watch_id("https://www.youtube.com/watch?v="), None);
+        assert_eq!(watch_id("https://www.youtube.com/@syntaxfm"), None);
+    }
+
+    #[test]
+    fn feed_video_rewrites_playlist_rows_to_the_canonical_url() {
+        assert_eq!(
+            feed_video(video(
+                "https://www.youtube.com/watch?v=abc123&list=LL&index=4",
+                "A"
+            )),
+            video("https://www.youtube.com/watch?v=abc123", "A")
+        );
+        assert_eq!(
+            feed_video(video("https://www.youtube.com/@syntaxfm", "Not a video")),
+            video("https://www.youtube.com/@syntaxfm", "Not a video")
+        );
     }
 
     #[test]
@@ -670,5 +868,43 @@ mod tests {
         state.close_browser();
 
         assert!(owner.profile.starts_with('@'), "got {:?}", owner.profile);
+    }
+
+    // Authenticated feeds: these need the app profile to hold a live YouTube
+    // session (Settings → Scraping → Browser sessions → Log in). Point
+    // `THINGS_BROWSER_PROFILE` at `app_data_dir()/browser_profile` so the test
+    // launches on the same profile the app signed in.
+    fn live_feed(feed: &str) -> ScrapedFeed {
+        let profile = std::env::var("THINGS_BROWSER_PROFILE")
+            .expect("set THINGS_BROWSER_PROFILE to app_data_dir()/browser_profile");
+        let state = BrowserState::default();
+        state
+            .set_profile_dir(Some(profile))
+            .expect("profile dir setup");
+        let scraped = feed_sync(&state, feed, false, 30).expect("feed scrape failed");
+        state.close_browser();
+        scraped
+    }
+
+    #[test]
+    #[ignore = "needs a logged-in Chromium profile and network"]
+    fn live_feed_history_returns_videos() {
+        let feed = live_feed("history");
+        assert!(!feed.videos.is_empty(), "no videos were collected");
+        assert!(feed.videos.iter().all(|video| !video.title.is_empty()));
+    }
+
+    #[test]
+    #[ignore = "needs a logged-in Chromium profile and network"]
+    fn live_feed_liked_returns_videos() {
+        let feed = live_feed("liked");
+        assert!(!feed.videos.is_empty(), "no videos were collected");
+    }
+
+    #[test]
+    #[ignore = "needs a logged-in Chromium profile and network"]
+    fn live_feed_watch_later_returns_videos() {
+        let feed = live_feed("watch_later");
+        assert!(!feed.videos.is_empty(), "no videos were collected");
     }
 }

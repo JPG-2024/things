@@ -20,6 +20,7 @@ pub const RAW_CONTENT_DIR: &str = "raw_content";
 pub const EMBEDDINGS_DIR: &str = "embeddings";
 pub const MEDIA_DIR: &str = "media";
 pub const LOGS_DIR: &str = "logs";
+pub const BROWSER_PROFILE_DIR: &str = "browser_profile";
 
 const MAX_NAME_LEN: usize = 64;
 const ACTIVE_CHANGED_EVENT: &str = "db-switched";
@@ -166,6 +167,38 @@ fn logs_dir_under(data_dir: &Path) -> Result<PathBuf, String> {
     let dir = data_dir.join(LOGS_DIR);
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     Ok(dir)
+}
+
+/// App-wide Chromium profile (`app_data_dir()/browser_profile`). Lives
+/// outside `workspaces/` on purpose: it is a live browser session, not
+/// workspace data, and must never reach a workspace ZIP export.
+pub fn browser_profile_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    browser_profile_dir_under(&data_dir(app)?)
+}
+
+fn browser_profile_dir_under(data_dir: &Path) -> Result<PathBuf, String> {
+    let dir = data_dir.join(BROWSER_PROFILE_DIR);
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    // `app_data_dir()` only inherits the umask; the profile holds live
+    // session cookies, so tighten it explicitly and reapply on every start.
+    restrict_profile_permissions(&dir)?;
+    Ok(dir)
+}
+
+#[cfg(unix)]
+fn restrict_profile_permissions(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut permissions = fs::metadata(dir)
+        .map_err(|error| error.to_string())?
+        .permissions();
+    permissions.set_mode(0o700);
+    fs::set_permissions(dir, permissions).map_err(|error| error.to_string())
+}
+
+#[cfg(not(unix))]
+fn restrict_profile_permissions(_dir: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 fn workspace_layout_dirs(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
@@ -602,6 +635,24 @@ mod tests {
         assert_eq!(dir, root.join(LOGS_DIR));
         assert!(dir.is_dir());
         assert!(!dir.starts_with(root.join(WORKSPACES_DIR)));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn browser_profile_lives_outside_workspaces_and_is_private() {
+        let root = temp_dir("browser-profile");
+        let dir = browser_profile_dir_under(&root).expect("browser profile dir");
+        assert_eq!(dir, root.join(BROWSER_PROFILE_DIR));
+        assert!(dir.is_dir());
+        assert!(!dir.starts_with(root.join(WORKSPACES_DIR)));
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700);
+        }
 
         let _ = fs::remove_dir_all(root);
     }
