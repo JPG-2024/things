@@ -65,10 +65,6 @@
 		overflow: hidden;
 	}
 
-	.article-content :global(.article-thumbnail-container) {
-		opacity: 0.8;
-	}
-
 	.article-row-text {
 		min-width: 0;
 		gap: 0.2rem;

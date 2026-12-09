@@ -610,8 +610,8 @@
 				>
 					<Icon
 						name="Shuffle"
-						size={ICONS_SIZE}
-						color="white"
+						size={50}
+						color="var(--bg-color)"
 						tooltipProps={{ content: 'Play a random video from the same profile' }}
 					/>
 				</button>
@@ -834,14 +834,16 @@
 	/* Bottom-left mirror of the category shuffle, so both random actions stay
 	 * visible together regardless of the video's brightness. */
 	.player-profile-shuffle {
+		background: none;
 		position: absolute;
-		left: 1.8rem;
-		bottom: 0.6rem;
+		left: 1rem;
+		bottom: 0.35rem;
 		z-index: 2;
 	}
 
 	.player-profile-shuffle:hover {
-		background: rgb(70, 70, 70);
+		background: none;
+		color: var(--primary-color);
 	}
 
 	.player-profile-shuffle:disabled {
