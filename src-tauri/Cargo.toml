@@ -52,9 +52,9 @@ tauri-plugin-opener = "2"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10.9"
 hex = "0.4"
-reqwest = { version = "0.11", features = ["json", "stream", "blocking"] }
-# Chromium CDP engine for the scrapers (YouTube DOM and the article browser
-# fallback). Pinned: the crate is alpha (0.3.x) and the API is still moving.
+reqwest = { version = "0.11", features = ["json", "stream"] }
+# Chromium CDP engine for the scrapers (YouTube DOM and web-article
+# extraction). Pinned: the crate is alpha (0.3.x) and the API is still moving.
 rustwright = "=0.3.1"
 quick-xml = "0.31"
 base64 = "0.21"

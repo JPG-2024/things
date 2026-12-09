@@ -947,7 +947,7 @@
 			<TextField
 				label="Chromium path"
 				placeholder="Auto-detect"
-				tooltip="Binary used by the embedded YouTube scraper. Leave empty to auto-detect Chromium/Chrome from the system."
+				tooltip="Binary used by the embedded scrapers (YouTube channels and web articles). Leave empty to auto-detect Chromium/Chrome from the system."
 				bind:value={scrapStore.chromiumPath}
 			/>
 		</div>

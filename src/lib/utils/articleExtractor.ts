@@ -2,9 +2,9 @@
  * Article extraction through the app's Rust backend.
  *
  * `extract_web_article` returns the article body as markdown plus its title.
- * The backend owns the fetch strategy (static first, headless-browser
- * fallback), the SSRF guard and the extraction engine, so this module only
- * calls the command and maps its result.
+ * The backend renders the page in headless Chromium, runs Readability on the
+ * DOM and owns the SSRF guard, so this module only calls the command and maps
+ * its result.
  */
 import { invoke } from '@tauri-apps/api/core';
 

@@ -337,10 +337,12 @@ Use a reactive options function (getter) when the hotkey should only fire under 
 - Chromium is a runtime dependency (discovered from the system, override with
   Settings → Scraping → Chromium path, exposed as `set_youtube_browser_path`).
   `youtube_browser_status` feeds the "Chromium (scrapers)" health dot.
-- `article_scrape.rs` ports the article path: static fetch with a manual
-  redirect loop and the SSRF guard re-run on every hop, then `readabilityrs`
-  (Readability) produces the markdown, with a rendered-page fallback when the
-  extraction is shorter than `MIN_CONTENT_CHARS` or the fetch fails.
+- `article_scrape.rs` ports the article path: the page is rendered in the
+  shared Chromium and `readabilityrs` (Readability) produces the markdown from
+  that DOM. There is no static-fetch fast path: every extraction needs
+  Chromium, and an article shorter than `MIN_CONTENT_CHARS` after extraction
+  fails as `EXTRACTION_EMPTY`. The SSRF guard vets the URL before navigating
+  and the page the browser landed on afterwards.
 - Network checks are `#[ignore]`d so the suite stays offline:
   `cargo test --manifest-path src-tauri/Cargo.toml --lib live_ -- --ignored`.
   The article A/B harness against the old Node scraper reads

@@ -1,17 +1,18 @@
 //! Web article extraction, in-process.
 //!
 //! Port of the external scraper service's `/api/article` path (markdown,
-//! `render: "auto"`): static fetch first, headless-browser fallback when the
-//! fetch fails or the extraction is too short, then Readability in Rust
-//! (`readabilityrs`) instead of `defuddle`.
+//! `render: "auto"`), reduced to its browser branch: Chromium renders the
+//! page and Readability in Rust (`readabilityrs`) extracts the markdown from
+//! the rendered DOM, so JS-driven pages are read like the browser sees them.
 //!
 //! Every arbitrary URL goes through [`require_public_url`] and
 //! [`assert_public_host`]: the app fetches client-supplied URLs, so private,
-//! loopback and link-local hosts are refused on every redirect hop of the
-//! static fetch, and on the page the browser fallback actually landed on.
-//! Residual: the browser itself does issue the request to a redirect target —
-//! the post-navigation check keeps its content from being extracted and
-//! returned, but the request is not prevented.
+//! loopback and link-local hosts are refused before the navigation, and the
+//! page the browser actually landed on is vetted again afterwards.
+//! Residual: Chromium follows HTTP and JS redirects on its own, so a redirect
+//! into a private host does get requested — the landing check keeps its
+//! content from being extracted and returned, but the request is not
+//! prevented.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::time::Duration;
@@ -22,21 +23,13 @@ use url::Url;
 
 use crate::browser::{navigate, open_page, BrowserState};
 
-/// Static fetch budget.
-const FETCH_TIMEOUT: Duration = Duration::from_millis(8000);
-const MAX_REDIRECTS: usize = 5;
 /// Browser navigation budget.
 const BROWSER_TIMEOUT_MS: f64 = 20_000.0;
 /// Grace period after `domcontentloaded` so SPA shells can mount content.
 const PAGE_SETTLE: Duration = Duration::from_millis(800);
-/// In `auto` mode, retry with the browser below this many visible characters.
+/// Extracted content below this many visible characters counts as a failure
+/// (SPA skeletons, cookie walls, pages whose body never mounted).
 const MIN_CONTENT_CHARS: usize = 200;
-
-/// Realistic browser UA so bot detection does not 403 the static fetch (which
-/// would trigger an unnecessary slow browser fallback).
-const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
-
-const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
 
 /// What the frontend receives: the markdown body and the page title.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -56,73 +49,31 @@ impl ExtractedArticle {
     }
 }
 
-/// A failure with the same vocabulary the scraper service used. The code is
-/// only internal: the command surfaces the message.
-#[derive(Debug, Clone)]
+/// A scrape failure. The message is what the command surfaces to the frontend.
+#[derive(Debug)]
 struct ScrapeError {
-    code: &'static str,
     message: String,
 }
 
 impl ScrapeError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    fn new(message: impl Into<String>) -> Self {
         Self {
-            code,
             message: message.into(),
         }
     }
 
-    fn invalid_url(message: impl Into<String>) -> Self {
-        Self::new("INVALID_URL", message)
-    }
-
     fn private(host: &str) -> Self {
-        Self::new(
-            "PRIVATE_URL",
-            format!("Refusing to fetch private/loopback host \"{host}\" (SSRF protection)"),
-        )
+        Self::new(format!(
+            "Refusing to fetch private/loopback host \"{host}\" (SSRF protection)"
+        ))
     }
 
     fn dns(host: &str) -> Self {
-        Self::new(
-            "DNS_NOT_FOUND",
-            format!("Host \"{host}\" could not be resolved"),
-        )
-    }
-
-    fn fetch_status(message: impl Into<String>) -> Self {
-        Self::new("FETCH_STATUS", message)
-    }
-
-    fn fetch_timeout(url: &Url) -> Self {
-        Self::new(
-            "FETCH_TIMEOUT",
-            format!(
-                "Fetch timed out after {}ms: {url}",
-                FETCH_TIMEOUT.as_millis()
-            ),
-        )
-    }
-
-    fn browser_timeout(message: impl Into<String>) -> Self {
-        Self::new("BROWSER_TIMEOUT", message)
-    }
-
-    fn browser_error(message: impl Into<String>) -> Self {
-        Self::new("BROWSER_ERROR", message)
+        Self::new(format!("Host \"{host}\" could not be resolved"))
     }
 
     fn extraction_empty(url: &Url) -> Self {
-        Self::new(
-            "EXTRACTION_EMPTY",
-            format!("No main content extracted from {url}"),
-        )
-    }
-
-    /// A rejected URL or a dead DNS name must not be retried in the browser:
-    /// the same guard would reject it again.
-    fn allows_browser_fallback(&self) -> bool {
-        !matches!(self.code, "INVALID_URL" | "PRIVATE_URL" | "DNS_NOT_FOUND")
+        Self::new(format!("No main content extracted from {url}"))
     }
 }
 
@@ -131,23 +82,23 @@ impl ScrapeError {
 fn require_public_url(raw: &str) -> Result<Url, ScrapeError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err(ScrapeError::invalid_url("url is required"));
+        return Err(ScrapeError::new("url is required"));
     }
 
-    let parsed = Url::parse(trimmed)
-        .map_err(|_| ScrapeError::invalid_url("url is not a valid absolute URL"))?;
+    let parsed =
+        Url::parse(trimmed).map_err(|_| ScrapeError::new("url is not a valid absolute URL"))?;
 
     match parsed.scheme() {
         "http" | "https" => {}
         other => {
-            return Err(ScrapeError::invalid_url(format!(
+            return Err(ScrapeError::new(format!(
                 "Unsupported URL scheme \"{other}\""
             )))
         }
     }
 
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(ScrapeError::invalid_url(
+        return Err(ScrapeError::new(
             "URLs with embedded credentials are not allowed",
         ));
     }
@@ -224,76 +175,10 @@ fn is_private_ipv6(ip: Ipv6Addr) -> bool {
     first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
 }
 
+/// What a render produced: the DOM of the page and where the browser ended up.
 struct FetchedHtml {
     html: String,
     final_url: Url,
-}
-
-fn http_client() -> Result<reqwest::blocking::Client, ScrapeError> {
-    reqwest::blocking::Client::builder()
-        // Redirects are followed by hand so the SSRF guard vets every hop.
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(FETCH_TIMEOUT)
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(|error| ScrapeError::fetch_status(format!("Could not build HTTP client: {error}")))
-}
-
-fn fetch_html(client: &reqwest::blocking::Client, url: &Url) -> Result<FetchedHtml, ScrapeError> {
-    let mut current = url.clone();
-
-    for _hop in 0..=MAX_REDIRECTS {
-        let host = current.host_str().unwrap_or_default();
-        assert_public_host(host, current.port_or_known_default().unwrap_or(443))?;
-
-        let response = client
-            .get(current.as_str())
-            .header("accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
-            .header("accept-language", "en-US,en;q=0.9")
-            .send()
-            .map_err(|error| {
-                if error.is_timeout() {
-                    ScrapeError::fetch_timeout(&current)
-                } else {
-                    ScrapeError::fetch_status(format!("Failed to fetch {current}: {error}"))
-                }
-            })?;
-
-        let status = response.status().as_u16();
-
-        if REDIRECT_STATUSES.contains(&status) {
-            let location = response
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|value| value.to_str().ok())
-                .ok_or_else(|| {
-                    ScrapeError::fetch_status(format!("Redirect without location at {current}"))
-                })?;
-            current = current.join(location).map_err(|_| {
-                ScrapeError::fetch_status(format!("Invalid redirect target from {current}"))
-            })?;
-            continue;
-        }
-
-        if !(200..300).contains(&status) {
-            return Err(ScrapeError::fetch_status(format!(
-                "Fetch returned HTTP {status} for {current}"
-            )));
-        }
-
-        let html = response.text().map_err(|error| {
-            ScrapeError::fetch_status(format!("Failed to read the body of {current}: {error}"))
-        })?;
-
-        return Ok(FetchedHtml {
-            html,
-            final_url: current,
-        });
-    }
-
-    Err(ScrapeError::fetch_status(format!(
-        "Too many redirects (> {MAX_REDIRECTS})"
-    )))
 }
 
 /// Vets the page the browser actually landed on. Chromium follows HTTP and JS
@@ -307,14 +192,14 @@ fn assert_public_landing(url: &Url) -> Result<(), ScrapeError> {
     )
 }
 
-/// Renders the page in the shared Chromium and dumps its HTML. The article
+/// Renders the page in the shared Chromium and dumps its DOM. The article
 /// extractor runs afterwards in Rust, so nothing is extracted in-page.
 fn fetch_rendered_html(state: &BrowserState, url: &Url) -> Result<FetchedHtml, ScrapeError> {
     let host = url.host_str().unwrap_or_default();
     assert_public_host(host, url.port_or_known_default().unwrap_or(443))?;
 
-    let browser = state.browser().map_err(ScrapeError::browser_error)?;
-    let page = open_page(&browser).map_err(ScrapeError::browser_error)?;
+    let browser = state.browser().map_err(ScrapeError::new)?;
+    let page = open_page(&browser).map_err(ScrapeError::new)?;
 
     let result = (|| -> Result<FetchedHtml, ScrapeError> {
         navigate(
@@ -326,12 +211,12 @@ fn fetch_rendered_html(state: &BrowserState, url: &Url) -> Result<FetchedHtml, S
         )
         .map_err(|error| {
             if error.timed_out {
-                ScrapeError::browser_timeout(format!(
+                ScrapeError::new(format!(
                     "Navigation timed out after {}ms: {url}",
                     BROWSER_TIMEOUT_MS as u64
                 ))
             } else {
-                ScrapeError::browser_error(error.message)
+                ScrapeError::new(error.message)
             }
         })?;
 
@@ -341,9 +226,8 @@ fn fetch_rendered_html(state: &BrowserState, url: &Url) -> Result<FetchedHtml, S
         // Chromium. The request itself has already been issued, but vetting
         // here keeps a private page's content from being extracted and
         // returned to the caller.
-        let final_url = Url::parse(&page.url()).map_err(|_| {
-            ScrapeError::browser_error(format!("Could not read the final URL of {url}"))
-        })?;
+        let final_url = Url::parse(&page.url())
+            .map_err(|_| ScrapeError::new(format!("Could not read the final URL of {url}")))?;
         assert_public_landing(&final_url)?;
 
         let html = page
@@ -353,13 +237,11 @@ fn fetch_rendered_html(state: &BrowserState, url: &Url) -> Result<FetchedHtml, S
                 ActionOptions::default(),
             )
             .map_err(|error| {
-                ScrapeError::browser_error(format!("Could not read the rendered page: {error}"))
+                ScrapeError::new(format!("Could not read the rendered page: {error}"))
             })?
             .as_str()
             .map(str::to_string)
-            .ok_or_else(|| {
-                ScrapeError::browser_error("Could not read the rendered page: empty document")
-            })?;
+            .ok_or_else(|| ScrapeError::new("Could not read the rendered page: empty document"))?;
 
         Ok(FetchedHtml { html, final_url })
     })();
@@ -412,27 +294,9 @@ fn extract_html(html: &str, url: &Url) -> Option<ExtractedArticle> {
     })
 }
 
-/// `render: auto`, the only mode notian uses: static first, browser when the
-/// fetch fails (for retryable reasons) or the extraction is too short.
+/// The whole extraction: render in Chromium, run Readability on the DOM, keep
+/// the result only when it looks like real content.
 fn resolve_article(state: &BrowserState, url: &Url) -> Result<ExtractedArticle, ScrapeError> {
-    let client = http_client()?;
-    let static_fetch = fetch_html(&client, url);
-
-    match &static_fetch {
-        Ok(fetched) => {
-            if let Some(article) = extract_html(&fetched.html, &fetched.final_url) {
-                if article.is_confident() {
-                    return Ok(article);
-                }
-            }
-        }
-        Err(error) => {
-            if !error.allows_browser_fallback() {
-                return Err(error.clone());
-            }
-        }
-    }
-
     let fetched = fetch_rendered_html(state, url)?;
     let article = extract_html(&fetched.html, &fetched.final_url)
         .ok_or_else(|| ScrapeError::extraction_empty(&fetched.final_url))?;
@@ -452,8 +316,8 @@ pub async fn extract_web_article(
 ) -> Result<ExtractedArticle, String> {
     let state = state.inner().clone();
 
-    // The fetch, the extractor and `rustwright` are all blocking APIs: keep
-    // them off the async runtime, like the YouTube commands.
+    // The browser render and the extractor are blocking APIs: keep them off
+    // the async runtime, like the YouTube commands.
     tauri::async_runtime::spawn_blocking(move || {
         let parsed = require_public_url(&url).map_err(|error| error.message)?;
         resolve_article(&state, &parsed).map_err(|error| error.message)
@@ -549,18 +413,6 @@ mod tests {
     }
 
     #[test]
-    fn only_retryable_failures_fall_back_to_the_browser() {
-        assert!(!ScrapeError::private("localhost").allows_browser_fallback());
-        assert!(!ScrapeError::dns("example.invalid").allows_browser_fallback());
-        assert!(!ScrapeError::invalid_url("bad").allows_browser_fallback());
-        assert!(ScrapeError::fetch_status("boom").allows_browser_fallback());
-        assert!(
-            ScrapeError::fetch_timeout(&Url::parse("https://example.com").unwrap())
-                .allows_browser_fallback()
-        );
-    }
-
-    #[test]
     fn browser_landing_on_a_private_host_is_refused() {
         for raw in [
             "http://127.0.0.1:8080/admin",
@@ -570,7 +422,10 @@ mod tests {
         ] {
             let url = Url::parse(raw).expect("url");
             assert!(
-                matches!(assert_public_landing(&url), Err(error) if error.code == "PRIVATE_URL"),
+                // The private refusal, not a DNS miss: both are errors here, so
+                // the guard's reason is what the test pins down.
+                matches!(assert_public_landing(&url), Err(error)
+                    if error.message.contains("SSRF protection")),
                 "{raw} should be refused as private"
             );
         }

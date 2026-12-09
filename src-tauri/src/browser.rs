@@ -1,6 +1,6 @@
 //! Shared Chromium slot for the scrapers.
 //!
-//! Both the YouTube scraper and the web-article fallback drive the same
+//! Both the YouTube scraper and the web-article extractor drive the same
 //! in-process Chromium (`rustwright`). One browser per process: the engine is
 //! expensive to start and a second instance wastes hundreds of MB, so every
 //! command shares this slot.
@@ -26,7 +26,7 @@ struct BrowserSlot {
 }
 
 /// Why a navigation failed. Callers map it to their own error vocabulary
-/// (`timed_out` lets the article fallback report a browser timeout).
+/// (`timed_out` lets the article extractor report a browser timeout).
 pub struct NavigateError {
     pub message: String,
     pub timed_out: bool,

@@ -55,8 +55,9 @@ async function probeService(baseUrl: string, fallbackPath: string): Promise<bool
 }
 
 /**
- * Whether the embedded YouTube scraper has a Chromium binary to drive. Local
- * and cheap: no process is launched, the Rust side only resolves the path.
+ * Whether the embedded scrapers (web articles and YouTube) have a Chromium
+ * binary to drive. Local and cheap: no process is launched, the Rust side only
+ * resolves the path.
  */
 async function probeChromium(): Promise<boolean> {
 	try {

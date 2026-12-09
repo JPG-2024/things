@@ -44,9 +44,9 @@ is either analysed or it is not, and the analysis is persisted in two places
 Fetches what the source gives for free. The step returns in two parts:
 
 - **body** — everything the analysis needs, awaited before the step returns:
-  - **web**: `extractArticle` (`extract_web_article` Tauri command: static
-    fetch, headless-browser fallback, Readability in Rust) → markdown →
-    `compactMarkdown`. The body always comes with the extraction.
+  - **web**: `extractArticle` (`extract_web_article` Tauri command: headless
+    Chromium render + Readability in Rust) → markdown → `compactMarkdown`.
+    The body always comes with the extraction.
   - **youtube**: in `full` mode, the transcript
     (`get_youtube_transcript_timed`). It is a separate and expensive request,
     so `metadata` mode skips it.
