@@ -678,10 +678,21 @@
 		--toolbar-gradient: linear-gradient(
 			45deg,
 			rgba(0, 0, 0) 0%,
-			transparent 10%,
+			var(--gray-900) 10%,
 			color-mix(in srgb, var(--primary-color) 12%, rgb(12, 12, 12)) 20%,
 			rgba(0, 0, 0) 50%,
 			color-mix(in srgb, var(--bg-color) 12%, rgb(13, 13, 13)) 60%,
+			var(--gray-900) 90%,
+			transparent 100%
+		);
+
+		--toolbar-gradient-inverse: linear-gradient(
+			45deg,
+			rgba(0, 0, 0) 0%,
+			transparent 10%,
+			color-mix(in srgb, var(--bg-color) 12%, rgb(12, 12, 12)) 20%,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--primary-color) 12%, rgb(13, 13, 13)) 60%,
 			transparent 65%,
 			transparent 100%
 		);
@@ -704,12 +715,12 @@
 		--gray-300: rgb(173, 172, 172);
 		--gray-500: rgb(133, 133, 133);
 		--gray-700: rgb(58, 57, 57);
-		--gray-800: rgb(33, 33, 33);
+		--gray-800: rgb(2, 2, 2);
 		--gray-900: rgb(12, 12, 12);
 
 		--modal-background: rgb(22, 22, 22);
 
-		--article-border: var(--gray-800);
+		--article-border: var(--gray-900);
 
 		color: var(--gray-100);
 

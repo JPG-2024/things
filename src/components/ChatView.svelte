@@ -472,7 +472,11 @@
 		min-height: 0;
 		overflow: hidden;
 		font-family: var(--font-secondary);
-		background: rgba(19, 19, 19, 0.95);
+		background-image: linear-gradient(
+			130deg,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--bg-color) 12%, black)
+		);
 	}
 
 	.chat-view__controls {

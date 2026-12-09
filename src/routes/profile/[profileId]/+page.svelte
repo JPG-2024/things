@@ -289,11 +289,15 @@
 		flex-direction: column;
 		align-items: center;
 		width: 100%;
-		min-height: 100vh;
 		padding-top: 1rem;
 		padding-left: 1.5rem;
 		padding-right: 2rem;
 		padding-bottom: 7rem;
+		background-image: linear-gradient(
+			10deg,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--primary-color) 12%, black)
+		);
 	}
 
 	.profile-page__header {
@@ -386,6 +390,7 @@
 		gap: 1rem;
 		padding: 0.5rem;
 		background-image: var(--toolbar-gradient, none);
+		border-radius: var(--radius-lg);
 	}
 
 	.profile-toolbar {

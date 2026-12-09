@@ -235,6 +235,11 @@
 		column-gap: 1.5rem;
 		row-gap: 1rem;
 		align-items: start;
+		background-image: linear-gradient(
+			10deg,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--primary-color) 12%, black)
+		);
 	}
 
 	/* Fixed 300px track holding the article thumbnail or the YouTube player. */

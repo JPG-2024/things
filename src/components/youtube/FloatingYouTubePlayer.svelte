@@ -545,7 +545,7 @@
 								tooltip={currentProfile.name ?? 'View profile'}
 								tooltipProps={{ position: 'bottom' }}
 								profileId={currentProfile.profileId}
-								size={ICONS_SIZE}
+								size={30}
 								onClick={goToProfile}
 							/>
 						{:else}
@@ -766,10 +766,8 @@
 		display: flex;
 		justify-content: center;
 		align-items: center;
-		width: 2rem;
-		height: 2rem;
+		border: 3px solid var(--bg-color);
 		border-radius: 50%;
-		background: var(--bg-color);
 	}
 
 	.player-profile-fallback {
@@ -837,7 +835,7 @@
 		background: none;
 		position: absolute;
 		left: 1rem;
-		bottom: 0.35rem;
+		bottom: 0.3rem;
 		z-index: 2;
 	}
 
