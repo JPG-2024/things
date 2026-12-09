@@ -4,28 +4,44 @@ import { splitThoughtTags } from './reasoningTags';
 import { nextWindowDivisor, WINDOW_DIVISOR_LADDER } from '@/lib/utils/windowAnalysis';
 import { isContextSizeError } from '@/runners/shared/contextSizeError';
 
-export async function translateText(text: string, targetLang: string): Promise<string> {
+export interface TranslateTextOptions {
+	signal?: AbortSignal;
+}
+
+export async function translateText(
+	text: string,
+	targetLang: string,
+	options: TranslateTextOptions = {}
+): Promise<string> {
 	const { chatCompletions } = await import('@/lib/utils/inference/chat-completions-provider');
 	const { viewState } = await import('@/stores/viewStore.svelte');
 	const langName = LANG_NAMES[targetLang] ?? targetLang;
-	const response = await chatCompletions({
-		model: viewState.aiModel,
-		stream: false,
-		// Explicit 'none' (like the analysis/title tasks): only a request-level
-		// field reliably becomes chat_template_kwargs.enable_thinking = false,
-		// so the translation stays exempt even with the global --reasoning on.
-		reasoning_effort: 'none',
-		temperature: 0.1,
-		messages: [
-			{
-				role: 'system',
-				content: `Translate the following text to ${langName}. Return only the translated text, nothing else.`
-			},
-			{ role: 'user', content: text }
-		]
-	});
+	const response = await chatCompletions(
+		{
+			model: viewState.aiModel,
+			stream: false,
+			// Explicit 'none' (like the analysis/title tasks): only a request-level
+			// field reliably becomes chat_template_kwargs.enable_thinking = false,
+			// so the translation stays exempt even with the global --reasoning on.
+			reasoning_effort: 'none',
+			temperature: 0.1,
+			// The target language is the prompt's own; the app-language suffix
+			// would contradict it.
+			skipLanguageSuffix: true,
+			messages: [
+				{
+					role: 'system',
+					content: `Translate the following text to ${langName}. Return only the translated text, nothing else.`
+				},
+				{ role: 'user', content: text }
+			]
+		},
+		{ signal: options.signal }
+	);
 	const rawContent = response.choices?.[0]?.message?.content ?? text;
-	return typeof rawContent === 'string' ? rawContent : text;
+	if (typeof rawContent !== 'string') return text;
+	// Some templates emit thinking inline even with reasoning off.
+	return splitThoughtTags(rawContent).content.trim() || text;
 }
 
 /** One translation call over a chunk of text; returns the translated chunk. */

@@ -3,6 +3,7 @@
 	import { fade } from 'svelte/transition';
 	import Textarea from '@/components/inputs/Textarea.component.svelte';
 	import Button from '@/components/inputs/Button.component.svelte';
+	import LanguageDropdown from '@/components/inputs/LanguageDropdown.svelte';
 	import MarkdownRenderer from '@/components/MarkdownRenderer.svelte';
 	import Icon from '@/components/Icon.svelte';
 	import ToggleIcon from '@/components/ToggleIcon.svelte';
@@ -28,6 +29,7 @@
 	let settingsOpen = $state(false);
 	let messagesContainer = $state<HTMLDivElement | null>(null);
 	let viewEl = $state<HTMLDivElement | null>(null);
+	let inputBarHeight = $state(0);
 	let scrollFrame = 0;
 
 	// The chat is now the active route, so the scope comes from the slot that
@@ -61,6 +63,10 @@
 		reasoningMenuOpen = false;
 	}
 
+	function handleLanguageSelect(lang: string) {
+		slot.targetLang = lang;
+	}
+
 	// Sticky bottom is a persistent flag updated on real scroll events, not a
 	// per-frame distance check: the list can grow well past any threshold in
 	// one frame (sources strip, article briefs), which silently disengaged the
@@ -92,7 +98,7 @@
 
 	function handleSendPrompt() {
 		const trimmed = slot.userPrompt.trim();
-		if (!trimmed || slot.streaming || slot.searching) return;
+		if (!trimmed || slot.streaming || slot.searching || slot.translating) return;
 		slot.userPrompt = '';
 		void chatState.send(id, trimmed);
 	}
@@ -124,11 +130,21 @@
 
 	// Shift+Enter sends from the textarea; plain Enter keeps inserting a newline.
 	createHotkey('Shift+Enter', handleSendPrompt, () => ({
-		enabled: !settingsOpen && !slot.streaming && !slot.searching,
+		enabled: !settingsOpen && !slot.streaming && !slot.searching && !slot.translating,
 		ignoreInputs: false,
 		preventDefault: true,
 		stopPropagation: true
 	}));
+
+	// The translate picker follows a Settings language change only while it
+	// still sits on the previous default; a deliberate selection is kept.
+	// `lastAppLang` is a plain variable so writing it cannot re-trigger this effect.
+	let lastAppLang = viewState.language;
+	$effect(() => {
+		if (viewState.language === lastAppLang) return;
+		if (slot.targetLang === lastAppLang) slot.targetLang = viewState.language;
+		lastAppLang = viewState.language;
+	});
 
 	$effect(() => () => {
 		if (scrollFrame) cancelAnimationFrame(scrollFrame);
@@ -162,7 +178,12 @@
 </script>
 
 <div bind:this={viewEl} class="chat-view">
-	<div class="chat-view__messages" bind:this={messagesContainer} onscroll={handleMessagesScroll}>
+	<div
+		class="chat-view__messages"
+		bind:this={messagesContainer}
+		onscroll={handleMessagesScroll}
+		style:padding-bottom={`calc(${inputBarHeight || 100}px + 5rem)`}
+	>
 		{#if slot.messages.length === 0 && !slot.streaming}
 			<div class="chat-view__empty">
 				<p>Start a conversation...</p>
@@ -238,139 +259,154 @@
 		{/if}
 	</div>
 
-	<div
-		class="chat-view__input-bar"
-		class:chat-view__input-bar--player-open={playerOpen}
-		in:messageEnter
-	>
-		<div class="chat-view__controls" role="toolbar" aria-label="Chat actions">
-			{#if slot.searchEnabled && scope.kind !== 'library'}
-				<button
-					type="button"
-					class="chat-view__scope"
-					class:chat-view__scope--library={viewState.chatSearchScope === 'library'}
-					onclick={() => chatState.toggleScope()}
-					aria-pressed={viewState.chatSearchScope === 'view'}
-					title={viewState.chatSearchScope === 'view'
-						? `Retrieving only from ${scope.label} — click to search the whole library`
-						: `Retrieving from the whole library — click to search only ${scope.label}`}
-				>
-					{viewState.chatSearchScope === 'view' ? scope.label : 'library'}
-				</button>
-			{/if}
-			<div class="chat-view__icon-grid">
-				<ToggleIcon
-					name="FileDigit"
-					checked={slot.searchEnabled}
-					size={20}
-					tooltipProps={{ content: 'search context in embeddings' }}
-					onClick={() => chatState.toggleSearch(id)}
-				/>
-				<ToggleIcon
-					name="FileSearchCorner"
-					checked={viewState.chatAgentEnabled}
-					size={20}
-					tooltipProps={{ content: 'agent loop: search and read article bodies' }}
-					onClick={() => chatState.toggleAgent()}
-				/>
-				<div class="chat-view__reasoning-wrap">
+	<div class="chat-view__input-bar-container">
+		<div
+			class="chat-view__input-bar"
+			class:chat-view__input-bar--player-open={playerOpen}
+			bind:clientHeight={inputBarHeight}
+			in:messageEnter
+		>
+			<div class="chat-view__controls" role="toolbar" aria-label="Chat actions">
+				{#if slot.searchEnabled && scope.kind !== 'library'}
 					<button
 						type="button"
-						class="chat-view__reasoning-btn"
-						class:chat-view__reasoning-btn--active={viewState.chatReasoningEffort !== 'none'}
-						onclick={toggleReasoningMenu}
-						aria-label="Reasoning effort"
-						title="reasoning effort: plain answers and the agent's conclusion"
-						aria-expanded={reasoningMenuOpen}
+						class="chat-view__scope"
+						class:chat-view__scope--library={viewState.chatSearchScope === 'library'}
+						onclick={() => chatState.toggleScope()}
+						aria-pressed={viewState.chatSearchScope === 'view'}
+						title={viewState.chatSearchScope === 'view'
+							? `Retrieving only from ${scope.label} — click to search the whole library`
+							: `Retrieving from the whole library — click to search only ${scope.label}`}
 					>
-						<Icon name="Lightbulb" size={20} color={viewState.primaryColor} />
+						{viewState.chatSearchScope === 'view' ? scope.label : 'library'}
 					</button>
-					{#if reasoningMenuOpen}
+				{/if}
+				<div class="chat-view__icon-grid">
+					<ToggleIcon
+						name="FileDigit"
+						checked={slot.searchEnabled}
+						size={20}
+						tooltipProps={{ content: 'search context in embeddings' }}
+						onClick={() => chatState.toggleSearch(id)}
+					/>
+					<ToggleIcon
+						name="FileSearchCorner"
+						checked={viewState.chatAgentEnabled}
+						size={20}
+						tooltipProps={{ content: 'agent loop: search and read article bodies' }}
+						onClick={() => chatState.toggleAgent()}
+					/>
+					<div class="chat-view__reasoning-wrap">
 						<button
 							type="button"
-							class="chat-view__menu-backdrop"
-							onclick={() => (reasoningMenuOpen = false)}
-							aria-label="Close reasoning menu"
-						></button>
-						<div class="chat-view__reasoning-menu" role="menu">
-							{#each CHAT_REASONING_EFFORT_OPTIONS as effort (effort.value)}
-								<button
-									type="button"
-									class="chat-view__reasoning-item"
-									class:chat-view__reasoning-item--selected={viewState.chatReasoningEffort ===
-										effort.value}
-									role="menuitemradio"
-									aria-checked={viewState.chatReasoningEffort === effort.value}
-									onclick={() => selectReasoningEffort(effort.value)}
-								>
-									<Icon
-										name="Dot"
-										size={14}
-										color={viewState.chatReasoningEffort === effort.value
-											? 'var(--primary-color)'
-											: 'transparent'}
-									/>
-									{effort.label}
-								</button>
-							{/each}
-						</div>
+							class="chat-view__reasoning-btn"
+							class:chat-view__reasoning-btn--active={viewState.chatReasoningEffort !== 'none'}
+							onclick={toggleReasoningMenu}
+							aria-label="Reasoning effort"
+							title="reasoning effort: plain answers and the agent's conclusion"
+							aria-expanded={reasoningMenuOpen}
+						>
+							<Icon name="Lightbulb" size={20} color={viewState.primaryColor} />
+						</button>
+						{#if reasoningMenuOpen}
+							<button
+								type="button"
+								class="chat-view__menu-backdrop"
+								onclick={() => (reasoningMenuOpen = false)}
+								aria-label="Close reasoning menu"
+							></button>
+							<div class="chat-view__reasoning-menu" role="menu">
+								{#each CHAT_REASONING_EFFORT_OPTIONS as effort (effort.value)}
+									<button
+										type="button"
+										class="chat-view__reasoning-item"
+										class:chat-view__reasoning-item--selected={viewState.chatReasoningEffort ===
+											effort.value}
+										role="menuitemradio"
+										aria-checked={viewState.chatReasoningEffort === effort.value}
+										onclick={() => selectReasoningEffort(effort.value)}
+									>
+										<Icon
+											name="Dot"
+											size={14}
+											color={viewState.chatReasoningEffort === effort.value
+												? 'var(--primary-color)'
+												: 'transparent'}
+										/>
+										{effort.label}
+									</button>
+								{/each}
+							</div>
+						{/if}
+					</div>
+					<div class="chat-view__language-wrap">
+						<LanguageDropdown
+							bind:value={slot.targetLang}
+							busy={slot.translating}
+							active={slot.targetLang !== viewState.language}
+							onSelect={handleLanguageSelect}
+							tooltip="translate your messages"
+							size={20}
+						/>
+					</div>
+					<button
+						type="button"
+						class="chat-view__settings-btn"
+						onclick={() => {
+							reasoningMenuOpen = false;
+							settingsOpen = true;
+						}}
+						aria-label="Edit assistant style"
+						title="edit assistant style"
+					>
+						<Icon name="Settings" size={20} color={viewState.primaryColor} />
+					</button>
+					{#if slot.messages.length > 0}
+						<button
+							type="button"
+							class="chat-view__clear-btn"
+							onclick={handleClear}
+							aria-label="Clear chat"
+						>
+							<Icon name="Trash2" size={20} color={viewState.primaryColor} />
+						</button>
+					{/if}
+					<button
+						type="button"
+						class="chat-view__exit-btn"
+						onclick={handleExit}
+						aria-label="Close chat"
+					>
+						<Icon name="X" size={20} color={viewState.primaryColor} />
+					</button>
+				</div>
+			</div>
+			<div class="chat-view__composer">
+				{#if slot.searching}
+					<span class="chat-view__searching">Searching sources…</span>
+				{:else if slot.translating}
+					<span class="chat-view__searching">Translating…</span>
+				{/if}
+				<div class="chat-view__input-wrap">
+					<Textarea
+						bind:value={slot.userPrompt}
+						autofocus
+						placeholder="Send a message..."
+						disabled={slot.streaming || slot.searching}
+					/>
+					<Button onClick={handleSendPrompt}>send</Button>
+					{#if slot.streaming || slot.translating}
+						<button
+							type="button"
+							class="chat-view__stop-btn"
+							onclick={handleStop}
+							aria-label="Stop generation"
+						>
+							<Icon name="Square" size={16} color={viewState.primaryColor} />
+							<span>Stop</span>
+						</button>
 					{/if}
 				</div>
-				<button
-					type="button"
-					class="chat-view__settings-btn"
-					onclick={() => {
-						reasoningMenuOpen = false;
-						settingsOpen = true;
-					}}
-					aria-label="Edit assistant style"
-					title="edit assistant style"
-				>
-					<Icon name="Settings" size={20} color={viewState.primaryColor} />
-				</button>
-				{#if slot.messages.length > 0}
-					<button
-						type="button"
-						class="chat-view__clear-btn"
-						onclick={handleClear}
-						aria-label="Clear chat"
-					>
-						<Icon name="Trash2" size={20} color={viewState.primaryColor} />
-					</button>
-				{/if}
-				<button
-					type="button"
-					class="chat-view__exit-btn"
-					onclick={handleExit}
-					aria-label="Close chat"
-				>
-					<Icon name="X" size={20} color={viewState.primaryColor} />
-				</button>
-			</div>
-		</div>
-		<div class="chat-view__composer">
-			{#if slot.searching}
-				<span class="chat-view__searching">Searching sources…</span>
-			{/if}
-			<div class="chat-view__input-wrap">
-				<Textarea
-					bind:value={slot.userPrompt}
-					autofocus
-					placeholder="Send a message..."
-					disabled={slot.streaming || slot.searching}
-				/>
-				<Button onClick={handleSendPrompt}>send</Button>
-				{#if slot.streaming}
-					<button
-						type="button"
-						class="chat-view__stop-btn"
-						onclick={handleStop}
-						aria-label="Stop generation"
-					>
-						<Icon name="Square" size={16} color={viewState.primaryColor} />
-						<span>Stop</span>
-					</button>
-				{/if}
 			</div>
 		</div>
 	</div>
@@ -397,6 +433,7 @@
 
 <style>
 	.chat-view {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		width: 100%;
@@ -416,10 +453,15 @@
 
 	.chat-view__icon-grid {
 		display: grid;
-		grid-template-columns: repeat(3, 36px);
+		grid-template-columns: repeat(4, 36px);
 		gap: 0.25rem;
 		align-items: center;
 		justify-items: center;
+	}
+
+	.chat-view__language-wrap {
+		display: inline-flex;
+		justify-content: center;
 	}
 
 	/* Retrieval scope: `this article` / `this profile` / `this category` when
@@ -646,15 +688,23 @@
 		opacity: 1;
 	}
 
+	.chat-view__input-bar-container {
+		position: absolute;
+		inset: auto 0 0 0;
+		margin: 0 3rem 4rem;
+		background: transparent;
+		pointer-events: none;
+	}
+
 	.chat-view__input-bar {
 		display: flex;
 		align-items: center;
 		gap: 0.75rem;
 		flex-shrink: 0;
-		padding: 0.75rem 1rem;
+		padding: 1rem 1rem;
+		pointer-events: auto;
 		background: var(--toolbar-gradient);
 		border-radius: var(--radius-lg);
-		margin: 2rem;
 	}
 
 	.chat-view__input-bar--player-open {

@@ -9,6 +9,9 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { ensureAudioContext } from '@/lib/audioContextManager';
 import { ttsState } from '@/stores/ttsStore.svelte';
+import { LANG_NAMES } from '@/constants';
+import { loadingStore } from '@/stores/loadingStore.svelte';
+import { errorStore } from '@/stores/errorStore.svelte';
 import {
 	viewState,
 	resolveConversationSystemPrompt,
@@ -25,6 +28,7 @@ import { readRawContent } from '@/lib/utils/rawContent';
 import { createReasoningTagSplitter, splitThoughtTags } from '@/lib/utils/inference/reasoningTags';
 import { ReasoningSegmentCollector, type ReasoningSegment } from '@/lib/utils/reasoningSegments';
 import { generateReasoningTitle } from '@/lib/utils/inference/reasoningTitle';
+import { translateText } from '@/lib/utils/inference/translation';
 import { runAgentLoop, type AgentArticle } from '@/runners/agent/loop';
 
 export interface AgentStep {
@@ -74,6 +78,13 @@ export class ChatSlot {
 	searching: boolean = $state(false);
 	error: string | null = $state(null);
 	activeAssistantId: string | null = $state(null);
+	/**
+	 * Language the outgoing user text is translated into before it reaches the
+	 * model. The settings language means "original": no translation, no suffix
+	 * override. `viewState.language` is never written.
+	 */
+	targetLang: string = $state(viewState.language);
+	translating: boolean = $state(false);
 
 	/** Bumped on stream events so the view can schedule a scroll. */
 	scrollPulse: number = $state(0);
@@ -163,6 +174,8 @@ class ChatState {
 		slot.searching = false;
 		slot.error = null;
 		slot.activeAssistantId = null;
+		slot.targetLang = viewState.language;
+		slot.translating = false;
 		slot.touch();
 	}
 
@@ -272,10 +285,72 @@ class ChatState {
 		slot.touch();
 	}
 
+	/**
+	 * Translator session: one user message in, its translation out. No
+	 * retrieval, no agent loop, no reasoning — the assistant bubble carries
+	 * the translated text verbatim and nothing else.
+	 */
+	private async translateTurn(
+		id: string,
+		slot: ChatSlot,
+		text: string,
+		epoch: number
+	): Promise<void> {
+		const targetLang = slot.targetLang;
+		slot.abortController = new AbortController();
+		const signal = slot.abortController.signal;
+		slot.translating = true;
+		slot.touch();
+		const entryId = `chat-translate:${id}`;
+		loadingStore.start(entryId, {
+			source: 'frontend',
+			module: 'inference',
+			label: `Translate → ${LANG_NAMES[targetLang] ?? targetLang}`,
+			message: 'Translating…'
+		});
+		try {
+			const translation = await translateText(text, targetLang, { signal });
+			// A reset while the call was in flight owns the transcript again.
+			if (epoch !== slot.requestEpoch) {
+				loadingStore.remove(entryId);
+				return;
+			}
+			slot.messages.push({
+				id: this.generateId(),
+				role: 'assistant',
+				content: translation,
+				done: true
+			});
+			loadingStore.finish(entryId);
+			slot.touch();
+		} catch (err) {
+			if (epoch !== slot.requestEpoch) {
+				// Cleared while translating: this run no longer owns the float entry.
+				loadingStore.remove(entryId);
+				return;
+			}
+			if (err instanceof DOMException && err.name === 'AbortError') {
+				loadingStore.remove(entryId);
+				return;
+			}
+			loadingStore.fail(entryId, err instanceof Error ? err.message : String(err));
+			errorStore.report(err, {
+				feature: 'inference',
+				userMessage: 'Translation failed. Nothing was translated.',
+				context: { language: targetLang }
+			});
+			slot.error = 'Translation failed. Try again or switch back to the app language.';
+		} finally {
+			slot.translating = false;
+			slot.abortController = null;
+			slot.touch();
+		}
+	}
+
 	async send(id: string, prompt: string): Promise<void> {
 		const slot = this.getSlot(id);
 		const trimmed = prompt.trim();
-		if (!trimmed || slot.streaming || slot.searching) return;
+		if (!trimmed || slot.streaming || slot.searching || slot.translating) return;
 
 		const epoch = slot.requestEpoch;
 		const activeScope =
@@ -302,6 +377,13 @@ class ChatState {
 			done: true
 		};
 		slot.messages.push(userMsg);
+
+		// A language other than app's turns the session into a translator:
+		// the turn is the translation itself, never a conversational answer.
+		if (slot.targetLang !== viewState.language) {
+			await this.translateTurn(id, slot, trimmed, epoch);
+			return;
+		}
 
 		if (fullText) {
 			rawBody = await this.loadFullText(slot, fullText.url);

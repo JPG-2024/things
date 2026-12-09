@@ -21,8 +21,7 @@
 	import { errorStore } from '@/stores/errorStore.svelte';
 	import { LANG_NAMES } from '@/constants';
 	import { translateMarkdown } from '@/lib/utils/inference/translation';
-	import Icon from './Icon.svelte';
-	import SearchDropdown from './inputs/SearchDropdown.component.svelte';
+	import LanguageDropdown from './inputs/LanguageDropdown.svelte';
 
 	for (const [name, grammar] of Object.entries({
 		javascript,
@@ -127,8 +126,6 @@
 	let translateSession = 0;
 	let translateAbort: AbortController | null = null;
 
-	const languageOptions = Object.entries(LANG_NAMES).map(([value, label]) => ({ label, value }));
-
 	const displayContent = $derived(translatedContent ?? content);
 
 	/** Supersedes any in-flight run and clears its float entry. */
@@ -140,9 +137,9 @@
 		loadingStore.remove(`translate:${targetId}`);
 	}
 
-	async function handleLanguageSelect(option: { value: string }) {
-		targetLang = option.value;
-		if (option.value === viewState.language) {
+	async function handleLanguageSelect(lang: string) {
+		targetLang = lang;
+		if (lang === viewState.language) {
 			cancelTranslation();
 			translatedContent = null;
 			return;
@@ -161,12 +158,12 @@
 		loadingStore.start(entryId, {
 			source: 'frontend',
 			module: 'inference',
-			label: `Translate → ${LANG_NAMES[option.value] ?? option.value}`,
+			label: `Translate → ${LANG_NAMES[lang] ?? lang}`,
 			message: 'Translating…'
 		});
 
 		try {
-			const result = await translateMarkdown(source, option.value, {
+			const result = await translateMarkdown(source, lang, {
 				signal: abort.signal,
 				onProgress: (done, total) => {
 					if (session !== translateSession || total <= 1) return;
@@ -190,7 +187,7 @@
 			errorStore.report(error, {
 				feature: 'inference',
 				userMessage: 'Translation failed. Showing the original text.',
-				context: { language: option.value }
+				context: { language: lang }
 			});
 		} finally {
 			if (session === translateSession) {
@@ -230,24 +227,14 @@
 	{#if translatable}
 		<div class="markdown-wrapper">
 			<div class="translate-picker">
-				<SearchDropdown
-					value={targetLang}
-					options={languageOptions}
-					capitalize={false}
-					placeholder="Language"
-					searchPlaceholder="Search language..."
+				<LanguageDropdown
+					bind:value={targetLang}
+					busy={translating}
+					active={!!translatedContent}
 					onSelect={handleLanguageSelect}
-				>
-					{#snippet trigger()}
-						<Icon
-							name={translating ? 'LoaderCircle' : 'Languages'}
-							size={18}
-							color={translatedContent ? 'var(--primary-color)' : 'var(--gray-200)'}
-							class={translating ? 'spin' : undefined}
-							tooltipProps={{ content: translating ? 'Translating…' : 'Translate content' }}
-						/>
-					{/snippet}
-				</SearchDropdown>
+					align="end"
+					size={18}
+				/>
 			</div>
 			{@render markdownBody()}
 		</div>
@@ -267,23 +254,6 @@
 		top: -2rem;
 		right: -2rem;
 		z-index: 5;
-	}
-
-	/* The trigger sits at the right edge: open the panel leftward so it stays
-	 * inside the content column (the icon-trigger default opens rightward). */
-	.translate-picker :global(.search-dropdown.icon-trigger .panel) {
-		left: auto;
-		right: 0;
-	}
-
-	.translate-picker :global(.spin) {
-		animation: spin 1s linear infinite;
-	}
-
-	@keyframes spin {
-		to {
-			transform: rotate(360deg);
-		}
 	}
 
 	.markdown-container {
