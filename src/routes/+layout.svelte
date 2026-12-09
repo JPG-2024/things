@@ -335,7 +335,7 @@
 	// S speaks what is under the pointer: a registered markdown block wins over
 	// the hovered article card, which keeps its previous behavior (summary).
 	// It lives here instead of `+page.svelte` so every route gets it, including
-	// the ones rendering AnalysisPanel / FullContentModal / chat.
+	// the ones rendering AnalysisPanel / MarkdownModal / chat.
 	createHotkey(
 		'S',
 		async () => {

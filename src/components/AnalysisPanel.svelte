@@ -2,7 +2,7 @@
 	import { fly } from 'svelte/transition';
 	import MarkdownRenderer from '@/components/MarkdownRenderer.svelte';
 	import Spacer from '@/components/Spacer.component.svelte';
-	import Modal from '@/components/Modal.svelte';
+	import MarkdownModal from '@/components/MarkdownModal.svelte';
 	import Icon from '@/components/Icon.svelte';
 	import Tabs from '@/components/Tabs.svelte';
 	import PromptSettingsModal from '@/components/modals/PromptSettingsModal.svelte';
@@ -133,14 +133,20 @@
 
 	let rawModalIndex = $state<number | null>(null);
 	let rawModalText = $state('');
+	let rawModalLoading = $state(false);
 	let promptsOpen = $state(false);
 
 	async function openRawText(index: number) {
 		rawModalIndex = index;
 		rawModalText = '';
-		const window = visibleWindows[index];
-		if (!window) return;
-		rawModalText = await readRawWindow(article.url, window.start, window.end);
+		rawModalLoading = true;
+		try {
+			const window = visibleWindows[index];
+			if (!window) return;
+			rawModalText = await readRawWindow(article.url, window.start, window.end);
+		} finally {
+			rawModalLoading = false;
+		}
 	}
 
 	/**
@@ -279,13 +285,14 @@
 		<div class="chunk-pending">generating final block…</div>
 	{/if}
 
-	<Modal show={rawModalIndex !== null} onClose={() => (rawModalIndex = null)}>
-		{#if rawModalIndex !== null}
-			<div class="raw-text-modal-container">
-				<MarkdownRenderer content={rawModalText} translatable />
-			</div>
-		{/if}
-	</Modal>
+	<MarkdownModal
+		show={rawModalIndex !== null}
+		content={rawModalText}
+		loading={rawModalLoading}
+		onClose={() => (rawModalIndex = null)}
+		rawToggle={false}
+		compact
+	/>
 
 	<PromptSettingsModal show={promptsOpen} onClose={() => (promptsOpen = false)} />
 </div>
@@ -413,10 +420,6 @@
 	}
 
 	.final-section {
-	}
-
-	.raw-text-modal-container {
-		padding: 0 1rem;
 	}
 
 	.typing-cursor {

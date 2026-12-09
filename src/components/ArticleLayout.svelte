@@ -11,7 +11,7 @@
 	import AnalysisPanel from '@/components/AnalysisPanel.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import { youTubeVideoId } from '@/runners/articleSources';
-	import FullContentModal from './FullContentModal.svelte';
+	import MarkdownModal from './MarkdownModal.svelte';
 	import { readRawContent } from '@/lib/utils/rawContent';
 	import { openProfile } from '@/lib/utils/url';
 	import { downloadFavicon, faviconSrcForDomain } from '@/lib/urlRouter/faviconDownloader';
@@ -216,12 +216,13 @@
 	</div>
 </div>
 
-<FullContentModal
+<MarkdownModal
 	show={showFullContentModal}
 	content={rawContent}
 	loading={contentLoading}
 	title={article.title}
 	onClose={closeFullContent}
+	emptyMessage="No content available for this article."
 />
 
 <style>
