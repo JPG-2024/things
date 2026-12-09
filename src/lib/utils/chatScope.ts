@@ -9,7 +9,7 @@
  */
 import { normalizeYouTubeUrl } from '@/lib/utils/youtube/helpers';
 
-export type ChatScopeKind = 'article' | 'profile' | 'category' | 'library';
+export type ChatScopeKind = 'article' | 'profile' | 'category' | 'library' | 'text';
 
 export interface ChatScope {
 	kind: ChatScopeKind;
@@ -19,6 +19,10 @@ export interface ChatScope {
 	profileId?: string;
 	/** Hard filter: only chunks whose category list contains this id. */
 	category?: string;
+	/** Text inline that gives the conversation its context (clipboard, selection…). */
+	text?: string;
+	/** System prompt owned by this conversation; falls back to the global one. */
+	systemPrompt?: string;
 	/** Short label for the chat header; `null` when the scope is the library. */
 	label: string | null;
 }

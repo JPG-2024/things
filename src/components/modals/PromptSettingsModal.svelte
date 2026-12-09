@@ -11,8 +11,8 @@
 	let { show = false, onClose }: Props = $props();
 
 	/**
-	 * The editable messages of both window analytics, followed by the chat's
-	 * reasoning-title instruction.
+	 * The editable messages of both window analytics, the chat's reasoning-title
+	 * instruction and the clipboard explainer.
 	 */
 	const fields: { key: PromptKey; label: string; hint: string }[] = [
 		{
@@ -49,6 +49,16 @@
 			key: 'reasoningTitle',
 			label: 'Chat · Reasoning title instruction',
 			hint: 'Asked over each finished reasoning trace; its answer becomes the panel heading.'
+		},
+		{
+			key: 'agentExplainSystem',
+			label: 'Agent answer · System prompt',
+			hint: 'Role of the clipboard explainer. The clipboard text is appended at runtime, not here.'
+		},
+		{
+			key: 'agentExplainUser',
+			label: 'Agent answer · User instruction',
+			hint: 'First message sent by the explain-clipboard icon. The clipboard travels as context.'
 		}
 	];
 </script>

@@ -5,6 +5,8 @@
  * Kept free of runes and of the Tauri store so it stays testable on its own.
  */
 import {
+	AGENT_EXPLAIN_SYSTEM_MESSAGE,
+	AGENT_EXPLAIN_USER_MESSAGE,
 	RECURSIVE_SUMMARY_FINAL_USER_MESSAGE,
 	RECURSIVE_SUMMARY_SYSTEM_MESSAGE,
 	RECURSIVE_SUMMARY_USER_MESSAGE,
@@ -26,7 +28,9 @@ export type PromptKey =
 	| 'takeawaysSystem'
 	| 'takeawaysWindowUser'
 	| 'takeawaysFinalUser'
-	| 'reasoningTitle';
+	| 'reasoningTitle'
+	| 'agentExplainSystem'
+	| 'agentExplainUser';
 
 /** Snapshot of the built-in prompts: what an unset (or cleared) key runs with. */
 export const PROMPT_DEFAULTS: Record<PromptKey, string> = {
@@ -36,7 +40,9 @@ export const PROMPT_DEFAULTS: Record<PromptKey, string> = {
 	takeawaysSystem: TAKEAWAYS_SYSTEM_MESSAGE,
 	takeawaysWindowUser: TAKEAWAYS_WINDOW_USER_MESSAGE,
 	takeawaysFinalUser: TAKEAWAYS_FINAL_USER_MESSAGE,
-	reasoningTitle: REASONING_TITLE_INSTRUCTION
+	reasoningTitle: REASONING_TITLE_INSTRUCTION,
+	agentExplainSystem: AGENT_EXPLAIN_SYSTEM_MESSAGE,
+	agentExplainUser: AGENT_EXPLAIN_USER_MESSAGE
 };
 
 export const PROMPT_KEYS = Object.keys(PROMPT_DEFAULTS) as PromptKey[];

@@ -18,6 +18,8 @@
 	import type { ChatReasoningEffort } from '@/stores/viewStore.svelte';
 	import ChatAgentSteps from '@/components/ChatAgentSteps.component.svelte';
 	import ChatArticleBriefs from '@/components/ChatArticleBriefs.component.svelte';
+	import ChatContext from '@/components/ChatContext.svelte';
+	import MarkdownModal from '@/components/MarkdownModal.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 
 	let { onExit, id }: { onExit: () => void; id: string } = $props();
@@ -53,6 +55,15 @@
 				? 'Thinking…'
 				: null)
 	);
+
+	// Inline-text scope (clipboard): the chip rides on the first user bubble and
+	// opens the hidden context. It follows the FileDigit toggle: context off
+	// means neither the chip nor the text is sent.
+	const firstUserMessageId = $derived(slot.messages.find((msg) => msg.role === 'user')?.id ?? null);
+	const showContext = $derived(scope.kind === 'text' && !!scope.text?.trim() && slot.searchEnabled);
+	const contextText = $derived(scope.kind === 'text' ? (scope.text ?? '') : '');
+	const contextDetail = $derived(contextText ? `${contextText.length} chars` : undefined);
+	let contextModalOpen = $state(false);
 
 	function toggleReasoningMenu() {
 		reasoningMenuOpen = !reasoningMenuOpen;
@@ -200,6 +211,15 @@
 				in:messageEnter
 			>
 				{#if msg.role === 'user'}
+					{#if msg.id === firstUserMessageId && showContext}
+						<ChatContext
+							icon="ClipboardList"
+							label={scope.label ?? 'context'}
+							detail={contextDetail}
+							title="Clipboard context — click to view"
+							onClick={() => (contextModalOpen = true)}
+						/>
+					{/if}
 					<p class="chat-view__user-text">{msg.content}</p>
 				{:else if msg.role === 'reasoning'}
 					{#if msg.segments && msg.segments.length > 0}
@@ -430,6 +450,17 @@
 
 <!-- Outside the chat column: the settings editor owns its own fixed backdrop. -->
 <ConversationSettingsModal show={settingsOpen} onClose={() => (settingsOpen = false)} />
+
+<!-- Also outside the message column: `.chat-view__message` uses paint
+     containment, which would trap a fixed backdrop inside the bubble. -->
+<MarkdownModal
+	show={contextModalOpen}
+	content={contextText}
+	title={`Context: ${scope.label ?? 'text'}`}
+	onClose={() => (contextModalOpen = false)}
+	compact
+	maxWidth="900px"
+/>
 
 <style>
 	.chat-view {

@@ -25,6 +25,8 @@
 		type WebStoreArticleRecord
 	} from '@/stores/webStore';
 	import ToggleIcon from '@/components/ToggleIcon.svelte';
+	import ClipboardChatIcon from '@/components/ClipboardChatIcon.svelte';
+	import { promptState } from '@/stores/promptStore.svelte';
 	import Toolbar from '@/components/Toolbar.svelte';
 	import ToolbarDivider from '@/components/ToolbarDivider.svelte';
 	import { startLlamaHealthPolling } from '@/lib/utils/llamaHealth';
@@ -428,6 +430,14 @@
 						tooltipProps={{ content: 'capture only (no analysis)' }}
 					/>
 				</button>
+				<ClipboardChatIcon
+					icon="BookOpenText"
+					tooltip="explain clipboard for speech"
+					contextLabel="clipboard"
+					systemPrompt={promptState.resolve('agentExplainSystem')}
+					userPrompt={promptState.resolve('agentExplainUser')}
+					hotkey="E"
+				/>
 				<ToolbarDivider />
 				<button type="button" class="settings-trigger" aria-label="Toggle embeddings generation">
 					<ToggleIcon

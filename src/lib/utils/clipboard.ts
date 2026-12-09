@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { viewState } from '@/stores/viewStore.svelte';
 import { ttsState } from '@/stores/ttsStore.svelte';
 import { errorStore } from '@/stores/errorStore.svelte';
@@ -19,6 +19,15 @@ export const GLOBAL_CAPTURE_ONLY_TRIGGER_EVENT = 'global-capture-only-trigger';
  */
 export const GLOBAL_CLIPBOARD_TRIGGER_LABEL = 'Super + Alt + ↓';
 export const GLOBAL_CAPTURE_ONLY_TRIGGER_LABEL = 'Super + Alt + ↑';
+
+/**
+ * Reads the clipboard once. The Tauri command is the desktop path; the
+ * browser fallback keeps `bun run dev` (no shell) usable.
+ */
+export async function readClipboardText(): Promise<string> {
+	if (isTauri()) return invoke<string>('read_clipboard_text');
+	return (await navigator.clipboard?.readText?.()) ?? '';
+}
 
 /**
  * Routes clipboard content through the URL/raw pipeline.
@@ -49,7 +58,7 @@ export async function handleClipboardContent(text: string): Promise<void> {
  */
 export async function readClipboardAndHandle(): Promise<void> {
 	try {
-		const clipboardText = await invoke<string>('read_clipboard_text');
+		const clipboardText = await readClipboardText();
 		console.debug('[clipboard-shortcut] event received', {
 			length: clipboardText?.length ?? 0
 		});
@@ -76,7 +85,7 @@ export async function readClipboardAndHandle(): Promise<void> {
  */
 export async function captureClipboardLinks(): Promise<void> {
 	try {
-		const clipboardText = await invoke<string>('read_clipboard_text');
+		const clipboardText = await readClipboardText();
 		const trimmed = (clipboardText ?? '').trim();
 		if (!trimmed) return;
 		if (extractUrlList(trimmed).length === 0 && extractValidUrl(trimmed) === null) return;

@@ -58,7 +58,8 @@ function sameScope(a: ChatScope, b: ChatScope): boolean {
 		a.kind === b.kind &&
 		a.articleUrl === b.articleUrl &&
 		a.profileId === b.profileId &&
-		a.category === b.category
+		a.category === b.category &&
+		a.text === b.text
 	);
 }
 
@@ -91,7 +92,8 @@ export class ChatSlot {
 
 	/** Full-text scope: body cached per url; last divisor that fit is reused. */
 	fullTextCache: { url: string; content: string } | null = null;
-	fullTextDivisor: { url: string; divisor: number } | null = null;
+	/** `key` is the article url, or `'inline'` for clipboard/text scopes. */
+	fullTextDivisor: { key: string; divisor: number } | null = null;
 	/** Bumped by reset so a retrieval landing afterwards is discarded. */
 	requestEpoch = 0;
 	abortController: AbortController | null = null;
@@ -120,8 +122,8 @@ class ChatState {
 		// meaningless for the earlier ones. Re-opening the same scope keeps it.
 		if (slot.scope && !sameScope(slot.scope, scope)) this.resetSlot(id);
 		slot.scope = scope;
-		// A launcher forces "this article" scope plus retrieval on.
-		if (scope.kind === 'article') {
+		// A launcher forces "this article"/inline-text scope plus retrieval on.
+		if (scope.kind === 'article' || scope.kind === 'text') {
 			slot.searchEnabled = true;
 			viewState.chatSearchScope = 'view';
 		}
@@ -357,14 +359,19 @@ class ChatState {
 			viewState.chatSearchScope === 'view' && slot.scope && slot.scope.kind !== 'library'
 				? slot.scope
 				: null;
-		// Full-text scope replaces chunk retrieval with the raw body; any other
-		// scope keeps the chunk path (which no-ops while the service is down).
+		// A body carried locally by the scope (article file or inline text)
+		// replaces chunk retrieval; inline text never needs the embeddings
+		// service to be up.
+		const scopeCarriesBody = activeScope?.kind === 'article' || activeScope?.kind === 'text';
 		const scopeFilter =
-			slot.searchEnabled && (viewState.embeddingsServiceUp || activeScope?.kind === 'article')
+			slot.searchEnabled && (viewState.embeddingsServiceUp || scopeCarriesBody)
 				? activeScope
 				: null;
 		const fullTextUrl = scopeFilter?.kind === 'article' ? scopeFilter.articleUrl : undefined;
-		const fullText = fullTextUrl ? { url: fullTextUrl } : null;
+		const inlineText = scopeFilter?.kind === 'text' ? scopeFilter.text : undefined;
+		// Divisor memory is keyed by the body source: url for articles, a fixed
+		// slot for inline text so the next clipboard turn reuses the fit.
+		const bodyKey = fullTextUrl ?? (inlineText?.trim() ? 'inline' : undefined);
 		let sources: SearchChunkResult[] = [];
 		let rawBody: string | null = null;
 
@@ -385,8 +392,10 @@ class ChatState {
 			return;
 		}
 
-		if (fullText) {
-			rawBody = await this.loadFullText(slot, fullText.url);
+		if (inlineText) {
+			rawBody = inlineText.trim() || null;
+		} else if (fullTextUrl) {
+			rawBody = await this.loadFullText(slot, fullTextUrl);
 			if (rawBody === null) sources = await this.retrieveSources(slot, trimmed, scopeFilter);
 		} else {
 			sources = await this.retrieveSources(slot, trimmed, scopeFilter);
@@ -445,10 +454,16 @@ class ChatState {
 			}
 		}
 
+		// A conversation launched with its own system prompt (clipboard
+		// explainer) keeps it for every turn; otherwise the global one applies.
+		const systemPrompt =
+			slot.scope?.systemPrompt?.trim() ||
+			resolveConversationSystemPrompt(viewState.conversationSystemPrompt);
+
 		const historyForApi: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
 			{
 				role: 'system',
-				content: resolveConversationSystemPrompt(viewState.conversationSystemPrompt)
+				content: systemPrompt
 			}
 		];
 		for (const m of slot.messages) {
@@ -581,11 +596,11 @@ class ChatState {
 		};
 
 		try {
-			if (fullText && rawBody) {
+			if (bodyKey && rawBody) {
 				const result = await answerWindows(rawBody, trimmed, {
 					startDivisor:
-						slot.fullTextDivisor?.url === fullText.url ? slot.fullTextDivisor.divisor : undefined,
-					systemPrompt: resolveConversationSystemPrompt(viewState.conversationSystemPrompt),
+						slot.fullTextDivisor?.key === bodyKey ? slot.fullTextDivisor.divisor : undefined,
+					systemPrompt,
 					history: priorHistory,
 					signal,
 					onAttempt: (total) => (slot.windowStatus = `reading part 1/${total}`),
@@ -598,7 +613,7 @@ class ChatState {
 					onWindowReasoning: (index, total, token) =>
 						appendReasoning(token, `part ${index + 1}/${total}`)
 				});
-				slot.fullTextDivisor = { url: fullText.url, divisor: result.divisor };
+				slot.fullTextDivisor = { key: bodyKey, divisor: result.divisor };
 				if (!slot.streamedText.trim()) slot.streamedText = result.answer;
 				finish({
 					content: slot.streamedText,

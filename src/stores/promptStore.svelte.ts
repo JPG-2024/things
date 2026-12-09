@@ -21,7 +21,8 @@ let persistenceStarted = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
- * The editable prompts of the runner and the chat's reasoning-title task.
+ * The editable prompts of the runner, the chat's reasoning-title task and the
+ * clipboard explainer.
  *
  * Values are the raw editor state: `''` is a legitimate value meaning "not
  * configured", which {@link promptState.resolve} turns back into the default.
@@ -34,6 +35,8 @@ class PromptState {
 	takeawaysWindowUser = $state(PROMPT_DEFAULTS.takeawaysWindowUser);
 	takeawaysFinalUser = $state(PROMPT_DEFAULTS.takeawaysFinalUser);
 	reasoningTitle = $state(PROMPT_DEFAULTS.reasoningTitle);
+	agentExplainSystem = $state(PROMPT_DEFAULTS.agentExplainSystem);
+	agentExplainUser = $state(PROMPT_DEFAULTS.agentExplainUser);
 
 	/** Reads the current value of a key. */
 	get(key: PromptKey): string {
@@ -66,7 +69,9 @@ class PromptState {
 			takeawaysSystem: this.takeawaysSystem,
 			takeawaysWindowUser: this.takeawaysWindowUser,
 			takeawaysFinalUser: this.takeawaysFinalUser,
-			reasoningTitle: this.reasoningTitle
+			reasoningTitle: this.reasoningTitle,
+			agentExplainSystem: this.agentExplainSystem,
+			agentExplainUser: this.agentExplainUser
 		});
 	}
 }
@@ -100,6 +105,8 @@ export async function loadPrompts(): Promise<void> {
 		promptState.takeawaysWindowUser = merged.takeawaysWindowUser;
 		promptState.takeawaysFinalUser = merged.takeawaysFinalUser;
 		promptState.reasoningTitle = merged.reasoningTitle;
+		promptState.agentExplainSystem = merged.agentExplainSystem;
+		promptState.agentExplainUser = merged.agentExplainUser;
 	} catch (err) {
 		console.warn('[prompts] failed to load prompts', err);
 	}
