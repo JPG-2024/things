@@ -209,6 +209,13 @@ pub struct AssignCategoriesToArticleInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AssignCategoriesToArticlesInput {
+    pub article_urls: Vec<String>,
+    pub category_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AssignCategoriesToProfileInput {
     pub profile_id: String,
     pub category_ids: Vec<String>,
@@ -3467,6 +3474,80 @@ pub async fn assign_categories_to_article(
     Ok(())
 }
 
+/// Replace-all category assignment for several articles in one transaction.
+///
+/// Same semantics as `assign_categories_to_article` per url (the input is the
+/// full desired set), with the category existence check done once per batch.
+#[tauri::command]
+pub async fn assign_categories_to_articles(
+    app: AppHandle,
+    input: AssignCategoriesToArticlesInput,
+) -> Result<(), String> {
+    let mut conn = get_db(&app)?;
+
+    assign_article_categories(&mut conn, &input.article_urls, &input.category_ids)
+}
+
+fn assign_article_categories(
+    conn: &mut Connection,
+    article_urls: &[String],
+    category_ids: &[String],
+) -> Result<(), String> {
+    if article_urls.is_empty() {
+        return Ok(());
+    }
+
+    let tx = conn.transaction().map_err(|error| {
+        format!("Failed to start transaction for batch category assignment: {error}")
+    })?;
+
+    // Validated once: the same category set is written to every url.
+    for category_id in category_ids {
+        let category_exists: bool = tx
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM web_categories WHERE id = ?1 AND deleted_at IS NULL",
+                [category_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| {
+                format!("Failed to check existence of category '{category_id}': {error}")
+            })?;
+
+        if !category_exists {
+            return Err(format!(
+                "Category '{category_id}' does not exist or is deleted"
+            ));
+        }
+    }
+
+    for article_url in article_urls {
+        tx.execute(
+            "DELETE FROM article_category WHERE article_url = ?1",
+            params![article_url],
+        )
+        .map_err(|error| {
+            format!("Failed to clear existing categories for article url='{article_url}': {error}")
+        })?;
+
+        for category_id in category_ids {
+            tx.execute(
+                "INSERT OR IGNORE INTO article_category (article_url, category_id) VALUES (?1, ?2)",
+                params![article_url, category_id],
+            )
+            .map_err(|error| {
+                format!(
+                    "Failed to assign category '{category_id}' to article url='{article_url}': {error}"
+                )
+            })?;
+        }
+    }
+
+    tx.commit()
+        .map_err(|error| format!("Failed to commit batch category assignment: {error}"))?;
+
+    Ok(())
+}
+
 /// Replaces the categories linked to a profile (channel or domain).
 ///
 /// Replace-all, mirroring `assign_categories_to_article`: the input is the
@@ -5729,7 +5810,10 @@ mod tests {
         .expect("query raw");
 
         assert_eq!(
-            raw.articles.iter().map(|a| a.url.as_deref()).collect::<Vec<_>>(),
+            raw.articles
+                .iter()
+                .map(|a| a.url.as_deref())
+                .collect::<Vec<_>>(),
             vec![Some("raw-1700000000000")],
             "only the `raw-` prefixed url matches (a LIKE prefix, not a substring)"
         );
@@ -6120,6 +6204,58 @@ mod tests {
         delete_category_rows(&mut conn, "cat-a").expect("delete category");
         let deleted = assign_profile_categories(&mut conn, "channel", &["cat-a".into()]);
         assert!(deleted.is_err(), "deleted category must be rejected");
+    }
+
+    /// Batch replace-all: every url ends with exactly the desired set, and a
+    /// url that had other links loses them.
+    #[test]
+    fn assign_article_categories_replaces_the_set_for_every_url() {
+        let mut conn = build_in_memory_db();
+        insert_category(&conn, "cat-a", "Alpha");
+        insert_category(&conn, "cat-b", "Beta");
+        let urls = vec![
+            "https://example.com/1".to_string(),
+            "https://example.com/2".to_string(),
+        ];
+        for url in &urls {
+            insert_article(&conn, url, "channel", 1_000, None);
+        }
+        link_article_to_category(&conn, &urls[0], "cat-a");
+
+        assign_article_categories(&mut conn, &urls, &["cat-b".into()]).expect("assign batch");
+
+        let mut stmt = conn
+            .prepare("SELECT article_url, category_id FROM article_category ORDER BY article_url")
+            .expect("prepare read");
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("query links")
+            .collect::<Result<_, _>>()
+            .expect("collect links");
+
+        assert_eq!(
+            rows,
+            vec![
+                (urls[0].clone(), "cat-b".to_string()),
+                (urls[1].clone(), "cat-b".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn assign_article_categories_rejects_unknown_category_without_writing() {
+        let mut conn = build_in_memory_db();
+        insert_category(&conn, "cat-a", "Alpha");
+        let urls = vec!["https://example.com/1".to_string()];
+        insert_article(&conn, &urls[0], "channel", 1_000, None);
+
+        let result = assign_article_categories(&mut conn, &urls, &["cat-a".into(), "nope".into()]);
+        assert!(result.is_err(), "unknown category must be rejected");
+
+        let link_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM article_category", [], |r| r.get(0))
+            .expect("count links");
+        assert_eq!(link_count, 0, "the failed batch must roll back");
     }
 
     /// Q5 semantics: filtering reads stored links only — never the categories
@@ -6568,7 +6704,9 @@ mod tests {
         );
 
         // Channel branch reads the profile table.
-        assert!(profile_summary_row(&conn, "@channel").expect("channel summary").is_none());
+        assert!(profile_summary_row(&conn, "@channel")
+            .expect("channel summary")
+            .is_none());
         update_profile_summary_row(&conn, "@channel", Some("Covers science.".into()))
             .expect("write channel summary");
         assert_eq!(

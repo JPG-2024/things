@@ -193,6 +193,11 @@ export type AssignCategoriesToArticleInput = {
 	categoryIds: string[];
 };
 
+export type AssignCategoriesToArticlesInput = {
+	articleUrls: string[];
+	categoryIds: string[];
+};
+
 export type AssignCategoriesToProfileInput = {
 	profileId: string;
 	categoryIds: string[];
@@ -1173,6 +1178,16 @@ export async function assignCategoriesToArticle(
 	input: AssignCategoriesToArticleInput
 ): Promise<void> {
 	await invoke('assign_categories_to_article', { input });
+}
+
+/**
+ * Replace-all category assignment for several articles in one transaction.
+ * Same semantics as the single-article command, one IPC for the whole batch.
+ */
+export async function assignCategoriesToArticles(
+	input: AssignCategoriesToArticlesInput
+): Promise<void> {
+	await invoke('assign_categories_to_articles', { input });
 }
 
 /** Reads the category ids linked to a profile (channel or domain). */
