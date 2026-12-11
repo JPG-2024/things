@@ -11,6 +11,7 @@
 	import SearchDropdownField from '@/components/inputs/fields/SearchDropdownField.component.svelte';
 	import FieldsRow from '@/components/inputs/fields/FieldsRow.component.svelte';
 	import NumberField from '@/components/inputs/fields/NumberField.component.svelte';
+	import ColorField from '@/components/inputs/fields/ColorField.component.svelte';
 	import RangeSelector from '@/components/inputs/RangeSelector.svelte';
 	import TextField from '@/components/inputs/fields/TextField.component.svelte';
 	import ToggleField from '@/components/inputs/fields/ToggleField.component.svelte';
@@ -490,6 +491,22 @@
 		viewState.autoAnalysisExcludedCategoryIds = parseCategoryIds(value);
 	}
 
+	function rgbToHex(rgb: string): string {
+		const match = rgb.match(/\d+/g);
+		if (!match || match.length < 3) return '#fae4c0';
+		const r = parseInt(match[0]);
+		const g = parseInt(match[1]);
+		const b = parseInt(match[2]);
+		return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+	}
+
+	function hexToRgb(hex: string): string {
+		const r = parseInt(hex.slice(1, 3), 16);
+		const g = parseInt(hex.slice(3, 5), 16);
+		const b = parseInt(hex.slice(5, 7), 16);
+		return `rgb(${r}, ${g}, ${b})`;
+	}
+
 	const languageOptions = [
 		{ label: 'Spanish', value: 'es' },
 		{ label: 'English', value: 'en' },
@@ -519,6 +536,30 @@
 		tooltip="Language used for generated text and labels."
 		bind:value={viewState.language}
 	/>
+
+	<Spacer title="Interface" icon="Palette">
+		<div class="inference-section">
+			<ToggleField
+				label="Glow effects"
+				tooltip="Enable the glow on icons, borders and highlights."
+				bind:checked={viewState.glowEnabled}
+			/>
+			<FieldsRow columns={2}>
+				<ColorField
+					label="Primary color"
+					tooltip="Accent color used for highlights, icons and focus states."
+					value={rgbToHex(viewState.primaryColor)}
+					onChange={(hex) => (viewState.primaryColor = hexToRgb(hex))}
+				/>
+				<ColorField
+					label="Background color"
+					tooltip="Base background color of the app."
+					value={rgbToHex(viewState.backgroundColor)}
+					onChange={(hex) => (viewState.backgroundColor = hexToRgb(hex))}
+				/>
+			</FieldsRow>
+		</div>
+	</Spacer>
 
 	<Spacer title="AI Provider" icon="Cloud" opened>
 		<div class="inference-section">

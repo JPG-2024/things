@@ -49,31 +49,6 @@
 	import MusicTab from './tabs/MusicTab.svelte';
 	import DomainsTab from './tabs/DomainsTab.svelte';
 
-	function rgbToHex(rgb: string): string {
-		const match = rgb.match(/\d+/g);
-		if (!match || match.length < 3) return '#fae4c0';
-		const r = parseInt(match[0]);
-		const g = parseInt(match[1]);
-		const b = parseInt(match[2]);
-		return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
-	}
-
-	function handleColorChange(e: Event) {
-		const hex = (e.target as HTMLInputElement).value;
-		const r = parseInt(hex.slice(1, 3), 16);
-		const g = parseInt(hex.slice(3, 5), 16);
-		const b = parseInt(hex.slice(5, 7), 16);
-		viewState.primaryColor = `rgb(${r}, ${g}, ${b})`;
-	}
-
-	function handleBgColorChange(e: Event) {
-		const hex = (e.target as HTMLInputElement).value;
-		const r = parseInt(hex.slice(1, 3), 16);
-		const g = parseInt(hex.slice(3, 5), 16);
-		const b = parseInt(hex.slice(5, 7), 16);
-		viewState.backgroundColor = `rgb(${r}, ${g}, ${b})`;
-	}
-
 	let toolbarEl = $state<HTMLDivElement>();
 	let searchInput = $state<{ focus: () => void } | null>(null);
 	let filtersStripEl = $state<HTMLDivElement>();
@@ -473,39 +448,6 @@
 				>
 					<Icon name="SlidersHorizontal" size={25} />
 				</button>
-
-				<ToolbarDivider />
-
-				<button type="button" class="settings-trigger" aria-label="Toggle glow effects">
-					<ToggleIcon
-						name="Plug"
-						bind:checked={viewState.glowEnabled}
-						tooltipProps={{ content: 'glow effects' }}
-					/>
-				</button>
-
-				<label
-					class="color-dot-trigger"
-					aria-label="Change primary color"
-					use:tooltip={{ content: 'Change primary color' }}
-				>
-					<span class="color-dot" style:background-color={viewState.primaryColor}></span>
-					<input
-						type="color"
-						class="color-picker-input"
-						value={rgbToHex(viewState.primaryColor)}
-						oninput={handleColorChange}
-					/>
-				</label>
-				<label class="color-dot-trigger" aria-label="Change background color">
-					<span class="color-dot" style:background-color={viewState.backgroundColor}></span>
-					<input
-						type="color"
-						class="color-picker-input"
-						value={rgbToHex(viewState.backgroundColor)}
-						oninput={handleBgColorChange}
-					/>
-				</label>
 			</div>
 		</Toolbar>
 	</div>
@@ -574,8 +516,6 @@
 		align-items: center;
 		grid-area: actions;
 		justify-self: end;
-		/* Wrap instead of overflowing when the window is narrow. */
-		flex-wrap: wrap;
 		justify-content: flex-end;
 		row-gap: 0.3rem;
 	}
@@ -619,7 +559,7 @@
 		/* Full-bleed: span the viewport (main insets its children by the page
 		   gutter) while `.dashboard-content` re-applies the gutter to the
 		   article grid. */
-		width: calc(100% + 2 * var(--page-gutter-x));
+		max-width: 100%;
 		margin-inline: calc(var(--page-gutter-x) * -1);
 		/* In flow under the header: main is a 100vh flex column, so this fills
 		   the height left by the toolbar. The filters panel overlays it instead
@@ -670,6 +610,7 @@
 
 	.dashboard-content {
 		overflow-y: auto;
+
 		padding-inline: var(--page-gutter-x);
 	}
 
@@ -686,7 +627,7 @@
 		   dashboard below flexes to fill the remaining height, so the header
 		   needs no clearance padding and stays aligned with the content.
 		   The header is a single Toolbar, so no flex-column stack is needed. */
-		--toolbar-padding: 18px;
+		--toolbar-padding: 12px;
 		position: relative;
 		z-index: 10;
 		width: 100%;
@@ -766,45 +707,5 @@
 
 	.filters-trigger:hover {
 		filter: drop-shadow(0 0 10px var(--primary-color));
-	}
-
-	.color-dot-trigger {
-		all: unset;
-		position: relative;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		cursor: pointer;
-		padding: 0.45rem;
-		flex-shrink: 0;
-	}
-
-	.color-dot {
-		display: block;
-		width: 15px;
-		height: 15px;
-		flex-shrink: 0;
-		border-radius: 50%;
-		border: 1px solid color-mix(in srgb, var(--primary-color) 60%, transparent);
-		box-shadow: 0 0 6px color-mix(in srgb, var(--primary-color) 35%, transparent);
-		transition:
-			box-shadow 0.15s,
-			transform 0.15s;
-	}
-
-	.color-dot-trigger:hover .color-dot {
-		box-shadow: 0 0 10px color-mix(in srgb, var(--primary-color) 60%, transparent);
-		transform: scale(1.05);
-	}
-
-	.color-picker-input {
-		position: absolute;
-		inset: 0;
-		opacity: 0;
-		width: 100%;
-		height: 100%;
-		cursor: pointer;
-		border: none;
-		padding: 0;
 	}
 </style>
