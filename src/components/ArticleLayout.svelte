@@ -151,7 +151,7 @@
 			     raw articles have no domain, so they get its ClipboardType badge. -->
 			<ProfileThumb src={faviconSrc} size={30} shape="rounded" decorative fallback="badge" />
 		</span>
-		<RevealText text={readyTitle} reveal={viewState.loaded} fontSize="0.95rem" dot />
+		<RevealText text={readyTitle} reveal={viewState.loaded} fontSize="2rem" dot />
 	</div>
 
 	{#if hasMedia}

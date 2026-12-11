@@ -834,7 +834,7 @@
 	.player-profile-shuffle {
 		background: none;
 		position: absolute;
-		left: 1rem;
+		left: 1.3rem;
 		bottom: 0.3rem;
 		z-index: 2;
 	}

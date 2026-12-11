@@ -153,7 +153,7 @@
 
 	.profile-thumb {
 		display: block;
-		border-radius: 50%;
+		border-radius: var(--radius-md);
 		object-fit: cover;
 		flex-shrink: 0;
 		transition: transform 0.1s;

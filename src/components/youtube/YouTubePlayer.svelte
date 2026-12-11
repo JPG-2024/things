@@ -32,12 +32,9 @@
 	.yt-wrapper {
 		position: relative;
 		width: 110%;
-		border-radius: var(--radius-md);
+		border-radius: var(--radius-lg);
 		overflow: hidden;
 		border: none;
-		border: 3px solid var(--article-border);
-		border-radius: var(--radius-md);
-		border-style: dashed;
 	}
 
 	/* Maintain aspect ratio */

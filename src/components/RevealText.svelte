@@ -26,6 +26,7 @@
 		overflow-wrap: anywhere;
 		font-family: var(--font-secondary);
 		font-variant: all-small-caps;
+		color: white;
 	}
 
 	.reveal-text.dot::after {
