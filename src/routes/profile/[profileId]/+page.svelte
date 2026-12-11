@@ -141,7 +141,7 @@
 			const result = await deleteProfileById(profileId);
 			if (result.success) {
 				articleFilters.removeById(profileId);
-				articleCacheStore.invalidateProfiles();
+				articleCacheStore.removeProfile(profileId);
 				void navigateBack();
 			}
 		} finally {
@@ -184,7 +184,9 @@
 				});
 			}
 
-			await regenerateSummary();
+			// The summary is an LLM call: it paints its own loading state and
+			// must not keep the fetch spinner (or the button) blocked.
+			void regenerateSummary();
 		} catch (error) {
 			console.error('Failed to fetch missing profile videos', error);
 		} finally {

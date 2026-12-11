@@ -43,7 +43,7 @@
 			console.error('Failed to refresh profile', error);
 		}
 		articleCacheStore.invalidateProfiles();
-		await articleCacheStore.fetchProfilesWithArticles({ force: true });
+		await (isDomain ? articleCacheStore.refreshDomains() : articleCacheStore.refreshProfiles());
 	}
 
 	async function handleNavigateToArticle(article: ArticleRecord) {

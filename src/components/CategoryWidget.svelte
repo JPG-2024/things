@@ -75,7 +75,7 @@
 			const result = await deleteProfileById(categoryId);
 			if (result.success) {
 				articleFilters.removeById(categoryId);
-				articleCacheStore.invalidate();
+				articleCacheStore.removeProfile(categoryId);
 				await onDeleted?.(categoryId);
 			}
 		} finally {

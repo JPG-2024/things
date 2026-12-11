@@ -219,8 +219,8 @@
 		const result = await deleteProfileById(profileId);
 		if (result.success) {
 			articleFilters.removeById(profileId);
-			articleCacheStore.invalidateProfiles();
-			await articleCacheStore.fetchProfilesWithArticles({ force: true });
+			articleCacheStore.removeProfile(profileId);
+			await Promise.all([articleCacheStore.refreshProfiles(), articleCacheStore.refreshDomains()]);
 		}
 	}
 
@@ -242,7 +242,7 @@
 				console.error('Failed to fetch profile videos', error);
 			}
 			articleCacheStore.invalidateProfiles();
-			await articleCacheStore.fetchProfilesWithArticles({ force: true });
+			await articleCacheStore.refreshProfiles();
 		},
 		() => ({
 			enabled: viewState.hoveredProfileName !== null,
@@ -422,15 +422,15 @@
 					/>
 				</button>
 				<ToolbarDivider />
-				<!-- 					<button
-						type="button"
-						class="settings-trigger"
-						onclick={() => drawersState.open('downloads')}
-						aria-label="Open downloads"
-					>
-						<Icon name="ListMusic" size={18} />
-					</button>
-				<ToolbarDivider /> -->
+				<button
+					type="button"
+					class="settings-trigger"
+					onclick={() => drawersState.open('downloads')}
+					aria-label="Open downloads"
+				>
+					<Icon name="ListMusic" size={18} />
+				</button>
+				<ToolbarDivider />
 				<button
 					type="button"
 					class="settings-trigger"
@@ -560,6 +560,7 @@
 		   gutter) while `.dashboard-content` re-applies the gutter to the
 		   article grid. */
 		max-width: 100%;
+		align-self: stretch;
 		margin-inline: calc(var(--page-gutter-x) * -1);
 		/* In flow under the header: main is a 100vh flex column, so this fills
 		   the height left by the toolbar. The filters panel overlays it instead

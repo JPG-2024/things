@@ -105,18 +105,29 @@ export class PaginationResource<TItem, TParams> {
 	}
 
 	/**
-	 * Re-queries the window already on screen (the first `items.length` rows)
-	 * so readers pick up rows written after the list was fetched, without
-	 * collapsing a scrolled list back to page one the way `fetch({ force })`
-	 * does. No-op until something is loaded: an empty list still fetches on
-	 * demand through `fetch()`, which stays stale until then.
+	 * Re-queries the window already on screen so readers pick up rows written
+	 * after the list was fetched, without collapsing a scrolled list back to
+	 * page one the way `fetch({ force })` does.
+	 *
+	 * An empty list re-fetches page one (a window query of zero rows would
+	 * never bring the first rows in). A list within a single page asks for a
+	 * whole page instead of its exact count: a list showing one row would
+	 * otherwise ask for one row and miss everything captured after it.
 	 */
 	async refreshLoaded(): Promise<void> {
-		if (this.params === undefined || this.items.length === 0) {
+		if (this.params === undefined) {
 			return;
 		}
 
-		const windowSize = this.items.length;
+		if (this.items.length === 0) {
+			// An in-flight fetch will bring its rows; claiming the resource
+			// here would only discard its result.
+			if (this.loading) return;
+			await this.fetch(this.params, { force: true });
+			return;
+		}
+
+		const windowSize = this.items.length <= this.pageSize ? this.pageSize : this.items.length;
 		// The list is not claimed (no `fetchId` bump): a refresh is a background
 		// repaint and must never invalidate an in-flight `loadMore` — its
 		// `finally` would then leave `loading` stuck true and freeze the

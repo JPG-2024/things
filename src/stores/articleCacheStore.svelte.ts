@@ -206,6 +206,8 @@ class ArticleCacheStore {
 	): PaginationResource<ArticleRecord, ArticlesParams> {
 		const key = this.profileResourceKey(profileId);
 		let resource = this.profileArticlesResources.get(key);
+
+		console.log(resource);
 		if (!resource) {
 			resource = new PaginationResource<ArticleRecord, ArticlesParams>(
 				ARTICLES_PAGE_SIZE,
@@ -744,12 +746,43 @@ class ArticleCacheStore {
 		this.domains.invalidate();
 	}
 
+	/**
+	 * Re-queries the loaded profile/domain window after an external change
+	 * (a delete, a scrape). The window is kept as-is instead of collapsing a
+	 * paged list back to page one; nothing loaded is a no-op until the next
+	 * fetch.
+	 */
+	async refreshProfiles(): Promise<void> {
+		await this.profiles.refreshLoaded();
+	}
+
+	async refreshDomains(): Promise<void> {
+		await this.domains.refreshLoaded();
+	}
+
 	invalidateCategoryArticles() {
 		this.categoryArticlesResource.invalidate();
 	}
 
 	invalidateArticles() {
 		this.articles.invalidate();
+	}
+
+	/**
+	 * Drops matching rows from a list resource and keeps its pagination
+	 * counters aligned, so the next `loadMore` fetches from the right
+	 * `OFFSET` instead of skipping rows the pruned window used to cover.
+	 */
+	private pruneRows<TParams>(
+		resource: PaginationResource<ArticleRecord, TParams>,
+		predicate: (article: ArticleRecord) => boolean
+	): number {
+		const removed = resource.remove(predicate);
+		if (removed === 0) return 0;
+		resource.total = Math.max(0, resource.total - removed);
+		resource.offset = resource.items.length;
+		resource.hasMore = resource.offset < resource.total;
+		return removed;
 	}
 
 	/**
@@ -762,11 +795,7 @@ class ArticleCacheStore {
 		resource: PaginationResource<ArticleRecord, TParams>,
 		url: string
 	): void {
-		const removed = resource.remove((article) => article.url === url);
-		if (removed === 0) return;
-		resource.total = Math.max(0, resource.total - removed);
-		resource.offset = resource.items.length;
-		resource.hasMore = resource.offset < resource.total;
+		this.pruneRows(resource, (article) => article.url === url);
 	}
 
 	/**
@@ -904,32 +933,17 @@ class ArticleCacheStore {
 
 		const hasUrl = (article: ArticleRecord) => urls.has(article.url ?? '');
 
-		const removedArticles = this.articles.remove(hasUrl);
-		this.articles.total = Math.max(0, this.articles.total - removedArticles);
-		this.articles.offset = this.articles.items.length;
-		this.articles.hasMore = this.articles.offset < this.articles.total;
-
-		const removedMusic = this.music.remove(hasUrl);
-		this.music.total = Math.max(0, this.music.total - removedMusic);
-		this.music.offset = this.music.items.length;
-		this.music.hasMore = this.music.offset < this.music.total;
-
-		const removedRaw = this.raw.remove(hasUrl);
-		this.raw.total = Math.max(0, this.raw.total - removedRaw);
-		this.raw.offset = this.raw.items.length;
-		this.raw.hasMore = this.raw.offset < this.raw.total;
+		this.pruneRows(this.articles, hasUrl);
+		this.pruneRows(this.music, hasUrl);
+		this.pruneRows(this.raw, hasUrl);
 
 		// Prune every cached per-profile list too, keeping each resource's
 		// pagination counters consistent so its next loadMore stays aligned.
 		for (const resource of this.profileArticlesResources.values()) {
-			const removedFromProfile = resource.remove(hasUrl);
-			resource.total = Math.max(0, resource.total - removedFromProfile);
-			resource.offset = resource.items.length;
-			resource.hasMore = resource.offset < resource.total;
+			this.pruneRows(resource, hasUrl);
 		}
 
-		this.categoryArticlesResource.remove(hasUrl);
-		this.categoryArticlesResource.offset = this.categoryArticlesResource.items.length;
+		this.pruneRows(this.categoryArticlesResource, hasUrl);
 
 		const filterProfileArticles = (items: ArticleProfile[]) =>
 			items
@@ -976,6 +990,89 @@ class ArticleCacheStore {
 			this.categoryPages.set(categoryId, entry);
 		}
 
+		this.profiles.invalidate();
+		this.domains.invalidate();
+		this.categoryPagesStale = true;
+	}
+
+	/**
+	 * Drops a deleted profile (and its articles) from every loaded list.
+	 *
+	 * The Rust delete cascades over the profile's article rows, so without
+	 * this the article lists and the profile-grouped stacks keep rendering
+	 * rows whose profile no longer exists until some unrelated refetch. Local
+	 * pruning only: the database rows are already gone. A domain delete also
+	 * removes its channels, so both the article's profile and domain are
+	 * matched.
+	 */
+	removeProfile(profileId: string): void {
+		const id = this.profileResourceKey(profileId);
+		const matchesEntity = (value: string | null | undefined) =>
+			typeof value === 'string' && value.trim().toLowerCase() === id;
+		const matchesArticle = (article: ArticleRecord) =>
+			matchesEntity(article.profileId) ||
+			matchesEntity(article.profile) ||
+			matchesEntity(article.domain);
+
+		// Its cached article list is keyed by the same normalized id.
+		this.profileArticlesResources.delete(id);
+
+		this.pruneRows(this.articles, matchesArticle);
+		this.pruneRows(this.music, matchesArticle);
+		this.pruneRows(this.raw, matchesArticle);
+		this.pruneRows(this.categoryArticlesResource, matchesArticle);
+		for (const resource of this.profileArticlesResources.values()) {
+			this.pruneRows(resource, matchesArticle);
+		}
+
+		const pruneCards = (items: ArticleProfile[]): ArticleProfile[] =>
+			items
+				.filter((profile) => !matchesEntity(profile.id) && !matchesEntity(profile.domainId))
+				.map((profile) => {
+					if (!profile.articles) return profile;
+					const articles = profile.articles.filter((article) => !matchesArticle(article));
+					const removed = profile.articles.length - articles.length;
+					return {
+						...profile,
+						articles,
+						count:
+							typeof profile.count === 'number'
+								? Math.max(0, profile.count - removed)
+								: profile.count
+					};
+				});
+
+		this.profiles.replace(pruneCards);
+		this.domains.replace(pruneCards);
+
+		// Collect first, then mutate in place: a SvelteMap must not be mutated
+		// while being iterated, and its reactivity is per-instance.
+		const pruned: Array<[string, CategoryPageEntry]> = [];
+		const emptied: string[] = [];
+		for (const [categoryId, entry] of this.categoryPages) {
+			const articles = entry.articles.filter((article) => !matchesArticle(article));
+			if (articles.length === entry.articles.length) continue;
+			if (articles.length === 0) {
+				emptied.push(categoryId);
+				continue;
+			}
+			pruned.push([categoryId, { ...entry, articles }]);
+		}
+		for (const categoryId of emptied) {
+			this.categoryPages.delete(categoryId);
+		}
+		for (const [categoryId, entry] of pruned) {
+			this.categoryPages.set(categoryId, entry);
+		}
+
+		// Raw search rows live on viewState, not in a resource.
+		if (viewState.rawSearchResults) {
+			viewState.rawSearchResults = viewState.rawSearchResults.filter(
+				(result) => !matchesArticle(result.article)
+			);
+		}
+
+		// Rows beyond the loaded window are pruned by the next fetch.
 		this.profiles.invalidate();
 		this.domains.invalidate();
 		this.categoryPagesStale = true;
