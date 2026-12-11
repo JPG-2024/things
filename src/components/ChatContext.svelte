@@ -34,11 +34,8 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 0.35rem;
-		margin-bottom: 0.4rem;
-		padding: 0.15rem 0.55rem;
-		border-radius: var(--radius-lg);
-		border: 1px solid color-mix(in srgb, var(--primary-color) 40%, transparent);
-		color: var(--primary-color);
+		margin: 1rem 0;
+		color: var(--bg-color);
 		font-size: 0.65rem;
 		line-height: 1.2;
 		white-space: nowrap;

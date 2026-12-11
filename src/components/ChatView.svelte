@@ -650,7 +650,7 @@
 
 	.chat-view__message {
 		max-width: 85%;
-		padding: 0.5rem 1rem;
+		padding: 1rem;
 		font-size: 0.8rem;
 		line-height: 1.6;
 		color: var(--primary-color);

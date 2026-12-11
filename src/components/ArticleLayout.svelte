@@ -151,7 +151,7 @@
 			     raw articles have no domain, so they get its ClipboardType badge. -->
 			<ProfileThumb src={faviconSrc} size={30} shape="rounded" decorative fallback="badge" />
 		</span>
-		<RevealText text={readyTitle} reveal={viewState.loaded} fontSize="2rem" dot />
+		<RevealText text={readyTitle} reveal={viewState.loaded} fontSize="1rem" dot />
 	</div>
 
 	{#if hasMedia}
@@ -316,11 +316,12 @@
 	}
 
 	.category-editor_container {
+		width: fit-content;
 		display: flex;
 		align-items: center;
 		background-image: var(--toolbar-gradient, none);
 		gap: 2rem;
-		padding: 0.5rem;
+		padding: 0.5rem 1rem;
 	}
 
 	.category-editor_container :global(.article-category-editor) {

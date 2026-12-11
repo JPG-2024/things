@@ -393,11 +393,11 @@
 	}
 
 	.category-row {
-		width: 100%;
+		width: fit-content;
 		display: flex;
 		align-items: center;
 		gap: 2rem;
-		padding: 0.5rem;
+		padding: 0.5rem 1rem;
 		background-image: var(--toolbar-gradient, none);
 	}
 
