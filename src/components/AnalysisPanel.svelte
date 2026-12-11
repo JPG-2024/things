@@ -229,12 +229,12 @@
 	</div>
 
 	{#if viewState.analysisTab === 'summary'}
-		{#if isRunning && progress && progress.total > 0}
+		<!-- 		{#if isRunning && progress && progress.total > 0}
 			<div class="progress-row">
 				<span class="progress-label">analysing windows</span>
 				<span class="progress-count">{progress.done}/{progress.total}</span>
 			</div>
-		{/if}
+		{/if} -->
 
 		{#if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
 			<!-- Owns the `@container` context of the grid: it reacts to the width
@@ -277,9 +277,9 @@
 	{#if finalBlock}
 		<div class="final-section">
 			<MarkdownRenderer content={finalBlock} translatable={!isStreamingFinal} />
-			{#if isStreamingFinal}
+			<!-- 			{#if isStreamingFinal}
 				<span class="typing-cursor" aria-hidden="true">▍</span>
-			{/if}
+			{/if} -->
 		</div>
 	{:else if isStreamingFinal}
 		<div class="chunk-pending">generating final block…</div>

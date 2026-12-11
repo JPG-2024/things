@@ -18,9 +18,9 @@
 		in:fly={{ x: -20, duration: 200 }}
 	>
 		<Icon name="TriangleAlert" size={10} color="#ff8a8a" />
-		{#key lastErrorId}
+		<!-- 		{#key lastErrorId}
 			<span class="error-center__badge">{errorCount}</span>
-		{/key}
+		{/key} -->
 	</button>
 {/if}
 
