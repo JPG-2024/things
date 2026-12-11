@@ -74,6 +74,16 @@ export interface ArticleRunOptions {
 	 * later `full` run.
 	 */
 	title?: string;
+	/**
+	 * Thumbnail already being downloaded by the caller (a profile refresh
+	 * prefetches the batch in parallel). The run awaits it instead of
+	 * downloading the same image again, serially.
+	 */
+	thumbnailTask?: Promise<{
+		thumbnail: string;
+		thumbnailSrc: string;
+		mediaDirectory: string;
+	} | null>;
 	/** Analytic to run; defaults to the active analysis tab. */
 	analysisType?: AnalysisType;
 	/**
@@ -251,7 +261,16 @@ export async function runArticle(
 	throwIfRunCancelled(url);
 
 	const existing = await getArticleByUrl(url);
-	const existingAnalysis = force ? null : await getArticleAnalysis(url);
+	// A row that does not exist yet cannot have an analysis: skip the read.
+	const existingAnalysis = force || !existing ? null : await getArticleAnalysis(url);
+
+	// The caller may already be downloading the thumbnail of this run (a
+	// profile refresh prefetches the whole batch in parallel). Waiting here
+	// costs nothing: the download is in flight and would otherwise happen
+	// serially in the source step.
+	const prefetchedThumbnail = options.thumbnailTask
+		? await options.thumbnailTask.catch(() => null)
+		: null;
 
 	// --- 1. SOURCE -------------------------------------------------------
 	// Pipeline progress only mirrors on the article on screen: a background
@@ -274,7 +293,7 @@ export async function runArticle(
 		mode,
 		force,
 		rawText: options.rawText,
-		existingThumbnail: existing?.thumbnail ?? null,
+		existingThumbnail: prefetchedThumbnail?.thumbnail ?? existing?.thumbnail ?? null,
 		profile: options.profile,
 		// The file exists as soon as it is downloaded: painting it here keeps
 		// the media column from waiting for the rest of the card (channel
@@ -331,12 +350,30 @@ export async function runArticle(
 	// `onThumbnail` just painted, blinking the player until `decorationTask`
 	// lands (which can be well into the analysis).
 	const thumbnail =
-		source.thumbnail ?? paintedThumbnail.current?.thumbnail ?? existing?.thumbnail ?? null;
+		source.thumbnail ??
+		paintedThumbnail.current?.thumbnail ??
+		prefetchedThumbnail?.thumbnail ??
+		existing?.thumbnail ??
+		null;
 	const thumbnailSrc =
-		source.thumbnailSrc ?? paintedThumbnail.current?.thumbnailSrc ?? existing?.thumbnailSrc ?? null;
-	const mediaDirectory = source.mediaDirectory ?? existing?.mediaDirectory ?? null;
-	const profile = source.profile ?? existing?.profile ?? null;
-	const profilePictureSrc = source.profilePictureSrc ?? existing?.profilePictureSrc ?? null;
+		source.thumbnailSrc ??
+		paintedThumbnail.current?.thumbnailSrc ??
+		prefetchedThumbnail?.thumbnailSrc ??
+		existing?.thumbnailSrc ??
+		null;
+	const mediaDirectory =
+		source.mediaDirectory ??
+		prefetchedThumbnail?.mediaDirectory ??
+		existing?.mediaDirectory ??
+		null;
+	// The caller may already know the channel (a profile refresh scraped it
+	// once): using it here keeps the decoration from reporting it as new.
+	const profile = source.profile ?? options.profile?.id ?? existing?.profile ?? null;
+	const profilePictureSrc =
+		source.profilePictureSrc ??
+		options.profile?.profilePictureSrc ??
+		existing?.profilePictureSrc ??
+		null;
 	let title = options.title ?? source.title ?? existing?.title ?? null;
 	const date = source.date ?? existing?.date ?? null;
 
@@ -377,14 +414,20 @@ export async function runArticle(
 		const skipAutoAnalysis = mode === 'full' && !force && (await isAutoAnalysisExcluded(profile));
 		const effectiveMode: ArticleMode = skipAutoAnalysis ? 'metadata' : mode;
 
-		await saveArticle(url, {
-			title,
-			thumbnail,
-			directory: mediaDirectory,
-			profile,
-			date,
-			mode: effectiveMode === 'metadata' ? 'metadata' : undefined
-		});
+		// The row was just read: hand it over so the upsert does not query it
+		// again.
+		await saveArticle(
+			url,
+			{
+				title,
+				thumbnail,
+				directory: mediaDirectory,
+				profile,
+				date,
+				mode: effectiveMode === 'metadata' ? 'metadata' : undefined
+			},
+			existing
+		);
 
 		// A `metadata` run stops here: the article is captured and pending.
 		if (effectiveMode === 'metadata') {
@@ -614,10 +657,14 @@ export async function runArticle(
 		// card come back after its run ended.
 		if (!isRunCancelled(url)) {
 			const partial = await decorationTask;
+			// Only values the decoration actually improved are worth a second
+			// write: a prefetched thumbnail or a channel resolved by the caller
+			// is already on the row, and rewriting it would cost an upsert (and
+			// its read) per article for nothing.
 			const decorated =
-				partial.thumbnail !== undefined ||
-				partial.mediaDirectory !== undefined ||
-				partial.profile !== undefined;
+				(partial.thumbnail !== undefined && partial.thumbnail !== thumbnail) ||
+				(partial.mediaDirectory !== undefined && partial.mediaDirectory !== mediaDirectory) ||
+				(partial.profile !== undefined && partial.profile !== profile);
 
 			if (decorated && !isRunCancelled(url)) {
 				await saveArticle(url, {

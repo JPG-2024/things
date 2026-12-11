@@ -461,9 +461,14 @@ class ArticleManager {
 				const { articleCacheStore } = await import('@/stores/articleCacheStore.svelte');
 				articleCacheStore.invalidate();
 
-				const refreshed = await getArticleByUrl(entry.url);
-				if (refreshed && articleState.isCurrent(entry.url)) {
-					this.paintArticle(refreshed);
+				// Only the article on screen needs the repaint: a background
+				// run's card is repainted by the batch-end refresh, so reading
+				// its row here would be one DB round trip per queued video.
+				if (articleState.isCurrent(entry.url)) {
+					const refreshed = await getArticleByUrl(entry.url);
+					if (refreshed) {
+						this.paintArticle(refreshed);
+					}
 				}
 			}
 		}

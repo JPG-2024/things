@@ -1,8 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
-import { buildYouTubeProfileUrl } from '@/lib/utils/youtube/helpers';
-import { normalizeYouTubeUrl } from '@/lib/utils/youtube/helpers';
+import {
+	buildYouTubeProfileUrl,
+	normalizeYouTubeUrl,
+	youTubeVideoId
+} from '@/lib/utils/youtube/helpers';
+import { getYouTubeThumbnailUrl } from '@/lib/utils/youtube';
 import { downloadImageUrl, getMediaSrc } from '@/lib/utils/files';
-import { assignCategoriesToArticle, getProfileCategories, saveProfile } from '@/stores/webStore';
+import { assignCategoriesToArticles, getProfileCategories, saveProfile } from '@/stores/webStore';
+import { viewState } from '@/stores/viewStore.svelte';
 import { errorStore } from '@/stores/errorStore.svelte';
 import { loadingStore } from '@/stores/loadingStore.svelte';
 import {
@@ -46,6 +51,61 @@ export interface YoutubeVideoInfo {
 	id: string;
 	/** YouTube handle / channel identifier, e.g. `@syntaxfm` (extracted from `https://www.youtube.com/@syntaxfm`). Previously a full URL. */
 	profile: string;
+}
+
+/** Parallel thumbnail downloads: network-bound, so a small pool pays off. */
+const THUMBNAIL_PREFETCH_CONCURRENCY = 4;
+
+type ThumbnailTask = Promise<{
+	thumbnail: string;
+	thumbnailSrc: string;
+	mediaDirectory: string;
+} | null>;
+
+/**
+ * Starts the thumbnail downloads of a batch with bounded concurrency and
+ * returns them per url.
+ *
+ * The queue entry carries the promise, so a run never waits for the whole
+ * batch: it awaits its own download, which is already in flight, instead of
+ * downloading the same image serially when its turn comes.
+ */
+function prefetchThumbnails(videos: YouTubeVideo[]): Map<string, ThumbnailTask> {
+	const tasks = new Map<string, ThumbnailTask>();
+	const queue = [...videos];
+
+	const worker = async (): Promise<void> => {
+		for (let video = queue.shift(); video; video = queue.shift()) {
+			const videoId = youTubeVideoId(video.url);
+			if (!videoId) continue;
+
+			const task = (async () => {
+				try {
+					const { mediaDirectory, fileName } = await downloadImageUrl(
+						getYouTubeThumbnailUrl(videoId),
+						viewState.thumbnailReductionMagnitud
+					);
+					return {
+						thumbnail: fileName,
+						thumbnailSrc: await getMediaSrc(fileName),
+						mediaDirectory
+					};
+				} catch (error) {
+					console.warn('[scrapStore] thumbnail prefetch failed', video.url, error);
+					return null;
+				}
+			})();
+			tasks.set(video.url, task);
+			// Holds this worker on one download: the pool, not the batch size,
+			// decides how many requests are in flight.
+			await task;
+		}
+	};
+
+	const workers = Math.min(THUMBNAIL_PREFETCH_CONCURRENCY, queue.length);
+	void Promise.all(Array.from({ length: workers }, worker));
+
+	return tasks;
 }
 
 class ScrapState {
@@ -279,6 +339,9 @@ class ScrapState {
 			const skippedExisting = normalized.length - missing.length;
 
 			const toFetch = missing.slice(0, maxVideos);
+			// Thumbnails are independent network fetches: warm them all (bounded)
+			// while the queue saves the videos one by one.
+			const thumbnailTasks = prefetchThumbnails(toFetch);
 
 			const { articleManager } = await import('@/runners/articleManager.svelte');
 
@@ -317,7 +380,10 @@ class ScrapState {
 						profile: knownProfile,
 						// The channel scrape already carries the title: the card
 						// is stored with it instead of waiting for a `full` run.
-						title: video.title ?? undefined
+						title: video.title ?? undefined,
+						// In flight since the batch started: the run awaits it
+						// instead of downloading the thumbnail again.
+						thumbnailTask: thumbnailTasks.get(video.url)
 					});
 					fetched++;
 				} catch (err) {
@@ -373,12 +439,12 @@ class ScrapState {
 					try {
 						const categoryIds = await getProfileCategories(normalizedProfileId);
 						if (categoryIds.length > 0) {
-							for (const video of toFetch) {
-								await assignCategoriesToArticle({
-									articleUrl: video.url,
-									categoryIds
-								});
-							}
+							// One transaction for the whole batch instead of one
+							// round trip per video.
+							await assignCategoriesToArticles({
+								articleUrls: toFetch.map((video) => video.url),
+								categoryIds
+							});
 						}
 					} catch (error) {
 						console.error('[scrapStore] failed to copy profile categories after the batch', error);
