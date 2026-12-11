@@ -259,7 +259,7 @@ category ids (the id is shown next to the name on each category page). When the
 article's profile — channel or domain — carries one of those categories, the
 runner stops after step 3 and stores the row as `mode: 'metadata'`: no windows,
 title, classifier or embeddings are generated. The raw body is still written,
-so the analysis panel's rerun (and the tab / window-level controls) remains the
+so the analysis panel's rerun (and the window-level control) remains the
 explicit opt-in. The list starts empty; a built-in `music` category can seed it
 later. A failed category read falls back to analysing, so the exclusion never
 silently loses an analysis.

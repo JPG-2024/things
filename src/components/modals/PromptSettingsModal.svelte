@@ -11,7 +11,7 @@
 	let { show = false, onClose }: Props = $props();
 
 	/**
-	 * The editable messages of both window analytics, the chat's reasoning-title
+	 * The editable messages of the window analytic, the chat's reasoning-title
 	 * instruction and the clipboard explainer.
 	 */
 	const fields: { key: PromptKey; label: string; hint: string }[] = [
@@ -29,21 +29,6 @@
 			key: 'finalUser',
 			label: 'Summary · Final result instruction',
 			hint: 'Asked once over the joined window summaries.'
-		},
-		{
-			key: 'takeawaysSystem',
-			label: 'Takeaways · System prompt (all windows)',
-			hint: 'Role given to every takeaway call, including the streamed merge.'
-		},
-		{
-			key: 'takeawaysWindowUser',
-			label: 'Takeaways · Window instruction',
-			hint: 'Asked for each window; the window text is appended below it.'
-		},
-		{
-			key: 'takeawaysFinalUser',
-			label: 'Takeaways · Final result instruction',
-			hint: 'Asked once over the joined window takeaways; its answer streams into the panel.'
 		},
 		{
 			key: 'reasoningTitle',

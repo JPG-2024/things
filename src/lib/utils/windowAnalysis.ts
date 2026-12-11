@@ -1,20 +1,16 @@
 /**
- * Window analysis — the shared engine of both article analytics.
+ * Window analysis — the shared engine of the article analytic.
  *
- * Two processors (summary and takeaways) use the same split → process → merge
- * loop: every window is compressed first, then the merge call compresses the
- * stitched window results. When the context overflows, the run climbs the
- * window-divisor ladder (`1 → 2 → 4 → 8 → 16`) and the level it *actually*
- * executed is reported back, so the caller can store it instead of deducing it.
+ * The summary processor runs the split → process → merge loop: every window is
+ * compressed first, then the merge call compresses the stitched window
+ * results. When the context overflows, the run climbs the window-divisor
+ * ladder (`1 → 2 → 4 → 8 → 16`) and the level it *actually* executed is
+ * reported back, so the caller can store it instead of deducing it.
  */
 import { splitByLevels, splitByMarkdownHeaders } from '@/lib/utils/splitText';
 import { isContextSizeError } from '@/runners/shared/contextSizeError';
 import type { ArticleWindow, WindowPayload } from '@/types/articleAnalysis.types';
-import type {
-	TakeawaysChunkData,
-	TakeawaysProcessor,
-	WindowSummaryChunkData
-} from '@/runners/shared/processors';
+import type { WindowSummaryChunkData } from '@/runners/shared/processors';
 
 export { reconstructChunks } from '@/lib/utils/splitText';
 
@@ -70,7 +66,7 @@ export interface AnalysisRunOptions {
 
 export type AnalyzeWindowsOptions = AnalysisRunOptions;
 
-/** Result of an analysis run. `summary` holds the final block of either analytic. */
+/** Result of an analysis run. */
 export interface AnalysisRunResult {
 	windows: ArticleWindow[];
 	summary: string;
@@ -312,36 +308,9 @@ export async function analyzeWindows(
 		processChunk: (text, index) => processor.processChunk(text, index),
 		toWindowData: (data) => ({
 			summary: data.summary,
-			...(data.title ? { title: data.title } : {}),
-			analysisType: 'summary'
+			...(data.title ? { title: data.title } : {})
 		}),
 		combine: async (chunks, finalOptions) =>
 			(await processor.combineChunks(chunks, finalOptions)).summary
-	});
-}
-
-export interface AnalyzeTakeawaysOptions extends AnalysisRunOptions {
-	/** Processor override for tests; defaults to the app processor. */
-	processor?: TakeawaysProcessor;
-}
-
-export type AnalyzeTakeawaysResult = AnalysisRunResult;
-
-/** Runs the takeaways processor through the very same window engine. */
-export async function analyzeTakeaways(
-	content: string,
-	options: AnalyzeTakeawaysOptions
-): Promise<AnalyzeTakeawaysResult> {
-	const processor =
-		options.processor ??
-		(await import('@/runners/shared/processors')).windowTakeawaysProcessor.build({
-			model: options.model
-		});
-
-	return runAnalysis<TakeawaysChunkData>(content, options, {
-		processChunk: (text, index, signal) => processor.processChunk(text, index, { signal }),
-		toWindowData: (data) => ({ summary: data.takeaways, analysisType: 'takeaways' }),
-		combine: async (chunks, finalOptions) =>
-			(await processor.combineChunks(chunks, finalOptions)).takeaways
 	});
 }

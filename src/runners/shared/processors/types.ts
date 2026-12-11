@@ -1,6 +1,6 @@
 /**
  * Contracts of the window processors of the article runner: the summary
- * (the persisted analytic) and the takeaways (on-demand, streamed).
+ * (the persisted analytic).
  */
 
 /** Result of summarizing one window. */
@@ -34,24 +34,6 @@ export interface WindowSummaryProcessor {
 	) => Promise<WindowSummaryFinal>;
 }
 
-/** Result of extracting the takeaways of one window. */
-export interface TakeawaysChunkData {
-	takeaways: string;
-}
-
-/** Result of merging every window's takeaways. */
-export interface TakeawaysFinal {
-	takeaways: string;
-}
-
-/** Configuration of the window-takeaways processor. */
-export interface TakeawaysProcessorConfig {
-	/** Model to use for the takeaway calls. */
-	model?: string;
-	/** Extra completion options merged into every call. */
-	completionOptions?: Record<string, unknown>;
-}
-
 /** Options that apply to one merge call. */
 export interface CombineOptions {
 	signal?: AbortSignal;
@@ -59,30 +41,7 @@ export interface CombineOptions {
 	onToken?: (token: string) => void;
 }
 
-/** The window-takeaways processor. */
-export interface TakeawaysProcessor {
-	/** Extracts the takeaways of one window. */
-	processChunk: (
-		chunk: string,
-		index: number,
-		options?: { signal?: AbortSignal }
-	) => Promise<TakeawaysChunkData>;
-	/** Merges the partial takeaways; the final call streams its answer. */
-	combineChunks: (
-		results: TakeawaysChunkData[],
-		options?: CombineOptions
-	) => Promise<TakeawaysFinal>;
-}
-
-/** Definition of a processor: its type tag and how to build it. */
-export type ProcessorDef = WindowSummaryProcessorDef | TakeawaysProcessorDef;
-
 export interface WindowSummaryProcessorDef {
 	type: 'windowSummary';
 	build: (config: WindowSummaryProcessorConfig) => WindowSummaryProcessor;
-}
-
-export interface TakeawaysProcessorDef {
-	type: 'windowTakeaways';
-	build: (config: TakeawaysProcessorConfig) => TakeawaysProcessor;
 }

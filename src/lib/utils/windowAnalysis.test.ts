@@ -147,8 +147,7 @@ describe('analyzeWindows', () => {
 		expect(result.windows.length).toBeGreaterThan(0);
 		expect(result.windows[0].data).toEqual({
 			summary: 'window summary',
-			title: 'Window title',
-			analysisType: 'summary'
+			title: 'Window title'
 		});
 	});
 
@@ -170,8 +169,7 @@ describe('analyzeWindows', () => {
 		expect(result.windows).toHaveLength(1);
 		expect(result.windows[0].data).toEqual({
 			summary: 'window summary',
-			title: 'Window title',
-			analysisType: 'summary'
+			title: 'Window title'
 		});
 	});
 });

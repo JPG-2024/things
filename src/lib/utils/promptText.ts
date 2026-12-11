@@ -10,10 +10,7 @@ import {
 	RECURSIVE_SUMMARY_FINAL_USER_MESSAGE,
 	RECURSIVE_SUMMARY_SYSTEM_MESSAGE,
 	RECURSIVE_SUMMARY_USER_MESSAGE,
-	REASONING_TITLE_INSTRUCTION,
-	TAKEAWAYS_FINAL_USER_MESSAGE,
-	TAKEAWAYS_SYSTEM_MESSAGE,
-	TAKEAWAYS_WINDOW_USER_MESSAGE
+	REASONING_TITLE_INSTRUCTION
 } from '@/lib/utils/inference/prompts';
 
 /**
@@ -25,9 +22,6 @@ export type PromptKey =
 	| 'windowSystem'
 	| 'windowUser'
 	| 'finalUser'
-	| 'takeawaysSystem'
-	| 'takeawaysWindowUser'
-	| 'takeawaysFinalUser'
 	| 'reasoningTitle'
 	| 'agentExplainSystem'
 	| 'agentExplainUser';
@@ -37,9 +31,6 @@ export const PROMPT_DEFAULTS: Record<PromptKey, string> = {
 	windowSystem: RECURSIVE_SUMMARY_SYSTEM_MESSAGE,
 	windowUser: RECURSIVE_SUMMARY_USER_MESSAGE,
 	finalUser: RECURSIVE_SUMMARY_FINAL_USER_MESSAGE,
-	takeawaysSystem: TAKEAWAYS_SYSTEM_MESSAGE,
-	takeawaysWindowUser: TAKEAWAYS_WINDOW_USER_MESSAGE,
-	takeawaysFinalUser: TAKEAWAYS_FINAL_USER_MESSAGE,
 	reasoningTitle: REASONING_TITLE_INSTRUCTION,
 	agentExplainSystem: AGENT_EXPLAIN_SYSTEM_MESSAGE,
 	agentExplainUser: AGENT_EXPLAIN_USER_MESSAGE

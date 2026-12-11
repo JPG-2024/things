@@ -4,11 +4,10 @@
 	import Spacer from '@/components/Spacer.component.svelte';
 	import MarkdownModal from '@/components/MarkdownModal.svelte';
 	import Icon from '@/components/Icon.svelte';
-	import Tabs from '@/components/Tabs.svelte';
 	import PromptSettingsModal from '@/components/modals/PromptSettingsModal.svelte';
 	import RangeSelector from '@/components/inputs/RangeSelector.svelte';
 	import { articleState } from '@/stores/articleStore.svelte';
-	import { ANALYSIS_TABS, viewState } from '@/stores/viewStore.svelte';
+	import { viewState } from '@/stores/viewStore.svelte';
 	import { articleManager } from '@/runners/articleManager.svelte';
 	import { readRawWindow } from '@/lib/utils/rawContent';
 	import { detectSource } from '@/runners/articleSources';
@@ -17,7 +16,7 @@
 		WINDOW_DIVISOR_LADDER,
 		windowLevelForDivisor
 	} from '@/lib/utils/windowAnalysis';
-	import type { AnalysisType, ArticleWindow } from '@/types/articleAnalysis.types';
+	import type { ArticleWindow } from '@/types/articleAnalysis.types';
 
 	type Props = {
 		/** Windows to render. Defaults to the ones of the open article. */
@@ -150,19 +149,6 @@
 	}
 
 	/**
-	 * The tab selects which processor runs. Switching it re-runs the analysis
-	 * with the other analytic, which regenerates the final block — and with it
-	 * the title — from that processor's result.
-	 */
-	function handleTabChange(tabId: string) {
-		const url = article.url;
-		const analysisType = tabId as AnalysisType;
-		if (!url || isRunning || analysisType === article.analysis?.analysisType) return;
-		viewState.analysisTab = analysisType;
-		articleManager.rerunAnalysis(url, { analysisType });
-	}
-
-	/**
 	 * Re-runs only the analysis (windows) and the title of the article. The
 	 * category is never overwritten by a rerun.
 	 */
@@ -177,10 +163,7 @@
 		if (index === executedLevel) return;
 
 		viewState.windowLevel = index;
-		articleManager.rerunAnalysis(article.url, {
-			windowLevel: index,
-			analysisType: viewState.analysisTab
-		});
+		articleManager.rerunAnalysis(article.url, { windowLevel: index });
 	}
 </script>
 
@@ -193,15 +176,9 @@
 {/snippet}
 
 <div class="analysis-shell">
-	<!-- Always rendered, so both the analysis type and the prompts are
-		 configurable even before the first run. -->
+	<!-- Always rendered, so the prompts are configurable even before the
+		 first run. -->
 	<div class="analysis-tabs">
-		<Tabs
-			tabs={ANALYSIS_TABS}
-			bind:activeTab={viewState.analysisTab}
-			disabled={isRunning}
-			onTabChange={handleTabChange}
-		/>
 		{#if showLevelControl}
 			<span class="level-label">window</span>
 			<div class="level-slider">
@@ -228,50 +205,48 @@
 		</span>
 	</div>
 
-	{#if viewState.analysisTab === 'summary'}
-		<!-- 		{#if isRunning && progress && progress.total > 0}
-			<div class="progress-row">
-				<span class="progress-label">analysing windows</span>
-				<span class="progress-count">{progress.done}/{progress.total}</span>
-			</div>
-		{/if} -->
+	<!-- 		{#if isRunning && progress && progress.total > 0}
+		<div class="progress-row">
+			<span class="progress-label">analysing windows</span>
+			<span class="progress-count">{progress.done}/{progress.total}</span>
+		</div>
+	{/if} -->
 
-		{#if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
-			<!-- Owns the `@container` context of the grid: it reacts to the width
-			 of this column, not of the window (the filters panel makes those
-			 differ). Kept off `.analysis-shell` so the fixed backdrop of the
-			 raw-text modal is not trapped by the containment. -->
-			<div class="windows-container">
-				<Spacer title="Windows" bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
-					<div class="chunks-grid" bind:this={gridEl}>
-						<!-- 						{#if isRunning && visibleWindows.length === 0}
-							<div class="chunk-pending">waiting for the first window…</div>
-						{/if} -->
-						{#each visibleWindows as window, index (window.index)}
-							<div class="chunk-item" transition:fly={{ duration: 300, y: 100 }}>
-								<div class="chunk-heading">
-									{#if window.data.title}
-										<span class="chunk-title">{window.data.title}</span>
-									{/if}
-									<span class="chunk-raw-trigger">
-										<Icon
-											name="Code"
-											size={22}
-											ariaLabel="View raw text"
-											tooltipProps={{ content: 'View raw text' }}
-											onClick={() => void openRawText(index)}
-										/>
-									</span>
-								</div>
-								<div class="chunk-summary">
-									<MarkdownRenderer content={window.data.summary} fontSize={0.7} />
-								</div>
+	{#if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
+		<!-- Owns the `@container` context of the grid: it reacts to the width
+		 of this column, not of the window (the filters panel makes those
+		 differ). Kept off `.analysis-shell` so the fixed backdrop of the
+		 raw-text modal is not trapped by the containment. -->
+		<div class="windows-container">
+			<Spacer title="Windows" bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
+				<div class="chunks-grid" bind:this={gridEl}>
+					<!-- 						{#if isRunning && visibleWindows.length === 0}
+						<div class="chunk-pending">waiting for the first window…</div>
+					{/if} -->
+					{#each visibleWindows as window, index (window.index)}
+						<div class="chunk-item" transition:fly={{ duration: 300, y: 100 }}>
+							<div class="chunk-heading">
+								{#if window.data.title}
+									<span class="chunk-title">{window.data.title}</span>
+								{/if}
+								<span class="chunk-raw-trigger">
+									<Icon
+										name="Code"
+										size={22}
+										ariaLabel="View raw text"
+										tooltipProps={{ content: 'View raw text' }}
+										onClick={() => void openRawText(index)}
+									/>
+								</span>
 							</div>
-						{/each}
-					</div>
-				</Spacer>
-			</div>
-		{/if}
+							<div class="chunk-summary">
+								<MarkdownRenderer content={window.data.summary} fontSize={0.7} />
+							</div>
+						</div>
+					{/each}
+				</div>
+			</Spacer>
+		</div>
 	{/if}
 
 	{#if finalBlock}

@@ -31,9 +31,6 @@ class PromptState {
 	windowSystem = $state(PROMPT_DEFAULTS.windowSystem);
 	windowUser = $state(PROMPT_DEFAULTS.windowUser);
 	finalUser = $state(PROMPT_DEFAULTS.finalUser);
-	takeawaysSystem = $state(PROMPT_DEFAULTS.takeawaysSystem);
-	takeawaysWindowUser = $state(PROMPT_DEFAULTS.takeawaysWindowUser);
-	takeawaysFinalUser = $state(PROMPT_DEFAULTS.takeawaysFinalUser);
 	reasoningTitle = $state(PROMPT_DEFAULTS.reasoningTitle);
 	agentExplainSystem = $state(PROMPT_DEFAULTS.agentExplainSystem);
 	agentExplainUser = $state(PROMPT_DEFAULTS.agentExplainUser);
@@ -66,9 +63,6 @@ class PromptState {
 			windowSystem: this.windowSystem,
 			windowUser: this.windowUser,
 			finalUser: this.finalUser,
-			takeawaysSystem: this.takeawaysSystem,
-			takeawaysWindowUser: this.takeawaysWindowUser,
-			takeawaysFinalUser: this.takeawaysFinalUser,
 			reasoningTitle: this.reasoningTitle,
 			agentExplainSystem: this.agentExplainSystem,
 			agentExplainUser: this.agentExplainUser
@@ -101,9 +95,6 @@ export async function loadPrompts(): Promise<void> {
 		promptState.windowSystem = merged.windowSystem;
 		promptState.windowUser = merged.windowUser;
 		promptState.finalUser = merged.finalUser;
-		promptState.takeawaysSystem = merged.takeawaysSystem;
-		promptState.takeawaysWindowUser = merged.takeawaysWindowUser;
-		promptState.takeawaysFinalUser = merged.takeawaysFinalUser;
 		promptState.reasoningTitle = merged.reasoningTitle;
 		promptState.agentExplainSystem = merged.agentExplainSystem;
 		promptState.agentExplainUser = merged.agentExplainUser;

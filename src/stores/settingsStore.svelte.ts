@@ -141,7 +141,6 @@ function serializeView() {
 		conversationFrequencyPenalty: viewState.conversationFrequencyPenalty,
 		conversationPresencePenalty: viewState.conversationPresencePenalty,
 		windowLevel: viewState.windowLevel,
-		analysisTab: viewState.analysisTab,
 		autoAnalysisExcludedCategoryIds: $state.snapshot(viewState.autoAnalysisExcludedCategoryIds),
 		thumbnailReductionMagnitud: viewState.thumbnailReductionMagnitud,
 		markdownFontSize: viewState.markdownFontSize,
@@ -347,9 +346,6 @@ function applyView(raw: unknown): void {
 	}
 	if (typeof raw.windowLevel === 'number') {
 		viewState.windowLevel = clampWindowLevel(raw.windowLevel);
-	}
-	if (raw.analysisTab === 'summary' || raw.analysisTab === 'takeaways') {
-		viewState.analysisTab = raw.analysisTab;
 	}
 	if (Array.isArray(raw.autoAnalysisExcludedCategoryIds)) {
 		viewState.autoAnalysisExcludedCategoryIds = normalizeCategoryIds(

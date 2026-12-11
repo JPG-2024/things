@@ -1,14 +1,11 @@
 /**
  * Domain types of the MVP article runner.
  *
- * The pipeline produces exactly one analytic per article — a window summary or
- * window takeaways — and persists its final block in `web_articles.summary` +
+ * The pipeline produces exactly one analytic per article — a window summary —
+ * and persists its final block in `web_articles.summary` +
  * one `article_windows` row per window. There is no task model: an article is
  * either analysed or it is not.
  */
-
-/** Which window analytic produced the final block of an analysis. */
-export type AnalysisType = 'summary' | 'takeaways';
 
 /** Where an article came from. */
 export type ArticleSource = 'web' | 'youtube' | 'raw';
@@ -29,10 +26,8 @@ export type ArticleMode = 'full' | 'metadata';
  * an `ALTER TABLE`. `summary` is the key the pipeline always produces.
  */
 export interface WindowPayload {
-	/** Text of this window in the active analytic (summary or takeaways). */
+	/** Summary of this window. */
 	summary: string;
-	/** Analytic that produced it; absent on rows written before the switch. */
-	analysisType?: AnalysisType;
 	[key: string]: unknown;
 }
 
@@ -51,10 +46,8 @@ export interface ArticleWindow {
 export interface ArticleAnalysis {
 	/** Every analysed window, in article order. */
 	windows: ArticleWindow[];
-	/** Final block of the active analytic, whatever processor produced it. */
+	/** Final block of the analysis. */
 	summary: string;
-	/** Which processor produced the final block. */
-	analysisType: AnalysisType;
 	/**
 	 * Window divisor that was actually executed.
 	 *

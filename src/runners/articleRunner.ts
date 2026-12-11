@@ -21,7 +21,6 @@ import {
 	setArticleError
 } from '@/stores/webStore';
 import {
-	analyzeTakeaways,
 	analyzeWindows,
 	clampWindowLevel,
 	WINDOW_DIVISOR_LADDER,
@@ -48,7 +47,7 @@ import { isRunCancelled, throwIfRunCancelled } from '@/runners/shared/runCancell
 import { isAutoAnalysisExcluded } from '@/runners/shared/analysisExclusion';
 import { embedAnalysis } from '@/lib/utils/embeddingAnalysis';
 import { errorStore } from '@/stores/errorStore.svelte';
-import type { AnalysisType, ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
+import type { ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
 
 /** Options of a run. */
 export interface ArticleRunOptions {
@@ -84,8 +83,6 @@ export interface ArticleRunOptions {
 		thumbnailSrc: string;
 		mediaDirectory: string;
 	} | null>;
-	/** Analytic to run; defaults to the active analysis tab. */
-	analysisType?: AnalysisType;
 	/**
 	 * Category ids picked when the run was enqueued. The snapshot travels with
 	 * the queue entry: a later filter change or navigation must not retag an
@@ -130,13 +127,12 @@ export interface ArticleRunResult {
  * repaint the article on screen (D17).
  */
 function analysisStream(
-	url: string,
-	analysisType: AnalysisType
+	url: string
 ): Pick<AnalysisRunOptions, 'onAttempt' | 'onWindow' | 'onFinalStart' | 'onFinalToken'> {
 	return {
 		onAttempt: (total) => {
 			if (!articleState.isCurrent(url)) return;
-			articleState.setAnalysis({ windows: [], summary: '', divisor: null, analysisType });
+			articleState.setAnalysis({ windows: [], summary: '', divisor: null });
 			// The final block has not started: keep `finalStreaming` null so the
 			// panel stays in the window pass until `onFinalStart` flips it.
 			articleState.setFinalStreaming(null);
@@ -150,8 +146,7 @@ function analysisStream(
 			articleState.setAnalysis({
 				windows: [...current, window],
 				summary: '',
-				divisor: null,
-				analysisType
+				divisor: null
 			});
 			articleState.setProgress({ done: index + 1, total });
 		},
@@ -164,17 +159,6 @@ function analysisStream(
 			articleState.appendFinalToken(token);
 		}
 	};
-}
-
-/** Runs whichever analytic the active tab selected through the shared engine. */
-async function runAnalysisForArticle(
-	body: string,
-	options: AnalysisRunOptions,
-	analysisType: AnalysisType
-): Promise<Awaited<ReturnType<typeof analyzeWindows>>> {
-	return analysisType === 'takeaways'
-		? analyzeTakeaways(body, options)
-		: analyzeWindows(body, options);
 }
 
 /**
@@ -467,7 +451,6 @@ export async function runArticle(
 		let summary = existingAnalysis?.summary ?? '';
 		let divisor = existingAnalysis?.divisor ?? null;
 		let reusedAnalysis = false;
-		const analysisType: AnalysisType = options.analysisType ?? viewState.analysisTab;
 
 		const hasUsableAnalysis =
 			!force && existingAnalysis !== null && existingAnalysis.windows.length > 0;
@@ -503,16 +486,12 @@ export async function runArticle(
 			// Web articles split by markdown headings: no knob, no clamp.
 			const splitByHeaders = detectSource(url) === 'web';
 
-			const analysis = await runAnalysisForArticle(
-				body,
-				{
-					divisor: splitByHeaders ? null : requestedDivisor,
-					splitByHeaders,
-					model: viewState.aiModel,
-					...analysisStream(url, analysisType)
-				},
-				analysisType
-			);
+			const analysis = await analyzeWindows(body, {
+				divisor: splitByHeaders ? null : requestedDivisor,
+				splitByHeaders,
+				model: viewState.aiModel,
+				...analysisStream(url)
+			});
 
 			windows = analysis.windows;
 			summary = analysis.summary;
@@ -525,7 +504,7 @@ export async function runArticle(
 		}
 
 		if (articleState.isCurrent(url)) {
-			articleState.setAnalysis({ windows, summary, divisor, analysisType });
+			articleState.setAnalysis({ windows, summary, divisor });
 			articleState.setFinalStreaming(null);
 		}
 
@@ -716,7 +695,7 @@ async function assignForcedFilterCategory(url: string, forcedIds: string[]): Pro
  */
 export async function rerunArticleAnalysis(
 	url: string,
-	options: { windowLevel?: number; analysisType?: AnalysisType } = {}
+	options: { windowLevel?: number } = {}
 ): Promise<ArticleRunResult> {
 	throwIfRunCancelled(url);
 	const body = (await readRawContent(url)) ?? '';
@@ -734,19 +713,14 @@ export async function rerunArticleAnalysis(
 		articleState.setStatus('running');
 	}
 
-	const analysisType: AnalysisType = options.analysisType ?? viewState.analysisTab;
 	let analysis: Awaited<ReturnType<typeof analyzeWindows>>;
 	try {
-		analysis = await runAnalysisForArticle(
-			body,
-			{
-				divisor: splitByHeaders ? null : requestedDivisor,
-				splitByHeaders,
-				model: viewState.aiModel,
-				...analysisStream(url, analysisType)
-			},
-			analysisType
-		);
+		analysis = await analyzeWindows(body, {
+			divisor: splitByHeaders ? null : requestedDivisor,
+			splitByHeaders,
+			model: viewState.aiModel,
+			...analysisStream(url)
+		});
 	} catch (error) {
 		if (articleState.isCurrent(url)) articleState.setFinalStreaming(null);
 		throw error;
@@ -764,8 +738,7 @@ export async function rerunArticleAnalysis(
 		articleState.setAnalysis({
 			windows: analysis.windows,
 			summary: analysis.summary,
-			divisor: analysis.divisor,
-			analysisType
+			divisor: analysis.divisor
 		});
 		articleState.setFinalStreaming(null);
 	}
