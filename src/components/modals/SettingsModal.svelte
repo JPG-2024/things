@@ -870,7 +870,7 @@
 					bind:value={viewState.chatAgentSnippetCapChars}
 				/>
 			</FieldsRow>
-			<FieldsRow columns={3}>
+			<FieldsRow columns={2}>
 				<NumberField
 					label="Search results cap"
 					min={1}
@@ -879,10 +879,19 @@
 					bind:value={viewState.chatAgentSearchResultCap}
 				/>
 				<NumberField
+					label="Links result cap"
+					min={1}
+					max={100}
+					tooltip="How many links one extract_web_links call may list."
+					bind:value={viewState.chatAgentLinksResultCap}
+				/>
+			</FieldsRow>
+			<FieldsRow columns={2}>
+				<NumberField
 					label="Read body cap (chars)"
 					min={1000}
 					max={50000}
-					tooltip="Body characters one read_raw_content call may return before it is truncated."
+					tooltip="Body characters one read_raw_content or read_web_page call may return before it is truncated."
 					bind:value={viewState.chatAgentReadBodyCapChars}
 				/>
 				<NumberField

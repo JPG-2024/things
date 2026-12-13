@@ -10,7 +10,7 @@ mock.module('@tauri-apps/api/core', () => ({
 	}
 }));
 
-const { extractArticle } = await import('./articleExtractor');
+const { extractArticle, extractLinks } = await import('./articleExtractor');
 
 afterEach(() => {
 	lastCall = null;
@@ -82,6 +82,57 @@ describe('extractArticle', () => {
 
 		await expect(extractArticle('https://example.com/post')).rejects.toThrow(
 			'Web extractor returned no content'
+		);
+	});
+});
+
+describe('extractLinks', () => {
+	test('calls the link command and trims descriptions', async () => {
+		handler = () => [
+			{ url: 'https://example.com/related', description: '  Related post  ' },
+			{ url: 'https://example.com/other', description: '   ' }
+		];
+
+		const links = await extractLinks('https://example.com/post');
+
+		expect(links).toEqual([
+			{ url: 'https://example.com/related', description: 'Related post' },
+			{ url: 'https://example.com/other', description: null }
+		]);
+		expect(lastCall).toEqual({
+			command: 'extract_web_links',
+			args: { url: 'https://example.com/post' }
+		});
+	});
+
+	test('drops malformed entries', async () => {
+		handler = () => [
+			{ url: 'https://example.com/related', description: 'Related' },
+			{ description: 'No url' },
+			{ url: '   ' },
+			null
+		];
+
+		expect(await extractLinks('https://example.com/post')).toEqual([
+			{ url: 'https://example.com/related', description: 'Related' }
+		]);
+	});
+
+	test('surfaces the backend error verbatim', async () => {
+		handler = () => {
+			throw 'No main content extracted from https://example.com/post';
+		};
+
+		await expect(extractLinks('https://example.com/post')).rejects.toBe(
+			'No main content extracted from https://example.com/post'
+		);
+	});
+
+	test('rejects a non-array result', async () => {
+		handler = () => ({ links: [] });
+
+		await expect(extractLinks('https://example.com/post')).rejects.toThrow(
+			'Link extractor returned an unexpected result'
 		);
 	});
 });

@@ -635,6 +635,7 @@ class ChatState {
 						contextChars: viewState.chatAgentSearchContextChars,
 						snippetCapChars: viewState.chatAgentSnippetCapChars,
 						resultCap: viewState.chatAgentSearchResultCap,
+						linksResultCap: viewState.chatAgentLinksResultCap,
 						readBodyCapChars: viewState.chatAgentReadBodyCapChars
 					},
 					signal,

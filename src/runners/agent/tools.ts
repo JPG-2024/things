@@ -5,7 +5,9 @@
  * without Tauri; `AGENT_TOOLS` is the instance the loop uses in the app.
  */
 import type { JsonObject, LlamaTool } from '@/lib/utils/inference/llama-completions';
+import type { ExtractedArticle, ExtractedLink } from '@/lib/utils/articleExtractor';
 import type { RawContentMatch } from '@/lib/utils/rawContent';
+import { extractArticle, extractLinks } from '@/lib/utils/articleExtractor';
 import { readRawContent, searchRawContent } from '@/lib/utils/rawContent';
 
 /** A result tied to a concrete article by the tool, never inferred by the model. */
@@ -26,13 +28,16 @@ export interface AgentSearchKnobs {
 	resultCap: number;
 	/** Body characters one `read_raw_content` call returns. */
 	readBodyCapChars: number;
+	/** Links one `extract_web_links` result may list. */
+	linksResultCap: number;
 }
 
 export const AGENT_SEARCH_KNOB_DEFAULTS: AgentSearchKnobs = {
 	contextChars: 60,
 	snippetCapChars: 300,
 	resultCap: 15,
-	readBodyCapChars: 12_000
+	readBodyCapChars: 12_000,
+	linksResultCap: 30
 };
 
 /** Per-call context the loop forwards to every tool execute. */
@@ -55,6 +60,8 @@ export interface AgentToolDeps {
 	searchRawContent(pattern: string, contextChars: number): Promise<RawContentMatch[]>;
 	readRawContent(url: string): Promise<string | null>;
 	readArticle(url: string): Promise<{ title: string | null; profileId?: string | null } | null>;
+	extractLinks(url: string): Promise<ExtractedLink[]>;
+	extractArticle(url: string): Promise<ExtractedArticle>;
 }
 
 const MIN_PATTERN_LENGTH = 3;
@@ -180,6 +187,60 @@ const readToolSchema: LlamaTool = {
 		}
 	}
 };
+
+const linksToolSchema: LlamaTool = {
+	type: 'function',
+	function: {
+		name: 'extract_web_links',
+		description:
+			'extract_web_links(url) extrae los enlaces del MISMO DOMINIO de una página web en ' +
+			'vivo (no de la biblioteca). Úsala para descubrir páginas relacionadas cuando el ' +
+			'usuario pide más fuentes, cuando la biblioteca no cubre el tema o cuando da una ' +
+			'URL y pregunta qué hay alrededor. Devuelve un listado de URLs con su descripción; ' +
+			'NO lee el contenido de esas páginas: para leer una, llamá después a ' +
+			'read_web_page(url). Solo devuelve enlaces http(s) del mismo host (www. cuenta ' +
+			'como el mismo dominio).',
+		parameters: {
+			type: 'object',
+			properties: {
+				url: {
+					type: 'string',
+					format: 'uri',
+					description: 'URL http(s) de la página de la que extraer los enlaces.'
+				}
+			},
+			required: ['url']
+		}
+	}
+};
+
+const readWebSchema: LlamaTool = {
+	type: 'function',
+	function: {
+		name: 'read_web_page',
+		description:
+			'read_web_page(url) lee el contenido de una página web en vivo y lo devuelve como ' +
+			'markdown, aunque no esté capturada en la biblioteca. Úsala después de ' +
+			'extract_web_links para leer una página descubierta, o cuando el usuario da una ' +
+			'URL que no está en la biblioteca. Para artículos ya capturados preferí ' +
+			'read_raw_content: lee el cuerpo guardado sin volver a renderizar la página.',
+		parameters: {
+			type: 'object',
+			properties: {
+				url: {
+					type: 'string',
+					format: 'uri',
+					description: 'URL http(s) de la página a leer.'
+				}
+			},
+			required: ['url']
+		}
+	}
+};
+
+function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
 
 export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool> {
 	const searchRaw: AgentTool = {
@@ -314,9 +375,99 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 		}
 	};
 
+	const extractPageLinks: AgentTool = {
+		schema: linksToolSchema,
+		execute: async (args, context) => {
+			const url = typeof args.url === 'string' ? args.url.trim() : '';
+			if (!url) {
+				return {
+					ok: true,
+					text: 'Falta la URL de la página. Envía {"url": "https://…"}.'
+				};
+			}
+
+			let links: ExtractedLink[];
+			try {
+				links = await deps.extractLinks(url);
+			} catch (error) {
+				return {
+					ok: true,
+					text: `No se pudieron extraer enlaces de ${url}: ${errorText(error)}`
+				};
+			}
+
+			if (links.length === 0) {
+				return { ok: true, text: `No se encontraron enlaces del mismo dominio en ${url}.` };
+			}
+
+			const knobs = context?.knobs ?? AGENT_SEARCH_KNOB_DEFAULTS;
+			const shown = links.slice(0, knobs.linksResultCap);
+			const capped = links.length > knobs.linksResultCap;
+			const header =
+				`${capped ? `${shown.length} de ${links.length}` : links.length} enlaces del ` +
+				`mismo dominio${capped ? ' (cap aplicado)' : ''}.`;
+			const lines = shown.map(
+				(link) => `- ${link.url} — ${link.description || '(sin descripción)'}`
+			);
+
+			return {
+				ok: true,
+				text: [
+					header,
+					'',
+					...lines,
+					'',
+					'Para leer una de estas páginas, usa read_web_page(url).'
+				].join('\n')
+			};
+		}
+	};
+
+	const readWeb: AgentTool = {
+		schema: readWebSchema,
+		execute: async (args, context) => {
+			const url = typeof args.url === 'string' ? args.url.trim() : '';
+			if (!url) {
+				return {
+					ok: true,
+					text: 'Falta la URL de la página. Envía {"url": "https://…"}.'
+				};
+			}
+
+			let article: ExtractedArticle;
+			try {
+				article = await deps.extractArticle(url);
+			} catch (error) {
+				return { ok: true, text: `No se pudo leer ${url}: ${errorText(error)}` };
+			}
+
+			const knobs = context?.knobs ?? AGENT_SEARCH_KNOB_DEFAULTS;
+			const header = `Fuente: ${url}${article.title ? ` — ${article.title}` : ''}\n`;
+			const source: AgentSource = {
+				url,
+				title: article.title,
+				snippet: firstChars(article.content, knobs.snippetCapChars)
+			};
+			const total = countChars(article.content);
+			if (total <= knobs.readBodyCapChars) {
+				return { ok: true, text: header + article.content, sources: [source] };
+			}
+			return {
+				ok: true,
+				text:
+					header +
+					firstChars(article.content, knobs.readBodyCapChars) +
+					`\n[…truncado: ${total} chars; pedí una sección concreta si necesitás el resto]`,
+				sources: [source]
+			};
+		}
+	};
+
 	return {
 		[searchRaw.schema.function.name]: searchRaw,
-		[readRaw.schema.function.name]: readRaw
+		[readRaw.schema.function.name]: readRaw,
+		[extractPageLinks.schema.function.name]: extractPageLinks,
+		[readWeb.schema.function.name]: readWeb
 	};
 }
 
@@ -327,5 +478,7 @@ export const AGENT_TOOLS: Record<string, AgentTool> = createAgentTools({
 	readArticle: async (url) => {
 		const { getArticleByUrl } = await import('@/stores/webStore');
 		return getArticleByUrl(url);
-	}
+	},
+	extractLinks,
+	extractArticle
 });

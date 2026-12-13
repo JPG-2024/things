@@ -314,8 +314,8 @@ describe('runAgentLoop', () => {
 
 		expect(briefs).toEqual(['brief sobre A']);
 		expect(result.articles[0].brief).toBe('brief sobre A');
-		// The brief call asks about a single article and does not stream.
-		expect(String(requests[1].messages[0].content)).toContain('único artículo');
+		// The brief call asks about a single source and does not stream.
+		expect(String(requests[1].messages[0].content)).toContain('única fuente');
 		expect(String(requests[1].messages[1].content)).toContain('URL: https://a');
 		expect(String(requests[3].messages[1].content)).toContain('brief sobre A');
 		expect(conclusionTokens).toEqual(['token']);

@@ -14,7 +14,7 @@ pub use crate::youtube_scrape::{
 };
 
 mod article_scrape;
-pub use crate::article_scrape::extract_web_article;
+pub use crate::article_scrape::{extract_web_article, extract_web_links};
 
 mod embed_server;
 pub use crate::embed_server::youtube_embed_url;
@@ -294,6 +294,7 @@ pub fn run() {
             web_login,
             web_session_status,
             extract_web_article,
+            extract_web_links,
             youtube_embed_url,
             download_and_save_image,
             url_to_folder_name,

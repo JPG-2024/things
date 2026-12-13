@@ -131,6 +131,7 @@ function serializeView() {
 		chatAgentSearchContextChars: viewState.chatAgentSearchContextChars,
 		chatAgentSnippetCapChars: viewState.chatAgentSnippetCapChars,
 		chatAgentSearchResultCap: viewState.chatAgentSearchResultCap,
+		chatAgentLinksResultCap: viewState.chatAgentLinksResultCap,
 		chatAgentReadBodyCapChars: viewState.chatAgentReadBodyCapChars,
 		chatAgentBriefBodyCapChars: viewState.chatAgentBriefBodyCapChars,
 		conversationSystemPrompt: viewState.conversationSystemPrompt,
@@ -308,6 +309,9 @@ function applyView(raw: unknown): void {
 	}
 	if (typeof raw.chatAgentSearchResultCap === 'number') {
 		viewState.chatAgentSearchResultCap = clamp(Math.trunc(raw.chatAgentSearchResultCap), 1, 50);
+	}
+	if (typeof raw.chatAgentLinksResultCap === 'number') {
+		viewState.chatAgentLinksResultCap = clamp(Math.trunc(raw.chatAgentLinksResultCap), 1, 100);
 	}
 	if (typeof raw.chatAgentReadBodyCapChars === 'number') {
 		viewState.chatAgentReadBodyCapChars = clamp(

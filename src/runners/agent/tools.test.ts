@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { WebStoreArticleRecord } from '@/stores/webStore';
 import type { RawContentMatch } from '@/lib/utils/rawContent';
-import { createAgentTools, type AgentToolDeps } from './tools';
+import { AGENT_SEARCH_KNOB_DEFAULTS, createAgentTools, type AgentToolDeps } from './tools';
 
 function article(createdAt: number): WebStoreArticleRecord {
 	return {
@@ -45,7 +45,8 @@ function match(
 function fakeDeps(
 	matches: Record<string, RawContentMatch[]>,
 	body: string | null = null,
-	calls: Array<{ pattern: string; contextChars: number }> = []
+	calls: Array<{ pattern: string; contextChars: number }> = [],
+	overrides: Partial<AgentToolDeps> = {}
 ): AgentToolDeps {
 	return {
 		searchRawContent: async (pattern, contextChars) => {
@@ -53,7 +54,10 @@ function fakeDeps(
 			return matches[pattern] ?? [];
 		},
 		readRawContent: async () => body,
-		readArticle: async () => ({ title: 'Fake title' })
+		readArticle: async () => ({ title: 'Fake title' }),
+		extractLinks: async () => [],
+		extractArticle: async () => ({ title: null, content: '', image: null }),
+		...overrides
 	};
 }
 
@@ -83,7 +87,9 @@ describe('createAgentTools', () => {
 				return [];
 			},
 			readRawContent: async () => null,
-			readArticle: async () => null
+			readArticle: async () => null,
+			extractLinks: async () => [],
+			extractArticle: async () => ({ title: null, content: '', image: null })
 		});
 
 		const result = await tools.search_raw_content.execute({ patterns: 'nvidia' });
@@ -187,7 +193,15 @@ describe('createAgentTools', () => {
 
 		const search = await tools.search_raw_content.execute(
 			{ patterns: ['needle'] },
-			{ knobs: { contextChars: 123, snippetCapChars: 20, resultCap: 1, readBodyCapChars: 1000 } }
+			{
+				knobs: {
+					...AGENT_SEARCH_KNOB_DEFAULTS,
+					contextChars: 123,
+					snippetCapChars: 20,
+					resultCap: 1,
+					readBodyCapChars: 1000
+				}
+			}
 		);
 		expect(calls[0]).toEqual({ pattern: 'needle', contextChars: 123 });
 		// Snippet cap 20 chars + match (6) can only keep 14 of the 100 context
@@ -199,7 +213,15 @@ describe('createAgentTools', () => {
 
 		const read = await tools.read_raw_content.execute(
 			{ url: 'https://a' },
-			{ knobs: { contextChars: 60, snippetCapChars: 300, resultCap: 15, readBodyCapChars: 10 } }
+			{
+				knobs: {
+					...AGENT_SEARCH_KNOB_DEFAULTS,
+					contextChars: 60,
+					snippetCapChars: 300,
+					resultCap: 15,
+					readBodyCapChars: 10
+				}
+			}
 		);
 		expect(read.text).toContain('[…truncado: 400 chars');
 		expect(read.sources?.[0]?.snippet?.length).toBe(300); // snippet cap, not the read cap
@@ -237,7 +259,9 @@ describe('createAgentTools', () => {
 				return [];
 			},
 			readRawContent: async () => null,
-			readArticle: async () => null
+			readArticle: async () => null,
+			extractLinks: async () => [],
+			extractArticle: async () => ({ title: null, content: '', image: null })
 		});
 
 		const result = await tools.search_raw_content.execute({
@@ -283,11 +307,140 @@ describe('createAgentTools', () => {
 				throw new Error('invoke failed');
 			},
 			readRawContent: async () => null,
-			readArticle: async () => null
+			readArticle: async () => null,
+			extractLinks: async () => [],
+			extractArticle: async () => ({ title: null, content: '', image: null })
 		});
 
 		expect(tools.search_raw_content.execute({ patterns: ['needle'] })).rejects.toThrow(
 			'invoke failed'
+		);
+	});
+});
+
+describe('extract_web_links', () => {
+	test('lists the links with their descriptions and does not create sources', async () => {
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				extractLinks: async () => [
+					{ url: 'https://example.com/a', description: 'First post' },
+					{ url: 'https://example.com/b', description: null }
+				]
+			})
+		);
+
+		const result = await tools.extract_web_links.execute({ url: 'https://example.com' });
+
+		expect(result.text).toContain('2 enlaces del mismo dominio.');
+		expect(result.text).toContain('- https://example.com/a — First post');
+		expect(result.text).toContain('- https://example.com/b — (sin descripción)');
+		expect(result.text).toContain('read_web_page(url)');
+		expect(result.sources).toBeUndefined();
+	});
+
+	test('caps the listed links with the knob', async () => {
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				extractLinks: async () => [
+					{ url: 'https://example.com/a', description: 'A' },
+					{ url: 'https://example.com/b', description: 'B' }
+				]
+			})
+		);
+
+		const result = await tools.extract_web_links.execute(
+			{ url: 'https://example.com' },
+			{ knobs: { ...AGENT_SEARCH_KNOB_DEFAULTS, linksResultCap: 1 } }
+		);
+
+		expect(result.text).toContain('1 de 2 enlaces del mismo dominio (cap aplicado).');
+		expect(result.text).toContain('- https://example.com/a — A');
+		expect(result.text).not.toContain('- https://example.com/b');
+	});
+
+	test('reports an empty list and a missing url as logical results', async () => {
+		const tools = createAgentTools(fakeDeps({}));
+
+		const empty = await tools.extract_web_links.execute({ url: 'https://example.com' });
+		expect(empty.text).toContain('No se encontraron enlaces del mismo dominio');
+
+		const missing = await tools.extract_web_links.execute({});
+		expect(missing.text).toContain('Falta la URL');
+	});
+
+	test('a scrape failure is a logical result, not a throw', async () => {
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				extractLinks: async () => {
+					throw new Error('Refusing to fetch private/loopback host');
+				}
+			})
+		);
+
+		const result = await tools.extract_web_links.execute({ url: 'http://127.0.0.1' });
+
+		expect(result.ok).toBe(true);
+		expect(result.text).toContain('No se pudieron extraer enlaces');
+		expect(result.text).toContain('Refusing to fetch private/loopback host');
+	});
+});
+
+describe('read_web_page', () => {
+	test('returns the markdown body as one source with the extracted title', async () => {
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				extractArticle: async () => ({
+					title: 'Live page',
+					content: 'Body of the live page.',
+					image: null
+				})
+			})
+		);
+
+		const result = await tools.read_web_page.execute({ url: 'https://example.com/live' });
+
+		expect(result.text).toBe(
+			'Fuente: https://example.com/live — Live page\nBody of the live page.'
+		);
+		expect(result.sources).toEqual([
+			{
+				url: 'https://example.com/live',
+				title: 'Live page',
+				snippet: 'Body of the live page.'
+			}
+		]);
+	});
+
+	test('truncates the body with readBodyCapChars but keeps the snippet cap', async () => {
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				extractArticle: async () => ({
+					title: null,
+					content: 'x'.repeat(12_500),
+					image: null
+				})
+			})
+		);
+
+		const result = await tools.read_web_page.execute({ url: 'https://example.com/live' });
+
+		expect(result.text).toContain('[…truncado: 12500 chars');
+		expect(result.text).toContain(`Fuente: https://example.com/live\n${'x'.repeat(12_000)}`);
+		expect(result.sources?.[0]?.snippet?.length).toBe(300);
+	});
+
+	test('a missing url and an extractor failure are logical results', async () => {
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				extractArticle: async () => {
+					throw new Error('No main content extracted');
+				}
+			})
+		);
+
+		expect((await tools.read_web_page.execute({})).text).toContain('Falta la URL');
+		expect((await tools.read_web_page.execute({ url: 'https://example.com' })).text).toContain(
+			'No se pudo leer'
 		);
 	});
 });

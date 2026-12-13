@@ -14,10 +14,11 @@
 //! content from being extracted and returned, but the request is not
 //! prevented.
 
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs};
 use std::time::Duration;
 
-use rustwright::{ActionOptions, GotoOptions};
+use rustwright::{ActionOptions, GotoOptions, Page};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -47,6 +48,24 @@ impl ExtractedArticle {
     fn is_confident(&self) -> bool {
         self.content.chars().count() >= MIN_CONTENT_CHARS
     }
+}
+
+/// One same-domain link found on a page.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct ExtractedLink {
+    /// Absolute http(s) URL, fragment stripped.
+    pub url: String,
+    /// Anchor text (or its `title`/`aria-label`/`img alt` fallback), or `null`
+    /// when the page gives no description.
+    pub description: Option<String>,
+}
+
+/// Anchor as the in-page collector sees it: `href` already resolved by the
+/// browser and a description that may be empty.
+#[derive(Deserialize)]
+struct RawLink {
+    url: String,
+    description: String,
 }
 
 /// A scrape failure. The message is what the command surfaces to the frontend.
@@ -192,16 +211,25 @@ fn assert_public_landing(url: &Url) -> Result<(), ScrapeError> {
     )
 }
 
-/// Renders the page in the shared Chromium and dumps its DOM. The article
-/// extractor runs afterwards in Rust, so nothing is extracted in-page.
-fn fetch_rendered_html(state: &BrowserState, url: &Url) -> Result<FetchedHtml, ScrapeError> {
+/// Navigates to `url` in the shared Chromium and hands the rendered page plus
+/// its final URL to `extract`. The page is closed afterwards, whatever the
+/// outcome.
+///
+/// The guard runs before the navigation and the landing URL is vetted again
+/// after it: Chromium follows redirects on its own, so a redirect into a
+/// private host does get requested, but nothing is extracted from it.
+fn with_rendered_page<T>(
+    state: &BrowserState,
+    url: &Url,
+    extract: impl FnOnce(&Page, &Url) -> Result<T, ScrapeError>,
+) -> Result<T, ScrapeError> {
     let host = url.host_str().unwrap_or_default();
     assert_public_host(host, url.port_or_known_default().unwrap_or(443))?;
 
     let browser = state.browser().map_err(ScrapeError::new)?;
     let page = open_page(&browser).map_err(ScrapeError::new)?;
 
-    let result = (|| -> Result<FetchedHtml, ScrapeError> {
+    let result = (|| -> Result<T, ScrapeError> {
         navigate(
             &page,
             url.as_str(),
@@ -230,6 +258,17 @@ fn fetch_rendered_html(state: &BrowserState, url: &Url) -> Result<FetchedHtml, S
             .map_err(|_| ScrapeError::new(format!("Could not read the final URL of {url}")))?;
         assert_public_landing(&final_url)?;
 
+        extract(&page, &final_url)
+    })();
+
+    let _ = page.close(Default::default());
+    result
+}
+
+/// Renders the page in the shared Chromium and dumps its DOM. The article
+/// extractor runs afterwards in Rust, so nothing is extracted in-page.
+fn fetch_rendered_html(state: &BrowserState, url: &Url) -> Result<FetchedHtml, ScrapeError> {
+    with_rendered_page(state, url, |page, final_url| {
         let html = page
             .evaluate(
                 "(() => document.documentElement.outerHTML)()",
@@ -243,11 +282,11 @@ fn fetch_rendered_html(state: &BrowserState, url: &Url) -> Result<FetchedHtml, S
             .map(str::to_string)
             .ok_or_else(|| ScrapeError::new("Could not read the rendered page: empty document"))?;
 
-        Ok(FetchedHtml { html, final_url })
-    })();
-
-    let _ = page.close(Default::default());
-    result
+        Ok(FetchedHtml {
+            html,
+            final_url: final_url.clone(),
+        })
+    })
 }
 
 /// Resolves the metadata image of a parsed article to an absolute http(s)
@@ -294,6 +333,68 @@ fn extract_html(html: &str, url: &Url) -> Option<ExtractedArticle> {
     })
 }
 
+/// Anchors of the page. The browser already resolved every `href`, so no
+/// relative-URL handling is needed here. The description prefers the visible
+/// text and falls back to the anchor's own labels and a nested image alt.
+const COLLECT_LINKS_JS: &str = r##"(() => Array.from(document.querySelectorAll('a[href]')).map((a) => {
+    const collapse = (value) => (value ?? '').replace(/\s+/g, ' ').trim();
+    const text = collapse(a.innerText);
+    const label = collapse(a.getAttribute('title')) || collapse(a.getAttribute('aria-label'));
+    const alt = collapse(a.querySelector('img[alt]')?.alt);
+    return { url: a.href, description: text || label || alt };
+}))()"##;
+
+/// Host comparison for "same domain": `www.` is the only prefix treated as
+/// equivalent, so `example.com` and `www.example.com` match while
+/// `blog.example.com` does not.
+fn same_domain(left: &Url, right: &Url) -> bool {
+    fn strip_www(host: &str) -> &str {
+        host.strip_prefix("www.").unwrap_or(host)
+    }
+
+    match (left.host_str(), right.host_str()) {
+        (Some(left), Some(right)) => strip_www(left).eq_ignore_ascii_case(strip_www(right)),
+        _ => false,
+    }
+}
+
+/// Keeps same-domain http(s) links, drops fragments, self-links and repeated
+/// URLs (first occurrence wins) and normalizes an empty description to `None`.
+fn filter_links(raw: Vec<RawLink>, final_url: &Url) -> Vec<ExtractedLink> {
+    let mut page = final_url.clone();
+    page.set_fragment(None);
+
+    let mut seen = HashSet::new();
+    let mut links = Vec::new();
+
+    for link in raw {
+        let Ok(mut parsed) = Url::parse(&link.url) else {
+            continue;
+        };
+        if !matches!(parsed.scheme(), "http" | "https") {
+            continue;
+        }
+        parsed.set_fragment(None);
+
+        if parsed == page || !same_domain(&parsed, final_url) {
+            continue;
+        }
+
+        let url = parsed.to_string();
+        if !seen.insert(url.clone()) {
+            continue;
+        }
+
+        let description = link.description.trim();
+        links.push(ExtractedLink {
+            url,
+            description: (!description.is_empty()).then(|| description.to_string()),
+        });
+    }
+
+    links
+}
+
 /// The whole extraction: render in Chromium, run Readability on the DOM, keep
 /// the result only when it looks like real content.
 fn resolve_article(state: &BrowserState, url: &Url) -> Result<ExtractedArticle, ScrapeError> {
@@ -306,6 +407,21 @@ fn resolve_article(state: &BrowserState, url: &Url) -> Result<ExtractedArticle, 
     } else {
         Err(ScrapeError::extraction_empty(&fetched.final_url))
     }
+}
+
+/// The whole link extraction: render in Chromium, collect the anchors in-page,
+/// then filter and dedupe them in Rust.
+fn resolve_links(state: &BrowserState, url: &Url) -> Result<Vec<ExtractedLink>, ScrapeError> {
+    with_rendered_page(state, url, |page, final_url| {
+        let value = page
+            .evaluate(COLLECT_LINKS_JS, None, ActionOptions::default())
+            .map_err(|error| ScrapeError::new(format!("Link collection failed: {error}")))?;
+
+        let raw: Vec<RawLink> = serde_json::from_value(value)
+            .map_err(|error| ScrapeError::new(format!("Unexpected link list shape: {error}")))?;
+
+        Ok(filter_links(raw, final_url))
+    })
 }
 
 /// Extracts the body (markdown) and title of a web page.
@@ -324,6 +440,23 @@ pub async fn extract_web_article(
     })
     .await
     .map_err(|error| format!("Article extraction task failed: {error}"))?
+}
+
+/// Extracts the same-domain links of a web page, with a description when the
+/// page provides one.
+#[tauri::command]
+pub async fn extract_web_links(
+    state: tauri::State<'_, BrowserState>,
+    url: String,
+) -> Result<Vec<ExtractedLink>, String> {
+    let state = state.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let parsed = require_public_url(&url).map_err(|error| error.message)?;
+        resolve_links(&state, &parsed).map_err(|error| error.message)
+    })
+    .await
+    .map_err(|error| format!("Link extraction task failed: {error}"))?
 }
 
 #[cfg(test)]
@@ -511,6 +644,115 @@ mod tests {
         );
     }
 
+    fn raw(url: &str, description: &str) -> RawLink {
+        RawLink {
+            url: url.to_string(),
+            description: description.to_string(),
+        }
+    }
+
+    fn base() -> Url {
+        Url::parse("https://example.com/post").expect("url")
+    }
+
+    #[test]
+    fn filter_links_keeps_only_the_page_host() {
+        let links = filter_links(
+            vec![
+                raw("https://example.com/related", "Related"),
+                raw("https://blog.example.com/post", "Subdomain"),
+                raw("https://other.com/post", "Other host"),
+            ],
+            &base(),
+        );
+
+        assert_eq!(
+            links,
+            vec![ExtractedLink {
+                url: "https://example.com/related".to_string(),
+                description: Some("Related".to_string())
+            }]
+        );
+    }
+
+    #[test]
+    fn filter_links_treats_www_as_the_same_host() {
+        let from_bare = filter_links(
+            vec![raw("https://www.example.com/related", "Related")],
+            &base(),
+        );
+        assert_eq!(from_bare.len(), 1);
+
+        let www_page = Url::parse("https://www.example.com/post").expect("url");
+        let from_www = filter_links(
+            vec![raw("https://example.com/related", "Related")],
+            &www_page,
+        );
+        assert_eq!(from_www.len(), 1);
+    }
+
+    #[test]
+    fn filter_links_drops_non_http_schemes() {
+        let links = filter_links(
+            vec![
+                raw("mailto:someone@example.com", "Mail"),
+                raw("javascript:void(0)", "Script"),
+                raw("tel:+123", "Phone"),
+            ],
+            &base(),
+        );
+
+        assert!(links.is_empty());
+    }
+
+    #[test]
+    fn filter_links_strips_fragments_and_dedupes_keeping_the_first() {
+        let links = filter_links(
+            vec![
+                raw("https://example.com/related#section", "First"),
+                raw("https://example.com/related", "Second"),
+                raw("https://example.com/related#other", "Third"),
+            ],
+            &base(),
+        );
+
+        assert_eq!(
+            links,
+            vec![ExtractedLink {
+                url: "https://example.com/related".to_string(),
+                description: Some("First".to_string())
+            }]
+        );
+    }
+
+    #[test]
+    fn filter_links_drops_the_page_itself() {
+        let links = filter_links(vec![raw("https://example.com/post#top", "Self")], &base());
+
+        assert!(links.is_empty());
+    }
+
+    #[test]
+    fn filter_links_normalizes_an_empty_description() {
+        let links = filter_links(
+            vec![
+                raw("https://example.com/related", "   "),
+                raw("https://example.com/other", ""),
+            ],
+            &base(),
+        );
+
+        assert_eq!(links.len(), 2);
+        assert!(links.iter().all(|link| link.description.is_none()));
+    }
+
+    #[test]
+    fn filter_links_skips_unparseable_urls() {
+        let links = filter_links(vec![raw("not a url", "Nope")], &base());
+
+        assert!(links.is_empty());
+    }
+
     // Live checks. Ignored because they need network; run by hand with
     //   cargo test --manifest-path src-tauri/Cargo.toml --lib live_ -- --ignored
     #[test]
@@ -528,6 +770,22 @@ mod tests {
             .as_deref()
             .unwrap_or_default()
             .contains("Rust"));
+    }
+
+    #[test]
+    #[ignore = "needs network access"]
+    fn live_extracts_links_from_a_real_page() {
+        let state = BrowserState::default();
+        let url = require_public_url("https://en.wikipedia.org/wiki/Rust_(programming_language)")
+            .expect("url");
+
+        let links = resolve_links(&state, &url).expect("link extraction");
+
+        assert!(!links.is_empty());
+        assert!(links
+            .iter()
+            .all(|link| link.url.starts_with("https://en.wikipedia.org/")));
+        state.close_browser();
     }
 
     // A/B harness against the Node scraper service: writes one markdown file

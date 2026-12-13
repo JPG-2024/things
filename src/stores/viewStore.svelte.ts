@@ -370,6 +370,7 @@ class ViewState {
 	chatAgentSearchContextChars = $state(60);
 	chatAgentSnippetCapChars = $state(300);
 	chatAgentSearchResultCap = $state(15);
+	chatAgentLinksResultCap = $state(30);
 	chatAgentReadBodyCapChars = $state(12_000);
 	// Caps only the article text sent to a per-article brief, never what the loop reads.
 	chatAgentBriefBodyCapChars = $state(3_000);

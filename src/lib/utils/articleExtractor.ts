@@ -2,9 +2,10 @@
  * Article extraction through the app's Rust backend.
  *
  * `extract_web_article` returns the article body as markdown plus its title.
- * The backend renders the page in headless Chromium, runs Readability on the
- * DOM and owns the SSRF guard, so this module only calls the command and maps
- * its result.
+ * `extract_web_links` returns the same-domain links of a page with a
+ * description. The backend renders the page in headless Chromium, owns the
+ * SSRF guard and does the link filtering, so this module only calls the
+ * commands and maps their results.
  */
 import { invoke } from '@tauri-apps/api/core';
 
@@ -16,6 +17,13 @@ export interface ExtractedArticle {
 	/** Metadata image of the page (og:image, twitter:image, JSON-LD) as an
 	 * absolute URL, or `null` when the page declares none. */
 	image: string | null;
+}
+
+export interface ExtractedLink {
+	/** Absolute http(s) URL of a link on the page. */
+	url: string;
+	/** Anchor text (or its title/aria-label/img-alt fallback), or `null`. */
+	description: string | null;
 }
 
 export async function extractArticle(url: string): Promise<ExtractedArticle> {
@@ -30,4 +38,20 @@ export async function extractArticle(url: string): Promise<ExtractedArticle> {
 	const image = typeof result.image === 'string' ? result.image.trim() : '';
 
 	return { title: title || null, content, image: image || null };
+}
+
+export async function extractLinks(url: string): Promise<ExtractedLink[]> {
+	const result = await invoke<ExtractedLink[]>('extract_web_links', { url });
+	if (!Array.isArray(result)) {
+		throw new Error(`Link extractor returned an unexpected result for ${url}`);
+	}
+
+	return result
+		.filter(
+			(link): link is ExtractedLink => typeof link?.url === 'string' && link.url.trim() !== ''
+		)
+		.map((link) => {
+			const description = typeof link.description === 'string' ? link.description.trim() : '';
+			return { url: link.url, description: description || null };
+		});
 }

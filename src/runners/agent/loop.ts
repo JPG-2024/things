@@ -82,17 +82,19 @@ export interface AgentLoopResult {
 
 export const AGENT_DEFAULT_SYSTEM_PROMPT =
 	'Eres un asistente que responde preguntas sobre la biblioteca de artículos del ' +
-	'usuario. Tienes herramientas de búsqueda y lectura de artículos: úsalas cuando ' +
-	'la respuesta dependa del contenido de los artículos, antes de responder.';
+	'usuario y, cuando hace falta, sobre la web en vivo. Tienes herramientas para ' +
+	'buscar y leer artículos capturados, extraer enlaces de una página y leer páginas ' +
+	'web no capturadas: úsalas cuando la respuesta dependa de su contenido, antes de ' +
+	'responder.';
 
 export const AGENT_CONCLUSION_SYSTEM_PROMPT =
 	'Eres un asistente que redacta una conclusión a partir de resultados recuperados ' +
-	'de la biblioteca de artículos del usuario. Usa solo las fuentes listadas y cítalas ' +
-	'como [1], [2]… en los párrafos donde las uses.';
+	'de la biblioteca de artículos del usuario y de páginas web en vivo. Usa solo las ' +
+	'fuentes listadas y cítalas como [1], [2]… en los párrafos donde las uses.';
 
 export const AGENT_BRIEF_SYSTEM_PROMPT =
-	'Eres un asistente que resume un único artículo de la biblioteca del usuario. ' +
-	'En 2 a 4 frases, explica qué aporta a la pregunta; si no aporta nada, dilo ' +
+	'Eres un asistente que resume una única fuente de la biblioteca del usuario o de ' +
+	'la web. En 2 a 4 frases, explica qué aporta a la pregunta; si no aporta nada, dilo ' +
 	'brevemente. No cites otras fuentes ni inventes datos.';
 
 function conclusionUserContent(question: string, articles: AgentArticle[]): string {
@@ -104,7 +106,7 @@ function conclusionUserContent(question: string, articles: AgentArticle[]): stri
 		)
 		.join('\n\n');
 	return (
-		`Resultados recuperados de artículos:\n\n${blocks}\n\n` +
+		`Resultados recuperados (biblioteca y web):\n\n${blocks}\n\n` +
 		`Pregunta: ${question}\n\n` +
 		'Escribe la conclusión en párrafos cortos. Cada párrafo que se apoye en un ' +
 		'resultado debe citar su fuente como [1], [2]…'
