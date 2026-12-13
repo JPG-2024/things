@@ -18,7 +18,8 @@ export interface JsonObject {
 
 export type LlamaResponseFormat =
 	| { type: 'text' }
-	| { type: 'json_object' }
+	// llama-server accepts a raw schema next to `type`, besides the OpenAI wrapper form.
+	| { type: 'json_object'; schema?: JsonObject }
 	| {
 			type: 'json_schema';
 			json_schema: {
@@ -33,19 +34,29 @@ export type LlamaToolChoice =
 	| 'none'
 	| 'auto'
 	| 'required'
+	// The name must match exactly one supplied tool; llama-server rejects any other.
 	| {
 			type: 'function';
 			function: {
 				name: string;
 			};
+	  }
+	| {
+			type: 'allowed_tools';
+			allowed_tools: {
+				mode: 'auto' | 'required';
+				tools: LlamaTool[];
+			};
 	  };
 
 export interface LlamaTool {
 	type: 'function';
+	defer_loading?: boolean;
 	function: {
 		name: string;
 		description?: string;
 		parameters?: JsonObject;
+		// llama-server accepts this field but does not enforce it; providers do.
 		strict?: boolean;
 	};
 }
@@ -62,14 +73,28 @@ export type LlamaChatMessageContentPart =
 				detail?: 'auto' | 'low' | 'high';
 			};
 	  }
+	// Media parts are local files or URLs; `format` is ignored by the server.
 	| {
-			type: 'input_text';
-			text: string;
+			type: 'input_audio';
+			input_audio: {
+				data?: string;
+				url?: string;
+				format?: string;
+			};
 	  }
 	| {
-			type: 'input_image';
-			image_url?: string;
-			image_base64?: string;
+			type: 'input_video';
+			input_video: {
+				data?: string;
+				url?: string;
+			};
+	  }
+	| {
+			type: 'video_url';
+			video_url: {
+				data?: string;
+				url?: string;
+			};
 	  };
 
 export interface LlamaChatToolCall {
@@ -88,7 +113,8 @@ export interface LlamaStreamOptions {
 }
 
 export interface LlamaChatMessage {
-	role: 'system' | 'user' | 'assistant' | 'tool';
+	// `developer` is accepted by llama-server and mapped to system, except on gpt-oss.
+	role: 'system' | 'user' | 'assistant' | 'tool' | 'developer';
 	content?: string | LlamaChatMessageContentPart[] | null;
 	name?: string;
 	tool_call_id?: string;
@@ -107,6 +133,7 @@ export interface LlamaChatCompletionsRequest {
 	context?: string; // Local-only: prepended to the last user message and stripped before sending upstream.
 	skipLanguageSuffix?: boolean; // Local-only: omits the "Respond in <app language>" suffix; stripped before sending upstream.
 
+	// llama-server rejects tools combined with grammar, json_schema or response_format.
 	tools?: LlamaTool[]; // Tool definitions the model may call.
 	tool_choice?: LlamaToolChoice; // Strategy for whether the model should call tools.
 	parallel_tool_calls?: boolean; // Allows multiple tool calls in the same turn.
@@ -139,6 +166,7 @@ export interface LlamaChatCompletionsRequest {
 		exclude?: boolean;
 	}; // OpenRouter unified reasoning control.
 	reasoning_format?: string; // llama-server only: where thought tags are parsed (auto | none | deepseek).
+	reasoning_control?: boolean; // llama-server only: arms early stop through /v1/chat/completions/control.
 
 	// DashScope / compatible-mode options
 	enable_search?: boolean; // Allows the model to use search when supported.
@@ -169,12 +197,30 @@ export interface LlamaChatCompletionsUsage {
 	prompt_tokens: number;
 	completion_tokens: number;
 	total_tokens: number;
+	prompt_tokens_details?: {
+		cached_tokens?: number;
+	};
+}
+
+/** llama-server performance block (`timings_per_token` adds it to every chunk). */
+export interface LlamaChatCompletionsTimings {
+	cache_n: number;
+	prompt_n: number;
+	prompt_ms: number;
+	prompt_per_token_ms: number;
+	prompt_per_second: number;
+	predicted_n: number;
+	predicted_ms: number;
+	predicted_per_token_ms: number;
+	predicted_per_second: number;
+	draft_n?: number;
+	draft_n_accepted?: number;
 }
 
 export interface LlamaChatCompletionsChoice {
 	index: number;
 	message: LlamaChatMessage;
-	finish_reason: 'stop' | 'length' | 'content_filter' | 'tool_calls' | 'tool' | null;
+	finish_reason: 'stop' | 'length' | 'content_filter' | 'tool_calls' | null;
 	logprobs?: unknown;
 }
 
@@ -185,8 +231,10 @@ export interface LlamaChatCompletionsResponse {
 	model: string;
 	choices: LlamaChatCompletionsChoice[];
 	usage?: LlamaChatCompletionsUsage;
+	system_fingerprint?: string;
+	timings?: LlamaChatCompletionsTimings;
 
-	// llama-server can include additional fields (e.g. timings, reasoning)
+	// llama-server can include additional fields (e.g. verbose output)
 	[key: string]: unknown;
 }
 
@@ -233,7 +281,7 @@ export interface LlamaChatCompletionsDelta {
 export interface LlamaChatCompletionsChunkChoice {
 	index: number;
 	delta: LlamaChatCompletionsDelta;
-	finish_reason: 'stop' | 'length' | 'content_filter' | 'tool_calls' | 'tool' | null;
+	finish_reason: 'stop' | 'length' | 'content_filter' | 'tool_calls' | null;
 	logprobs?: unknown;
 }
 
@@ -244,6 +292,8 @@ export interface LlamaChatCompletionsChunk {
 	model: string;
 	choices: LlamaChatCompletionsChunkChoice[];
 	usage?: LlamaChatCompletionsUsage;
+	timings?: LlamaChatCompletionsTimings;
+	system_fingerprint?: string;
 	[key: string]: unknown;
 }
 

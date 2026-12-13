@@ -104,14 +104,14 @@ describe('assistantAnswerText', () => {
 });
 
 describe('messageContentText', () => {
-	test('joins text parts and ignores the rest', () => {
+	test('joins text parts and ignores media parts', () => {
 		expect(
 			messageContentText([
 				{ type: 'text', text: 'a' },
-				{ type: 'input_text', text: 'b' },
+				{ type: 'input_audio', input_audio: { url: 'https://example.com/x.mp3' } },
 				{ type: 'image_url', image_url: { url: 'https://example.com/x.png' } }
 			])
-		).toBe('ab');
+		).toBe('a');
 	});
 
 	test('returns empty string for null, undefined or empty arrays', () => {

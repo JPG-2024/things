@@ -148,7 +148,10 @@ function mapUsage(usage: any): LlamaChatCompletionsUsage {
 	return {
 		prompt_tokens: usage.prompt_tokens,
 		completion_tokens: usage.completion_tokens,
-		total_tokens: usage.total_tokens
+		total_tokens: usage.total_tokens,
+		...(usage.prompt_tokens_details
+			? { prompt_tokens_details: { cached_tokens: usage.prompt_tokens_details.cached_tokens } }
+			: {})
 	};
 }
 
@@ -195,7 +198,14 @@ function mapChunk(chunk: ChatCompletionChunk): any {
 					usage: {
 						prompt_tokens: chunk.usage.prompt_tokens,
 						completion_tokens: chunk.usage.completion_tokens,
-						total_tokens: chunk.usage.total_tokens
+						total_tokens: chunk.usage.total_tokens,
+						...(chunk.usage.prompt_tokens_details
+							? {
+									prompt_tokens_details: {
+										cached_tokens: chunk.usage.prompt_tokens_details.cached_tokens
+									}
+								}
+							: {})
 					}
 				}
 			: {})
