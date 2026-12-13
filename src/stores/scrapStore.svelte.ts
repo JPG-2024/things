@@ -47,6 +47,12 @@ export interface YoutubeProfile {
 	profileImage: string | null;
 }
 
+/** A channel plus the title of the video it was resolved for. */
+export interface YoutubeProfileForVideo extends YoutubeProfile {
+	/** Title of the video, when the channel's first batch listed it. */
+	title: string | null;
+}
+
 export interface YoutubeVideoInfo {
 	id: string;
 	/** YouTube handle / channel identifier, e.g. `@syntaxfm` (extracted from `https://www.youtube.com/@syntaxfm`). Previously a full URL. */
@@ -228,13 +234,22 @@ class ScrapState {
 		}
 	}
 
-	async getProfileInfoFromVideo(videoId: string): Promise<YoutubeProfile | null> {
+	async getProfileInfoFromVideo(videoId: string): Promise<YoutubeProfileForVideo | null> {
 		const videoInfo = await this.getYoutubeVideoInfo(videoId);
 		if (!videoInfo) {
 			return null;
 		}
 		const profileUrl = buildYouTubeProfileUrl(videoInfo.profile);
-		return this.getYoutubeProfile(profileUrl);
+		const profile = await this.getYoutubeProfile(profileUrl);
+		if (!profile) {
+			return null;
+		}
+		// The channel page already carries the video titles: the first batch is
+		// enough for a freshly pasted video and costs no extra request, which
+		// is what gives a capture-only card its title (no analysis, no LLM).
+		const title =
+			profile.videos.find((video) => youTubeVideoId(video.url) === videoId)?.title.trim() || null;
+		return { ...profile, title };
 	}
 
 	/**

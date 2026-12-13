@@ -21,3 +21,18 @@ export function hasExcludedCategory(
 ): boolean {
 	return profileCategoryIds.some((id) => excludedCategoryIds.includes(id));
 }
+
+/** The shape needed to resolve a category by name. */
+export interface NamedCategory {
+	id: string;
+	name: string;
+}
+
+/**
+ * Id of the category named "music" (case-insensitive), or `null` when the
+ * workspace has none. Resolved by name because ids are generated per
+ * workspace; the music tab, the capture rule and the runner must agree.
+ */
+export function findMusicCategoryId(categories: NamedCategory[]): string | null {
+	return categories.find((category) => category.name.toLowerCase() === 'music')?.id ?? null;
+}

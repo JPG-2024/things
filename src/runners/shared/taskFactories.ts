@@ -16,6 +16,7 @@ import { classifyByEmbedding } from '@/lib/utils/categoryEmbeddings';
 import { errorStore, describeErrorChain } from '@/stores/errorStore.svelte';
 import {
 	assignCategoriesToArticle,
+	assignCategoriesToProfile,
 	getArticleCategories,
 	getProfileCategories
 } from '@/stores/webStore';
@@ -209,6 +210,31 @@ export async function mergeForcedCategoryIds(url: string, forcedIds: string[]): 
 		return current;
 	}
 	return merged;
+}
+
+/**
+ * Adds one category id to a profile, keeping the ones it already has (the
+ * assignment is replace-all). Used by music captures so every later video of
+ * the channel inherits the category and is skipped by the never-analyse rule.
+ *
+ * Best effort: a failure is reported at warn level and never fails the run.
+ */
+export async function addCategoryToProfileIfMissing(
+	profileId: string,
+	categoryId: string
+): Promise<void> {
+	try {
+		const current = await getProfileCategories(profileId);
+		if (current.includes(categoryId)) return;
+		await assignCategoriesToProfile({ profileId, categoryIds: [...current, categoryId] });
+	} catch (error) {
+		errorStore.report(error, {
+			feature: 'db',
+			userMessage: 'Failed to tag the channel with the music category',
+			context: { profileId },
+			level: 'warn'
+		});
+	}
 }
 
 /** Result of the open/failure-path profile fallback. */

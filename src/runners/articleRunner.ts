@@ -37,6 +37,7 @@ import {
 	type SourceResult
 } from '@/runners/articleSources';
 import {
+	addCategoryToProfileIfMissing,
 	buildArticleTitle,
 	inheritProfileCategoriesIfEmpty,
 	mergeForcedCategoryIds,
@@ -44,7 +45,8 @@ import {
 	type ArticleCategoryResolution
 } from '@/runners/shared/taskFactories';
 import { isRunCancelled, throwIfRunCancelled } from '@/runners/shared/runCancellation';
-import { isAutoAnalysisExcluded } from '@/runners/shared/analysisExclusion';
+import { isAutoAnalysisExcluded, isMusicAnalysisSkipped } from '@/runners/shared/analysisExclusion';
+import { findMusicCategoryId } from '@/lib/utils/categoryIds';
 import { embedAnalysis } from '@/lib/utils/embeddingAnalysis';
 import { errorStore } from '@/stores/errorStore.svelte';
 import type { ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
@@ -237,7 +239,6 @@ export async function runArticle(
 	url: string,
 	options: ArticleRunOptions = {}
 ): Promise<ArticleRunResult> {
-	const mode: ArticleMode = options.mode ?? 'full';
 	const force = options.force === true;
 
 	// Cancelled before it even started (the article was deleted while queued):
@@ -247,6 +248,26 @@ export async function runArticle(
 	const existing = await getArticleByUrl(url);
 	// A row that does not exist yet cannot have an analysis: skip the read.
 	const existingAnalysis = force || !existing ? null : await getArticleAnalysis(url);
+
+	// Music is never analysed. The mode is downgraded *before* the source step
+	// on purpose: `collectSource` only requests the transcript in `full` mode,
+	// so this is what keeps a music video from costing one extra request. An
+	// explicit `force` (the card's refresh icon) still wins, like the
+	// configured exclusion below.
+	let mode: ArticleMode = options.mode ?? 'full';
+	if (
+		mode === 'full' &&
+		!force &&
+		(await isMusicAnalysisSkipped({
+			url,
+			// The caller may already know the channel (a profile refresh): the
+			// decoration has not resolved one yet at this point.
+			profileId: existing?.profile ?? options.profile?.id ?? null,
+			forcedCategoryIds: options.forcedCategoryIds ?? []
+		}))
+	) {
+		mode = 'metadata';
+	}
 
 	// The caller may already be downloading the thumbnail of this run (a
 	// profile refresh prefetches the whole batch in parallel). Waiting here
@@ -316,6 +337,9 @@ export async function runArticle(
 			if (articleState.isCurrent(url)) {
 				if (partial.thumbnail && partial.thumbnailSrc) {
 					articleState.setThumbnail(partial.thumbnail, partial.thumbnailSrc);
+				}
+				if (partial.title && !articleState.currentArticle.title) {
+					articleState.setTitle(partial.title);
 				}
 				if (partial.profilePictureSrc) {
 					articleState.setProfile(partial.profile ?? source.profile, partial.profilePictureSrc);
@@ -437,6 +461,14 @@ export async function runArticle(
 				const categoryIds = await mergeForcedCategoryIds(url, options.forcedCategoryIds ?? []);
 				if (categoryIds.length > 0 && articleState.isCurrent(url)) {
 					articleState.setCategories(categoryIds);
+				}
+
+				// A music capture tags its channel too: every later video of it
+				// then inherits the category and is skipped by the never-analyse
+				// rule, even when it is captured from another tab.
+				const musicId = findMusicCategoryId(viewState.categories);
+				if (musicId && categoryIds.includes(musicId) && categoryProfile) {
+					await addCategoryToProfileIfMissing(categoryProfile, musicId);
 				}
 			}
 			if (articleState.isCurrent(url)) {
@@ -636,18 +668,23 @@ export async function runArticle(
 		// card come back after its run ended.
 		if (!isRunCancelled(url)) {
 			const partial = await decorationTask;
+			// A title resolved by the source (the caller's or the channel
+			// scrape's) must never win over an LLM title this run produced: the
+			// local `title` is authoritative, the decoration only fills a gap.
+			const decoratedTitle = title ?? partial.title ?? null;
 			// Only values the decoration actually improved are worth a second
 			// write: a prefetched thumbnail or a channel resolved by the caller
 			// is already on the row, and rewriting it would cost an upsert (and
 			// its read) per article for nothing.
 			const decorated =
+				(decoratedTitle !== null && decoratedTitle !== title) ||
 				(partial.thumbnail !== undefined && partial.thumbnail !== thumbnail) ||
 				(partial.mediaDirectory !== undefined && partial.mediaDirectory !== mediaDirectory) ||
 				(partial.profile !== undefined && partial.profile !== profile);
 
 			if (decorated && !isRunCancelled(url)) {
 				await saveArticle(url, {
-					title,
+					title: decoratedTitle,
 					thumbnail: partial.thumbnail ?? thumbnail,
 					directory: partial.mediaDirectory ?? mediaDirectory,
 					profile: partial.profile ?? profile,

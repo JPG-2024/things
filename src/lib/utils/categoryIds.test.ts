@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { hasExcludedCategory, normalizeCategoryIds, parseCategoryIds } from './categoryIds';
+import {
+	findMusicCategoryId,
+	hasExcludedCategory,
+	normalizeCategoryIds,
+	parseCategoryIds
+} from './categoryIds';
 
 describe('parseCategoryIds', () => {
 	test('splits comma-separated ids and trims them', () => {
@@ -37,5 +42,19 @@ describe('hasExcludedCategory', () => {
 		expect(hasExcludedCategory(['rock'], ['music'])).toBe(false);
 		expect(hasExcludedCategory(['music'], [])).toBe(false);
 		expect(hasExcludedCategory([], ['music'])).toBe(false);
+	});
+});
+
+describe('findMusicCategoryId', () => {
+	const category = (id: string, name: string) => ({ id, name });
+
+	test('resolves the category named music, case-insensitively', () => {
+		expect(findMusicCategoryId([category('2', 'Rock'), category('7', 'Music')])).toBe('7');
+		expect(findMusicCategoryId([category('7', 'MUSIC')])).toBe('7');
+	});
+
+	test('ignores near-matches and returns null when the workspace has none', () => {
+		expect(findMusicCategoryId([category('2', 'Rock'), category('9', 'Musicals')])).toBeNull();
+		expect(findMusicCategoryId([])).toBeNull();
 	});
 });

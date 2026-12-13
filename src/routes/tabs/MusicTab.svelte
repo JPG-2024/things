@@ -5,6 +5,7 @@
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
+	import { findMusicCategoryId } from '@/lib/utils/categoryIds';
 
 	// Clone of ArticlesTab pinned to the "music" category: every facet,
 	// grouping toggle and the search branch behave the same, the list itself
@@ -12,9 +13,7 @@
 	// category, profile or not). The category facet is deliberately not
 	// passed: it would fight the pin. The category is resolved by name
 	// (case-insensitive) because ids are generated per workspace.
-	const musicCategoryId = $derived(
-		viewState.categories.find((category) => category.name.toLowerCase() === 'music')?.id ?? null
-	);
+	const musicCategoryId = $derived(findMusicCategoryId(viewState.categories));
 	const noMusicCategoryMessage = 'No "music" category yet';
 
 	const searchResults = $derived(viewState.rawSearchResults);

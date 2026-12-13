@@ -324,7 +324,11 @@ async function resolveYouTubeProfile(
 	return {
 		profile: profileId,
 		profilePath: scraped.profilePath,
-		profilePictureSrc
+		profilePictureSrc,
+		// The channel scrape also returned the title: a `metadata` capture
+		// (music, capture-only) would otherwise keep a titleless card until an
+		// analysis that will never run.
+		...(scraped.title ? { title: scraped.title } : {})
 	};
 }
 

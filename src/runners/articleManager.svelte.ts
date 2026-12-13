@@ -11,6 +11,8 @@
 import { articleState } from '@/stores/articleStore.svelte';
 import { articleFilters, viewState } from '@/stores/viewStore.svelte';
 import { runArticle, type ArticleRunOptions } from '@/runners/articleRunner';
+import { detectSource } from '@/runners/articleSources';
+import { findMusicCategoryId } from '@/lib/utils/categoryIds';
 import {
 	inheritProfileCategoriesIfEmpty,
 	resolveArticleCategories
@@ -205,6 +207,20 @@ class ArticleManager {
 		// entries for the same article under different url forms.
 		url = this.canonical(url);
 		resumeRun(url);
+
+		// A capture made from the music tab is born music: the category is
+		// part of the capture (the card must show up in the list it was pasted
+		// from) and it also pins the run to `metadata`, so the transcript is
+		// never requested. The mode is forced after `...options`, because
+		// `open()` arrives here with a `full` mode.
+		const musicId =
+			viewState.activeProfileArticleTab === 'music'
+				? findMusicCategoryId(viewState.categories)
+				: null;
+		const musicCapture = musicId !== null && detectSource(url) === 'youtube';
+		const forcedCategoryIds = articleFilters.ids('categories');
+		if (musicCapture && !forcedCategoryIds.includes(musicId)) forcedCategoryIds.push(musicId);
+
 		const existing = this.queue.findIndex((entry) => entry.url === url);
 		const entry: QueueEntry = {
 			url,
@@ -213,8 +229,9 @@ class ArticleManager {
 				mode: 'full',
 				// Taken here, not at the category step: the filter can change
 				// while this entry waits in the queue.
-				forcedCategoryIds: articleFilters.ids('categories'),
-				...options
+				forcedCategoryIds,
+				...options,
+				...(musicCapture ? { mode: 'metadata' } : {})
 			},
 			priority: false
 		};

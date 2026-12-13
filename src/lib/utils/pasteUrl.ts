@@ -7,10 +7,12 @@
 import { goto } from '$app/navigation';
 import { viewState } from '@/stores/viewStore.svelte';
 import { articleManager } from '@/runners/articleManager.svelte';
+import { detectSource } from '@/runners/articleSources';
 import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
 import { urlRouter } from '@/lib/urlRouter/urlRouter';
 import { extractUrlList, navigate } from '@/lib/utils/url';
+import { findMusicCategoryId } from '@/lib/utils/categoryIds';
 import { playCoinSound, playCoinLostSound } from '@/lib/utils/coinSound';
 import { RAW_PROCESS_LIMIT } from '@/constants';
 
@@ -46,18 +48,29 @@ type HandlePasteUrlOptions = {
  * Brings the article list into view after a capture that did not navigate.
  * On the dashboard this is only a tab change, so the page never reloads the
  * list underneath the just-enqueued card.
+ *
+ * `stayOnMusic` keeps the music tab: a capture made from it is tagged music
+ * and belongs to the list the user is looking at.
  */
-function focusArticleView(): void {
+function focusArticleView({ stayOnMusic = false } = {}): void {
 	const pathname = typeof window === 'undefined' ? '/' : window.location.pathname;
 	// A category page is a valid capture target: its own filter tags the url
 	// and the user must stay there to see the card appear.
 	if (CATEGORY_ROUTE_REGEX.test(pathname)) return;
 
-	if (viewState.activeProfileArticleTab !== 'articles') {
+	const tab = viewState.activeProfileArticleTab;
+	if (tab !== 'articles' && !(stayOnMusic && tab === 'music')) {
 		tabAnimationStore.recordTabChange('articles');
 		viewState.activeProfileArticleTab = 'articles';
 	}
 	if (pathname !== '/') void goto('/');
+}
+
+/** A YouTube capture made while the music tab is on screen, with a music category to tag it with. */
+function isMusicCapture(url: string): boolean {
+	if (viewState.activeProfileArticleTab !== 'music') return false;
+	if (detectSource(url) !== 'youtube') return false;
+	return findMusicCategoryId(viewState.categories) !== null;
 }
 
 /** Enqueues one link of a batch in the mode the active capture rule calls for. */
@@ -74,12 +87,17 @@ async function handleValidUrl(
 	playCoinSound();
 	viewState.processingUrl = true;
 	try {
+		// A music capture stays where it was pasted: the manager tags the
+		// article with the music category and skips its transcript, so the card
+		// appears in the music list instead of opening an article page with no
+		// analysis behind it.
+		const musicCapture = isMusicCapture(url);
 		// Capture-only keeps the user where they are: the card is captured in
 		// the background and analysed when it is opened. The manager repaints
 		// the lists when the queue drains.
-		if (captureOnly) {
-			enqueueCapturedUrl(url, true);
-			focusArticleView();
+		if (captureOnly || musicCapture) {
+			enqueueCapturedUrl(url, captureOnly);
+			focusArticleView({ stayOnMusic: musicCapture });
 			return;
 		}
 

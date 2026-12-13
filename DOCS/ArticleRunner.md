@@ -263,3 +263,17 @@ so the analysis panel's rerun (and the window-level control) remains the
 explicit opt-in. The list starts empty; a built-in `music` category can seed it
 later. A failed category read falls back to analysing, so the exclusion never
 silently loses an analysis.
+
+### Music is never analysed
+
+The music category (resolved by name, case-insensitive) is a hardwired
+exclusion that runs **before the source step**, so the YouTube transcript is
+never requested either. It applies when any of these carries the category: the
+ids the capture was enqueued with (a paste made from the **music tab**), the
+article itself, or its channel. The music tab therefore only assigns the
+category: `articleManager.enqueue` adds the music id to `forcedCategoryIds` and
+pins the entry to `mode: 'metadata'`, and that capture also tags the channel so
+every later video of it inherits the rule. The card title comes from the
+channel scrape (the watch page's video list), because no analysis means no LLM
+title. An explicit refresh (`force`) still wins and runs the full pipeline —
+that is the per-article opt-in.
