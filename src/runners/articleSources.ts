@@ -18,6 +18,7 @@ import { getProfile, saveProfile } from '@/stores/webStore';
 import { viewState } from '@/stores/viewStore.svelte';
 import type { ArticleSource } from '@/types/articleAnalysis.types';
 import type { KnownProfile } from '@/runners/articleRunner';
+import type { YouTubeTranscriptPayload } from '@/types/youtube.types';
 
 /** What a source produced for one article. */
 export interface SourceResult {
@@ -212,17 +213,22 @@ export async function fetchYouTubeSource(
 		if (!options.includeTranscript) return null;
 
 		try {
-			const timedCaptions = await invoke<Array<{ caption: string }>>(
-				'get_youtube_transcript_timed',
-				{
-					id: videoId,
-					language: viewState.language
-				}
+			const transcript = await invoke<YouTubeTranscriptPayload>('get_youtube_transcript_timed', {
+				id: videoId,
+				language: viewState.language
+			});
+
+			console.log(transcript);
+
+			const captions = Array.isArray(transcript?.captions) ? transcript.captions : [];
+			// An empty transcript is treated like a failed fetch: the runner then
+			// falls back to any raw body already stored for this article.
+			return (
+				captions
+					.map((item) => item.caption)
+					.join(' ')
+					.trim() || null
 			);
-			return (timedCaptions ?? [])
-				.map((item) => item.caption)
-				.join(' ')
-				.trim();
 		} catch (error) {
 			console.warn('[articleSources] youtube transcript fetch failed', error);
 			return null;
