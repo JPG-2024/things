@@ -14,6 +14,7 @@
 	import FloatingYouTubePlayer from '@/components/youtube/FloatingYouTubePlayer.svelte';
 	import ConversationMode from '@/components/ConversationMode.svelte';
 	import ConversationSettings from '@/components/ConversationSettings.svelte';
+	import ChatInputBar from '@/components/ChatInputBar.svelte';
 	import { ttsState } from '@/stores/ttsStore.svelte';
 	import { startSettingsPersistence } from '@/stores/settingsStore.svelte';
 	import { startPromptsPersistence } from '@/stores/promptStore.svelte';
@@ -44,7 +45,7 @@
 	import { globalShortcutStore } from '@/stores/globalShortcutStore.svelte';
 	import Button from '@/components/inputs/Button.component.svelte';
 	import { selectedArticlesStore } from '@/stores/selectedArticlesStore.svelte';
-	import { navigateBack, recordNavigation } from '@/stores/navigationHistory.svelte';
+	import { recordNavigation } from '@/stores/navigationHistory.svelte';
 	import { chatState } from '@/stores/chatStore.svelte';
 	import { resolveChatScope } from '@/lib/utils/chatScope';
 	import { page } from '$app/state';
@@ -55,6 +56,42 @@
 	let flashy = $state(false);
 	let mainElement: HTMLElement | undefined = $state();
 	let conversationMode = $state(false);
+
+	// Floating chat composer, summoned with Space outside the chat route. The
+	// draft lives on the chat slot, so dismissing never throws it away.
+	const composerSlotId = 'default';
+	const composerScope = $derived(resolveChatScope(page.route.id, page.params));
+	const composerSlot = $derived(chatState.slots.get(composerSlotId));
+	const composerOpen = $derived(chatState.composerOpenFor !== null);
+	let composerReturnFocus: HTMLElement | null = null;
+
+	function openComposer(): void {
+		if (document.activeElement instanceof HTMLElement) composerReturnFocus = document.activeElement;
+		// Create the slot outside the render pass: the bar reads it reactively.
+		chatState.getSlot(composerSlotId);
+		chatState.openComposer(composerSlotId);
+	}
+
+	function closeComposer(): void {
+		chatState.closeComposer();
+		const target = composerReturnFocus;
+		composerReturnFocus = null;
+		if (target?.isConnected) target.focus();
+	}
+
+	function toggleComposer(): void {
+		if (composerOpen) closeComposer();
+		else openComposer();
+	}
+
+	function sendFromComposer(): void {
+		if (!chatState.sendFromComposer(composerSlotId, composerScope)) return;
+		void goto(`/chat/${composerSlotId}`);
+	}
+
+	function clearComposerDraft(): void {
+		chatState.clearDraft(composerSlotId);
+	}
 
 	// First-run offer for the OS-global clipboard shortcut. It is only shown
 	// when the shortcut is not already bound, and registration waits for a user
@@ -185,6 +222,10 @@
 
 	afterNavigate((navigation) => {
 		recordNavigation(navigation.from?.url ?? null, navigation.to?.url ?? null);
+
+		// The composer is pinned to the route it was opened on: navigating away
+		// dismisses it (the draft stays on the slot for the next open).
+		if (chatState.composerOpenFor) chatState.closeComposer();
 
 		const ttsActive =
 			ttsState.isPlaying ||
@@ -372,7 +413,11 @@
 			selectedArticlesStore.clear();
 		},
 		() => ({
-			enabled: articleFilters.filtersPanelVisible || selectedArticlesStore.selectedUrls.size > 0,
+			// While the composer is open Esc belongs to it (dismiss or close its
+			// settings editor), not to the filters panel or the selection.
+			enabled:
+				(articleFilters.filtersPanelVisible || selectedArticlesStore.selectedUrls.size > 0) &&
+				!composerOpen,
 			// Opening the panel focuses the page search input, so Escape must
 			// work from inside inputs while it is visible; once closed, keep
 			// inputs protected so typing there cannot clear article selections.
@@ -384,15 +429,12 @@
 
 	createHotkey(
 		'Space',
-		async () => {
+		() => {
 			if (page.route.id === '/chat/[id]') {
-				await navigateBack();
+				chatState.requestFocus();
 				return;
 			}
-			// Capture the scope while the source route is still active: the chat
-			// page cannot derive it once it becomes the current route.
-			chatState.setScope('default', resolveChatScope(page.route.id, page.params));
-			await goto('/chat/default');
+			toggleComposer();
 		},
 		() => ({
 			enabled:
@@ -580,6 +622,28 @@
 <TTSPlayer />
 
 <FloatingYouTubePlayer />
+
+{#if composerOpen && page.route.id !== '/chat/[id]'}
+	<div class="chat-composer-overlay">
+		<button
+			type="button"
+			class="chat-composer-overlay__backdrop"
+			onclick={closeComposer}
+			aria-label="Close chat composer"
+		></button>
+		<div class="chat-composer-overlay__bar">
+			<ChatInputBar
+				id={composerSlotId}
+				scope={composerScope}
+				canClear={!!composerSlot?.userPrompt.trim()}
+				onClear={clearComposerDraft}
+				onExit={closeComposer}
+				onEscape={closeComposer}
+				onSend={sendFromComposer}
+			/>
+		</div>
+	</div>
+{/if}
 
 <!-- {#if ttsState.lastVoiceChunkIndex !== null}
 	<div class="tts-chunk-log">
@@ -945,6 +1009,30 @@
 	:global(*) {
 		scrollbar-width: thin;
 		scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
+	}
+
+	/* Floating chat composer: same bar as the chat view, anchored to the
+	 * viewport bottom with the same margins. The backdrop is an invisible
+	 * click-catcher, so the page stays visible and one click dismisses. */
+	.chat-composer-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 8000;
+		pointer-events: none;
+	}
+
+	.chat-composer-overlay__backdrop {
+		position: absolute;
+		inset: 0;
+		cursor: default;
+		pointer-events: auto;
+	}
+
+	.chat-composer-overlay__bar {
+		position: absolute;
+		inset: auto 0 0 0;
+		margin: 0 3rem 2rem;
+		pointer-events: auto;
 	}
 
 	/* First-run offer for the OS-global clipboard shortcut. Sits above the app

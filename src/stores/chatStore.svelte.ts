@@ -108,6 +108,10 @@ export class ChatSlot {
 
 class ChatState {
 	readonly slots = new SvelteMap<string, ChatSlot>();
+	/** Slot whose floating composer is open; null when it is closed. */
+	composerOpenFor: string | null = $state(null);
+	/** Bumped by a host asking the mounted bar to focus its textarea. */
+	focusPulse = $state(0);
 
 	getSlot(id: string): ChatSlot {
 		let slot = this.slots.get(id);
@@ -130,6 +134,39 @@ class ChatState {
 			slot.searchEnabled = true;
 			viewState.chatSearchScope = 'view';
 		}
+	}
+
+	openComposer(id: string): void {
+		this.composerOpenFor = id;
+	}
+
+	closeComposer(): void {
+		this.composerOpenFor = null;
+	}
+
+	requestFocus(): void {
+		this.focusPulse++;
+	}
+
+	clearDraft(id: string): void {
+		this.getSlot(id).userPrompt = '';
+	}
+
+	/**
+	 * Sends the floating composer's draft under the scope of the route it was
+	 * opened on and closes it. Returns false when there was nothing to send
+	 * (empty draft or a busy slot), so the caller does not navigate.
+	 */
+	sendFromComposer(id: string, scope: ChatScope): boolean {
+		const slot = this.getSlot(id);
+		const prompt = slot.userPrompt.trim();
+		if (!prompt || slot.streaming || slot.searching || slot.translating) return false;
+		// Captured before setScope: a scope change resets the slot's turn state.
+		slot.userPrompt = '';
+		this.setScope(id, scope);
+		this.composerOpenFor = null;
+		void this.send(id, prompt);
+		return true;
 	}
 
 	toggleSearch(id: string): void {
