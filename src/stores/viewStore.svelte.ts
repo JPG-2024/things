@@ -12,6 +12,13 @@ import {
 } from '@/constants';
 import { clampCardLayout } from '@/lib/utils/cardLayout';
 import { DEFAULT_WINDOW_LEVEL } from '@/lib/utils/windowAnalysis';
+import {
+	DEFAULT_CHAT_AGENTS,
+	FALLBACK_CHAT_AGENT,
+	cloneAgent,
+	resolveActiveAgentId,
+	type ChatAgentDefinition
+} from '@/runners/agent/definitions';
 import { getProfiles } from '@/stores/webStore';
 import type { ArticleRecord, WebStoreCategoryRecord } from '@/stores/webStore';
 import type { LlamaServerStatus } from '@/lib/utils/llamaModels';
@@ -100,43 +107,6 @@ function envPort(url: string, fallback: number): number {
 	} catch {
 		return fallback;
 	}
-}
-
-/**
- * Built-in system prompt of the chat/voice conversations: what runs when the
- * editor field is cleared.
- */
-export const CONVERSATION_SYSTEM_PROMPT_DEFAULT = `You are a concise conversational assistant.
-
-Rules:
-	- Never acknowledge the request with phrases like: "Sure" "Of course" "Here's what you asked for" "I'd be happy to" "Certainly".
-	- Do not apologize unless necessary.
-	- Do not add introductions or conclusions.
-	- if user ask for code or commands, give codeblocks examples
-	`;
-
-/** Built-in sampling params of the conversation requests. */
-export const CONVERSATION_SAMPLING_DEFAULTS: {
-	temperature: number;
-	maxTokens: number;
-	topP: number;
-	frequencyPenalty: number;
-	presencePenalty: number;
-} = {
-	temperature: 1,
-	maxTokens: 5000,
-	topP: 1,
-	frequencyPenalty: 0,
-	presencePenalty: 0
-};
-
-/**
- * The system prompt a conversation request must send: the stored value, or the
- * built-in default when it is empty (same contract as `resolvePrompt` in
- * `promptText.ts`, so a cleared field never sends a blank prompt).
- */
-export function resolveConversationSystemPrompt(value: string): string {
-	return value.trim() || CONVERSATION_SYSTEM_PROMPT_DEFAULT;
 }
 
 export const PROFILE_ARTICLE_TABS: {
@@ -350,41 +320,47 @@ class ViewState {
 	chatSearchScope = $state<'view' | 'library'>('view');
 	// Chat reasoning effort sent with every request; the provider
 	// adapters translate `reasoning_effort` into their own native fields.
-	chatReasoningEffort = $state<ChatReasoningEffort>('none');
-	// Agent loop: let the chat call search/read tools instead of answering in
-	// one completion. Requires a tool-aware template (llama-server needs --jinja).
-	chatAgentEnabled = $state(false);
-	// `required` forces a tool call before the model may produce a final answer.
-	chatToolChoice = $state<'auto' | 'required'>('auto');
-	// Upper bound of tool-call iterations in one chat turn.
-	chatAgentMaxIterations = $state(8);
-	// Distinct, successful tool calls required before a final answer is accepted.
-	chatAgentMinToolCalls = $state(0);
-	// Reasoning effort per agent call type. The conclusion follows the chat
-	// header's effort (the Lightbulb), which also drives plain answers.
-	chatAgentIterationEffort = $state<ChatReasoningEffort>('none');
-	chatAgentBriefEffort = $state<ChatReasoningEffort>('none');
-	// Agent tool caps (Settings → Chat context): how much raw context the
-	// search snippets carry, how big one snippet/result list may get and how
-	// much of a body a single read may return.
-	chatAgentSearchContextChars = $state(60);
-	chatAgentSnippetCapChars = $state(300);
-	chatAgentSearchResultCap = $state(15);
-	chatAgentLinksResultCap = $state(30);
-	chatAgentReadBodyCapChars = $state(12_000);
-	// Caps only the article text sent to a per-article brief, never what the loop reads.
-	chatAgentBriefBodyCapChars = $state(3_000);
+	chatReasoningEffort = $state<ChatReasoningEffort>('low');
+	/**
+	 * Chat agents: the active one supplies the system prompt, the sampling and
+	 * the tool list of every conversation mode. An agent with no tools *is*
+	 * plain chat — there is no separate loop switch.
+	 */
+	chatAgents = $state<ChatAgentDefinition[]>(DEFAULT_CHAT_AGENTS.map(cloneAgent));
+	chatActiveAgentId = $state<string>(FALLBACK_CHAT_AGENT.id);
+	activeChatAgent = $derived(
+		this.chatAgents.find((agent) => agent.id === this.chatActiveAgentId) ??
+			this.chatAgents[0] ??
+			FALLBACK_CHAT_AGENT
+	);
 	// Prompt queued by an outside launcher (e.g. the takeaways icon): consumed
 	// and cleared by the chat view, which sends it as the first user turn.
 	pendingChatPrompt = $state<string | null>(null);
 
-	conversationSystemPrompt = $state(CONVERSATION_SYSTEM_PROMPT_DEFAULT);
-	conversationExtraUserPrompt = $state('');
-	conversationTemperature = $state(CONVERSATION_SAMPLING_DEFAULTS.temperature);
-	conversationMaxTokens = $state(CONVERSATION_SAMPLING_DEFAULTS.maxTokens);
-	conversationTopP = $state(CONVERSATION_SAMPLING_DEFAULTS.topP);
-	conversationFrequencyPenalty = $state(CONVERSATION_SAMPLING_DEFAULTS.frequencyPenalty);
-	conversationPresencePenalty = $state(CONVERSATION_SAMPLING_DEFAULTS.presencePenalty);
+	/** Activates an existing agent; unknown ids are ignored. */
+	setActiveChatAgent(id: string): void {
+		if (this.chatAgents.some((agent) => agent.id === id)) this.chatActiveAgentId = id;
+	}
+
+	addChatAgent(agent: ChatAgentDefinition): void {
+		this.chatAgents.push(agent);
+	}
+
+	/**
+	 * Removes an agent and, when it was the active one, activates a tool-less
+	 * agent so the next turn cannot enter the loop by surprise. Refuses to
+	 * remove the last agent: the list must never be empty at runtime.
+	 */
+	removeChatAgent(id: string): boolean {
+		if (this.chatAgents.length <= 1) return false;
+		const index = this.chatAgents.findIndex((agent) => agent.id === id);
+		if (index === -1) return false;
+		this.chatAgents.splice(index, 1);
+		if (this.chatActiveAgentId === id) {
+			this.chatActiveAgentId = resolveActiveAgentId(this.chatAgents, '');
+		}
+		return true;
+	}
 
 	isRawMode = $derived(this.url?.startsWith('raw-') ?? false);
 

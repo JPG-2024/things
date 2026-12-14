@@ -6,7 +6,6 @@
 	import Button from '@/components/inputs/Button.component.svelte';
 	import Tabs from '@/components/Tabs.svelte';
 	import type { AiProvider } from '@/stores/viewStore.svelte';
-	import { CHAT_REASONING_EFFORT_OPTIONS, isChatReasoningEffort } from '@/stores/viewStore.svelte';
 	import CheckboxField from '@/components/inputs/fields/CheckboxField.component.svelte';
 	import SearchDropdownField from '@/components/inputs/fields/SearchDropdownField.component.svelte';
 	import FieldsRow from '@/components/inputs/fields/FieldsRow.component.svelte';
@@ -843,103 +842,6 @@
 				checked={viewState.chatSearchScope === 'view'}
 				onChange={(checked) => (viewState.chatSearchScope = checked ? 'view' : 'library')}
 			/>
-			<CheckboxField
-				label="Agent loop (search article bodies)"
-				tooltip="Let the chat call search and read tools on captured articles before answering. With llama-server, start it with --jinja for native tool calls."
-				bind:checked={viewState.chatAgentEnabled}
-			/>
-			<CheckboxField
-				label="Force a tool call"
-				tooltip="Sets tool_choice to 'required': the model must call a tool before answering. Off = 'auto'."
-				checked={viewState.chatToolChoice === 'required'}
-				onChange={(checked) => (viewState.chatToolChoice = checked ? 'required' : 'auto')}
-			/>
-			<FieldsRow columns={2}>
-				<NumberField
-					label="Match context (chars)"
-					min={20}
-					max={500}
-					tooltip="Raw-content characters kept on each side of a search match before the snippet is assembled."
-					bind:value={viewState.chatAgentSearchContextChars}
-				/>
-				<NumberField
-					label="Snippet cap (chars)"
-					min={100}
-					max={2000}
-					tooltip="Total length cap of one search snippet or read preview; the match itself is never cut."
-					bind:value={viewState.chatAgentSnippetCapChars}
-				/>
-			</FieldsRow>
-			<FieldsRow columns={2}>
-				<NumberField
-					label="Search results cap"
-					min={1}
-					max={50}
-					tooltip="How many articles one search_raw_content call may list."
-					bind:value={viewState.chatAgentSearchResultCap}
-				/>
-				<NumberField
-					label="Links result cap"
-					min={1}
-					max={100}
-					tooltip="How many links one extract_web_links call may list."
-					bind:value={viewState.chatAgentLinksResultCap}
-				/>
-			</FieldsRow>
-			<FieldsRow columns={2}>
-				<NumberField
-					label="Read body cap (chars)"
-					min={1000}
-					max={50000}
-					tooltip="Body characters one read_raw_content or read_web_page call may return before it is truncated."
-					bind:value={viewState.chatAgentReadBodyCapChars}
-				/>
-				<NumberField
-					label="Brief body cap (chars)"
-					min={300}
-					max={50000}
-					tooltip="Article characters sent to the short per-article brief under each source. The chat keeps reading up to 'Read body cap'."
-					bind:value={viewState.chatAgentBriefBodyCapChars}
-				/>
-			</FieldsRow>
-			<FieldsRow columns={2}>
-				<SearchDropdownField
-					label="Agent loop reasoning"
-					capitalize={false}
-					tooltip="Reasoning effort for the tool-deciding calls."
-					value={viewState.chatAgentIterationEffort}
-					options={CHAT_REASONING_EFFORT_OPTIONS}
-					onChange={(value) => {
-						if (isChatReasoningEffort(value)) viewState.chatAgentIterationEffort = value;
-					}}
-				/>
-				<SearchDropdownField
-					label="Brief reasoning"
-					capitalize={false}
-					tooltip="Reasoning effort for the short per-article answers. Their thinking is shown in the chat's reasoning panel."
-					value={viewState.chatAgentBriefEffort}
-					options={CHAT_REASONING_EFFORT_OPTIONS}
-					onChange={(value) => {
-						if (isChatReasoningEffort(value)) viewState.chatAgentBriefEffort = value;
-					}}
-				/>
-			</FieldsRow>
-			<FieldsRow columns={2}>
-				<NumberField
-					label="Max agent iterations"
-					min={1}
-					max={20}
-					tooltip="Upper bound of tool-call iterations in one chat turn."
-					bind:value={viewState.chatAgentMaxIterations}
-				/>
-				<NumberField
-					label="Min tool calls per turn"
-					min={0}
-					max={10}
-					tooltip="Distinct successful tool calls required before an answer is accepted. Repeats of the same call do not count. 0 = off."
-					bind:value={viewState.chatAgentMinToolCalls}
-				/>
-			</FieldsRow>
 		</div>
 	</Spacer>
 	<Spacer title="Category classification" icon="Tags">

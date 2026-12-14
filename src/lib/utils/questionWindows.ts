@@ -117,7 +117,7 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
 }
 
 /**
- * The app completion call, wired to the conversation preferences. The imports
+ * The app completion call, wired to the active agent's sampling. The imports
  * are lazy so this module stays importable without the inference stack (the
  * tests inject their own completion function).
  */
@@ -127,15 +127,16 @@ async function defaultCompletion(
 ): Promise<string> {
 	const { chatCompletions } = await import('@/lib/utils/inference/chat-completions-provider');
 	const { viewState } = await import('@/stores/viewStore.svelte');
+	const { sampling } = viewState.activeChatAgent;
 	const response = await chatCompletions(
 		{
 			model: 'llama-server',
 			messages,
-			temperature: viewState.conversationTemperature,
-			max_completion_tokens: viewState.conversationMaxTokens,
-			top_p: viewState.conversationTopP,
-			frequency_penalty: viewState.conversationFrequencyPenalty,
-			presence_penalty: viewState.conversationPresencePenalty,
+			temperature: sampling.temperature,
+			max_completion_tokens: sampling.maxTokens,
+			top_p: sampling.topP,
+			frequency_penalty: sampling.frequencyPenalty,
+			presence_penalty: sampling.presencePenalty,
 			reasoning_effort: viewState.chatReasoningEffort
 		},
 		options

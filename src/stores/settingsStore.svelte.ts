@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { LazyStore } from '@tauri-apps/plugin-store';
-import { isChatReasoningEffort, viewState } from '@/stores/viewStore.svelte';
+import { viewState } from '@/stores/viewStore.svelte';
+import { normalizeChatAgents, resolveActiveAgentId } from '@/runners/agent/definitions';
 import { playerStore } from '@/stores/playerStore.svelte';
 import { scrapStore } from '@/stores/scrapStore.svelte';
 import { ttsState, type TTSConfig } from '@/stores/ttsStore.svelte';
@@ -122,25 +123,8 @@ function serializeView() {
 		chatSearchMaxResults: viewState.chatSearchMaxResults,
 		chatSearchMaxDistance: viewState.chatSearchMaxDistance,
 		chatSearchScope: viewState.chatSearchScope,
-		chatAgentEnabled: viewState.chatAgentEnabled,
-		chatToolChoice: viewState.chatToolChoice,
-		chatAgentMaxIterations: viewState.chatAgentMaxIterations,
-		chatAgentMinToolCalls: viewState.chatAgentMinToolCalls,
-		chatAgentIterationEffort: viewState.chatAgentIterationEffort,
-		chatAgentBriefEffort: viewState.chatAgentBriefEffort,
-		chatAgentSearchContextChars: viewState.chatAgentSearchContextChars,
-		chatAgentSnippetCapChars: viewState.chatAgentSnippetCapChars,
-		chatAgentSearchResultCap: viewState.chatAgentSearchResultCap,
-		chatAgentLinksResultCap: viewState.chatAgentLinksResultCap,
-		chatAgentReadBodyCapChars: viewState.chatAgentReadBodyCapChars,
-		chatAgentBriefBodyCapChars: viewState.chatAgentBriefBodyCapChars,
-		conversationSystemPrompt: viewState.conversationSystemPrompt,
-		conversationExtraUserPrompt: viewState.conversationExtraUserPrompt,
-		conversationTemperature: viewState.conversationTemperature,
-		conversationMaxTokens: viewState.conversationMaxTokens,
-		conversationTopP: viewState.conversationTopP,
-		conversationFrequencyPenalty: viewState.conversationFrequencyPenalty,
-		conversationPresencePenalty: viewState.conversationPresencePenalty,
+		chatAgents: $state.snapshot(viewState.chatAgents),
+		chatActiveAgentId: viewState.chatActiveAgentId,
 		windowLevel: viewState.windowLevel,
 		autoAnalysisExcludedCategoryIds: $state.snapshot(viewState.autoAnalysisExcludedCategoryIds),
 		thumbnailReductionMagnitud: viewState.thumbnailReductionMagnitud,
@@ -279,75 +263,11 @@ function applyView(raw: unknown): void {
 	if (raw.chatSearchScope === 'view' || raw.chatSearchScope === 'library') {
 		viewState.chatSearchScope = raw.chatSearchScope;
 	}
-	if (typeof raw.chatAgentEnabled === 'boolean') {
-		viewState.chatAgentEnabled = raw.chatAgentEnabled;
-	}
-	if (raw.chatToolChoice === 'auto' || raw.chatToolChoice === 'required') {
-		viewState.chatToolChoice = raw.chatToolChoice;
-	}
-	if (typeof raw.chatAgentMaxIterations === 'number') {
-		viewState.chatAgentMaxIterations = clamp(Math.trunc(raw.chatAgentMaxIterations), 1, 20);
-	}
-	if (typeof raw.chatAgentMinToolCalls === 'number') {
-		viewState.chatAgentMinToolCalls = clamp(Math.trunc(raw.chatAgentMinToolCalls), 0, 10);
-	}
-	if (isChatReasoningEffort(raw.chatAgentIterationEffort)) {
-		viewState.chatAgentIterationEffort = raw.chatAgentIterationEffort;
-	}
-	if (isChatReasoningEffort(raw.chatAgentBriefEffort)) {
-		viewState.chatAgentBriefEffort = raw.chatAgentBriefEffort;
-	}
-	if (typeof raw.chatAgentSearchContextChars === 'number') {
-		viewState.chatAgentSearchContextChars = clamp(
-			Math.trunc(raw.chatAgentSearchContextChars),
-			20,
-			500
-		);
-	}
-	if (typeof raw.chatAgentSnippetCapChars === 'number') {
-		viewState.chatAgentSnippetCapChars = clamp(Math.trunc(raw.chatAgentSnippetCapChars), 100, 2000);
-	}
-	if (typeof raw.chatAgentSearchResultCap === 'number') {
-		viewState.chatAgentSearchResultCap = clamp(Math.trunc(raw.chatAgentSearchResultCap), 1, 50);
-	}
-	if (typeof raw.chatAgentLinksResultCap === 'number') {
-		viewState.chatAgentLinksResultCap = clamp(Math.trunc(raw.chatAgentLinksResultCap), 1, 100);
-	}
-	if (typeof raw.chatAgentReadBodyCapChars === 'number') {
-		viewState.chatAgentReadBodyCapChars = clamp(
-			Math.trunc(raw.chatAgentReadBodyCapChars),
-			1000,
-			50000
-		);
-	}
-	if (typeof raw.chatAgentBriefBodyCapChars === 'number') {
-		viewState.chatAgentBriefBodyCapChars = clamp(
-			Math.trunc(raw.chatAgentBriefBodyCapChars),
-			300,
-			50000
-		);
-	}
-	if (typeof raw.conversationSystemPrompt === 'string') {
-		viewState.conversationSystemPrompt = raw.conversationSystemPrompt;
-	}
-	if (typeof raw.conversationExtraUserPrompt === 'string') {
-		viewState.conversationExtraUserPrompt = raw.conversationExtraUserPrompt;
-	}
-	if (typeof raw.conversationTemperature === 'number') {
-		viewState.conversationTemperature = clamp(raw.conversationTemperature, 0, 2);
-	}
-	if (typeof raw.conversationMaxTokens === 'number') {
-		viewState.conversationMaxTokens = clamp(Math.trunc(raw.conversationMaxTokens), 100, 16000);
-	}
-	if (typeof raw.conversationTopP === 'number') {
-		viewState.conversationTopP = clamp(raw.conversationTopP, 0, 1);
-	}
-	if (typeof raw.conversationFrequencyPenalty === 'number') {
-		viewState.conversationFrequencyPenalty = clamp(raw.conversationFrequencyPenalty, -2, 2);
-	}
-	if (typeof raw.conversationPresencePenalty === 'number') {
-		viewState.conversationPresencePenalty = clamp(raw.conversationPresencePenalty, -2, 2);
-	}
+	// Chat agents: the list is normalized as a whole, then the active id is
+	// resolved against it (a dangling id falls back to a tool-less agent).
+	const agents = normalizeChatAgents(raw.chatAgents);
+	viewState.chatAgents = agents;
+	viewState.chatActiveAgentId = resolveActiveAgentId(agents, raw.chatActiveAgentId);
 	if (typeof raw.windowLevel === 'number') {
 		viewState.windowLevel = clampWindowLevel(raw.windowLevel);
 	}

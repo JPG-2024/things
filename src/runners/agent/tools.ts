@@ -53,6 +53,8 @@ export interface ToolResult {
 
 export interface AgentTool {
 	schema: LlamaTool;
+	/** One short line for the agent editor; the schema description teaches the model. */
+	summary: string;
 	execute(args: JsonObject, context?: AgentToolContext): Promise<ToolResult>;
 }
 
@@ -245,6 +247,7 @@ function errorText(error: unknown): string {
 export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool> {
 	const searchRaw: AgentTool = {
 		schema: searchToolSchema,
+		summary: 'Busca texto literal en los cuerpos de los artículos capturados.',
 		execute: async (args, context) => {
 			const { patterns, notes } = normalizePatterns(args.patterns);
 			if (patterns.length === 0) {
@@ -340,6 +343,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 
 	const readRaw: AgentTool = {
 		schema: readToolSchema,
+		summary: 'Devuelve el cuerpo guardado de un artículo capturado.',
 		execute: async (args, context) => {
 			if (typeof args.url !== 'string' || !args.url.trim()) {
 				return {
@@ -377,6 +381,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 
 	const extractPageLinks: AgentTool = {
 		schema: linksToolSchema,
+		summary: 'Extrae los enlaces del mismo dominio de una página web en vivo.',
 		execute: async (args, context) => {
 			const url = typeof args.url === 'string' ? args.url.trim() : '';
 			if (!url) {
@@ -425,6 +430,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 
 	const readWeb: AgentTool = {
 		schema: readWebSchema,
+		summary: 'Lee una página web en vivo como markdown.',
 		execute: async (args, context) => {
 			const url = typeof args.url === 'string' ? args.url.trim() : '';
 			if (!url) {

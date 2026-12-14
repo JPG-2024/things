@@ -1,13 +1,13 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import Icon from '@/components/Icon.svelte';
+	import { tooltip as tooltipAction } from '@/lib/actions/tooltip';
 
 	interface Props {
 		text: string;
 		htmlFor?: string;
 		position?: 'top' | 'inline';
 		value?: string;
-		/** Optional "?" icon next to the label that reveals an info tooltip on hover. */
+		/** Optional description shown when hovering the label text. */
 		tooltip?: string;
 		/** Let the control grow past `--field-height` (e.g. textareas). */
 		stretch?: boolean;
@@ -27,17 +27,7 @@
 
 <div class="label-wrapper" class:inline={position === 'inline'}>
 	<label for={htmlFor}>
-		<span class="label-main">
-			<span class="label-text">{text}</span>
-			{#if tooltip}
-				<Icon
-					name="CircleHelp"
-					size={13}
-					color="var(--gray-300)"
-					tooltipProps={{ content: tooltip, position: 'top' }}
-				/>
-			{/if}
-		</span>
+		<span class="label-text" use:tooltipAction={{ content: tooltip, position: 'top' }}>{text}</span>
 		{#if value}
 			<span class="label-value">{value}</span>
 		{/if}
@@ -84,17 +74,11 @@
 		gap: 0.5rem;
 	}
 
-	.label-main {
-		display: flex;
-		align-items: center;
-		gap: 0.3rem;
-		min-width: 0;
-	}
-
 	.label-text {
 		font-family: var(--font-secondary);
 		font-size: 0.7rem;
 		color: var(--bg-color);
+		min-width: 0;
 	}
 
 	.label-value {

@@ -12,11 +12,7 @@ import { ttsState } from '@/stores/ttsStore.svelte';
 import { LANG_NAMES } from '@/constants';
 import { loadingStore } from '@/stores/loadingStore.svelte';
 import { errorStore } from '@/stores/errorStore.svelte';
-import {
-	viewState,
-	resolveConversationSystemPrompt,
-	type ChatReasoningEffort
-} from '@/stores/viewStore.svelte';
+import { viewState, type ChatReasoningEffort } from '@/stores/viewStore.svelte';
 import {
 	chatCompletions,
 	type LlamaChatCompletionsRequest
@@ -30,6 +26,13 @@ import { ReasoningSegmentCollector, type ReasoningSegment } from '@/lib/utils/re
 import { generateReasoningTitle } from '@/lib/utils/inference/reasoningTitle';
 import { translateText } from '@/lib/utils/inference/translation';
 import { runAgentLoop, type AgentArticle } from '@/runners/agent/loop';
+import {
+	cloneAgent,
+	hasAgentTools,
+	resolveAgentSystemPrompt,
+	resolveAgentTools,
+	type ChatAgentDefinition
+} from '@/runners/agent/definitions';
 
 export interface AgentStep {
 	id: string;
@@ -139,21 +142,16 @@ class ChatState {
 		viewState.chatSearchScope = viewState.chatSearchScope === 'view' ? 'library' : 'view';
 	}
 
-	toggleAgent(): void {
-		viewState.chatAgentEnabled = !viewState.chatAgentEnabled;
-	}
-
 	/**
 	 * Whether a turn should get a dedicated reasoning message: any effort that
 	 * can make the model think — the Lightbulb (plain, windows, agent
-	 * conclusion) or the agent-only iteration/brief efforts.
+	 * conclusion) or the agent's iteration/brief efforts, which only apply when
+	 * the active agent exposes tools.
 	 */
-	private reasoningGateActive(): boolean {
+	private reasoningGateActive(agent: ChatAgentDefinition): boolean {
 		if (viewState.chatReasoningEffort !== 'none') return true;
-		if (!viewState.chatAgentEnabled) return false;
-		return (
-			viewState.chatAgentIterationEffort !== 'none' || viewState.chatAgentBriefEffort !== 'none'
-		);
+		if (!hasAgentTools(agent)) return false;
+		return agent.iterationEffort !== 'none' || agent.briefEffort !== 'none';
 	}
 
 	selectReasoningEffort(effort: ChatReasoningEffort): void {
@@ -354,6 +352,12 @@ class ChatState {
 		const trimmed = prompt.trim();
 		if (!trimmed || slot.streaming || slot.searching || slot.translating) return;
 
+		// One turn reads one agent: switching agents mid-answer never mixes two
+		// prompts or tool sets in the same request chain.
+		const agent = cloneAgent(viewState.activeChatAgent);
+		const agentTools = resolveAgentTools(agent);
+		const agentHasTools = hasAgentTools(agent);
+
 		const epoch = slot.requestEpoch;
 		const activeScope =
 			viewState.chatSearchScope === 'view' && slot.scope && slot.scope.kind !== 'library'
@@ -408,7 +412,7 @@ class ChatState {
 		// order. Eager when any reasoning effort is on; dropped at finish if
 		// the model never produced a token.
 		let reasoningMessage: ChatMessage | null = null;
-		if (this.reasoningGateActive()) {
+		if (this.reasoningGateActive(agent)) {
 			slot.messages.push({
 				id: this.generateId(),
 				role: 'reasoning',
@@ -455,10 +459,9 @@ class ChatState {
 		}
 
 		// A conversation launched with its own system prompt (clipboard
-		// explainer) keeps it for every turn; otherwise the global one applies.
-		const systemPrompt =
-			slot.scope?.systemPrompt?.trim() ||
-			resolveConversationSystemPrompt(viewState.conversationSystemPrompt);
+		// explainer) keeps it for every turn; otherwise the active agent's
+		// prompt applies: the scope is a one-off, the agent is the mode.
+		const systemPrompt = slot.scope?.systemPrompt?.trim() || resolveAgentSystemPrompt(agent);
 
 		const historyForApi: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
 			{
@@ -485,11 +488,11 @@ class ChatState {
 		const request: LlamaChatCompletionsRequest = {
 			model: 'llama-server',
 			messages: historyForApi,
-			temperature: viewState.conversationTemperature,
-			max_completion_tokens: viewState.conversationMaxTokens,
-			top_p: viewState.conversationTopP,
-			frequency_penalty: viewState.conversationFrequencyPenalty,
-			presence_penalty: viewState.conversationPresencePenalty,
+			temperature: agent.sampling.temperature,
+			max_completion_tokens: agent.sampling.maxTokens,
+			top_p: agent.sampling.topP,
+			frequency_penalty: agent.sampling.frequencyPenalty,
+			presence_penalty: agent.sampling.presencePenalty,
 			reasoning_effort: viewState.chatReasoningEffort
 		};
 
@@ -619,25 +622,20 @@ class ChatState {
 					content: slot.streamedText,
 					done: true
 				});
-			} else if (viewState.chatAgentEnabled) {
+			} else if (agentHasTools) {
 				const result = await runAgentLoop({
 					messages: historyForApi,
 					systemPrompt: '',
-					toolChoice: viewState.chatToolChoice,
-					maxIterations: viewState.chatAgentMaxIterations,
-					minToolCalls: viewState.chatAgentMinToolCalls,
-					iterationReasoningEffort: viewState.chatAgentIterationEffort,
-					briefReasoningEffort: viewState.chatAgentBriefEffort,
+					tools: agentTools,
+					toolChoice: agent.toolChoice,
+					maxIterations: agent.maxIterations,
+					minToolCalls: agent.minToolCalls,
+					iterationReasoningEffort: agent.iterationEffort,
+					briefReasoningEffort: agent.briefEffort,
 					conclusionReasoningEffort: viewState.chatReasoningEffort,
 					conclude: true,
-					briefBodyCapChars: viewState.chatAgentBriefBodyCapChars,
-					searchKnobs: {
-						contextChars: viewState.chatAgentSearchContextChars,
-						snippetCapChars: viewState.chatAgentSnippetCapChars,
-						resultCap: viewState.chatAgentSearchResultCap,
-						linksResultCap: viewState.chatAgentLinksResultCap,
-						readBodyCapChars: viewState.chatAgentReadBodyCapChars
-					},
+					briefBodyCapChars: agent.briefBodyCapChars,
+					searchKnobs: agent.searchKnobs,
 					signal,
 					onConclusionToken: onToken,
 					onConclusionReasoningToken: onReasoningToken,

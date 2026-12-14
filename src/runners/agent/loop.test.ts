@@ -40,6 +40,7 @@ function asksForTool(call: LlamaChatToolCall): LlamaChatCompletionsResponse {
 function fakeTool(name: string, run: (args: JsonObject) => string | Promise<string>): AgentTool {
 	return {
 		schema: { type: 'function', function: { name, parameters: { type: 'object' } } },
+		summary: name,
 		execute: async (args) => ({ ok: true, text: await run(args) })
 	};
 }
@@ -47,6 +48,7 @@ function fakeTool(name: string, run: (args: JsonObject) => string | Promise<stri
 function sourcedTool(name: string, sources: AgentSource[]): AgentTool {
 	return {
 		schema: { type: 'function', function: { name, parameters: { type: 'object' } } },
+		summary: name,
 		execute: async () => ({ ok: true, text: `used ${sources[0]?.url ?? 'none'}`, sources })
 	};
 }
@@ -330,6 +332,7 @@ describe('runAgentLoop', () => {
 		const body = `${firstParagraph}\n\n${secondParagraph}\n\n${thirdParagraph}`;
 		const read: AgentTool = {
 			schema: { type: 'function', function: { name: 'read', parameters: { type: 'object' } } },
+			summary: 'read',
 			execute: async () => ({ ok: true, text: body, sources: [source] })
 		};
 		const { complete, requests } = scripted(

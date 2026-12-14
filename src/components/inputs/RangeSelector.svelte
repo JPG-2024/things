@@ -1,101 +1,183 @@
-<script lang="ts">
+<script lang="ts" generics="T extends string | number = number">
 	import Label from './Label.component.svelte';
+
+	type RangeOption = { label: string; value: T };
 
 	type Props = {
 		id: string;
 		label?: string;
 		labelPosition?: 'top' | 'inline';
-		value: number;
-		min: number;
-		max: number;
-		step: number;
+		/** Optional "?" icon next to the label. */
+		tooltip?: string;
+		/** Numeric mode: min/max/step drive the native input. */
+		value: T;
+		min?: number;
+		max?: number;
+		step?: number;
+		/** Discrete mode: each option is one stop; value/callbacks carry T. */
+		values?: readonly RangeOption[];
+		/** Render one label per option. Defaults to on in discrete mode. */
+		showTicks?: boolean;
+		/** Control width. In discrete mode it fits its content unless overridden. */
+		width?: string;
 		disabled?: boolean;
-		format?: (v: number) => string;
-		onChange?: (v: number) => void;
+		format?: (v: T) => string;
+		onChange?: (v: T) => void;
 		/** Fires once on release (native `change`), not on every drag tick. */
-		onCommit?: (v: number) => void;
+		onCommit?: (v: T) => void;
 	};
 
 	let {
 		id,
 		label,
 		labelPosition = 'top',
-		value = $bindable(0),
-		min,
-		max,
-		step,
+		tooltip,
+		value = $bindable(),
+		min = 0,
+		max = 100,
+		step = 1,
+		values,
+		showTicks = true,
+		width,
 		disabled = false,
-		format = (v) => v.toFixed(2).replace(/\.?0+$/, ''),
+		format,
 		onChange,
 		onCommit
 	}: Props = $props();
 
-	let displayValue = $derived(format(value));
+	let options = $derived(values ?? []);
+	let discrete = $derived(options.length > 0);
+	let resolvedWidth = $derived(width ?? (discrete ? 'fit-content' : undefined));
+	let selectedIndex = $derived.by(() => {
+		const index = options.findIndex((option) => option.value === value);
+		return index === -1 ? 0 : index;
+	});
+
+	let displayValue = $derived(
+		format
+			? format(value)
+			: discrete
+				? (options[selectedIndex]?.label ?? String(value))
+				: typeof value === 'number'
+					? value.toFixed(2).replace(/\.?0+$/, '')
+					: String(value)
+	);
 
 	/** 0-1 progress of the thumb, unitless so CSS can use it in calc() freely. */
 	let pct = $derived.by(() => {
+		if (discrete) {
+			const last = options.length - 1;
+			return last === 0 ? 0 : selectedIndex / last;
+		}
 		const range = max - min;
 		if (!Number.isFinite(range) || range === 0) return 0;
-		const progress = (value - min) / range;
+		const progress = ((typeof value === 'number' ? value : min) - min) / range;
 		return Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
 	});
 
+	function readValue(raw: string): T | undefined {
+		if (!discrete) {
+			const parsed = parseFloat(raw);
+			return Number.isFinite(parsed) ? (parsed as T) : undefined;
+		}
+		return options[Number.parseInt(raw, 10)]?.value;
+	}
+
+	function updateFrom(e: Event): T | undefined {
+		const next = readValue((e.target as HTMLInputElement).value);
+		if (next === undefined) return undefined;
+		value = next;
+		return next;
+	}
+
 	function onInput(e: Event) {
-		const target = e.target as HTMLInputElement;
-		const newValue = parseFloat(target.value);
-		value = newValue;
-		onChange?.(newValue);
+		const next = updateFrom(e);
+		if (next !== undefined) onChange?.(next);
 	}
 
 	function onChangeEvent(e: Event) {
-		const target = e.target as HTMLInputElement;
-		const newValue = parseFloat(target.value);
-		if (!Number.isFinite(newValue)) return;
-		onCommit?.(newValue);
+		const next = updateFrom(e);
+		if (next !== undefined) onCommit?.(next);
+	}
+
+	function selectOption(option: RangeOption) {
+		value = option.value;
+		onChange?.(option.value);
+		onCommit?.(option.value);
 	}
 </script>
 
-{#if label}
-	<Label text={label} htmlFor={id} position={labelPosition} value={displayValue}>
+{#snippet rangeControl()}
+	<div class="range-control">
 		<div class="range-wrapper" class:disabled style="--pct: {pct}">
 			<div class="range-track" aria-hidden="true">
 				<div class="range-fill"></div>
-				<div class="range-thumb"></div>
 			</div>
 			<input
 				{id}
 				type="range"
-				{min}
-				{max}
-				{step}
+				min={discrete ? 0 : min}
+				max={discrete ? options.length - 1 : max}
+				step={discrete ? 1 : step}
 				{disabled}
-				{value}
+				value={discrete ? selectedIndex : value}
 				oninput={onInput}
 				onchange={onChangeEvent}
 			/>
 		</div>
-	</Label>
-{:else}
-	<div class="range-wrapper" class:disabled style="--pct: {pct}">
-		<div class="range-track" aria-hidden="true">
-			<div class="range-fill"></div>
-			<div class="range-thumb"></div>
-		</div>
-		<input
-			{id}
-			type="range"
-			{min}
-			{max}
-			{step}
-			{disabled}
-			{value}
-			oninput={onInput}
-			onchange={onChangeEvent}
-		/>
+		{#if discrete && showTicks}
+			<div class="range-ticks">
+				{#each options as option (option.value)}
+					<button
+						type="button"
+						class="range-tick"
+						class:range-tick--selected={option.value === value}
+						aria-pressed={option.value === value}
+						{disabled}
+						onclick={() => selectOption(option)}
+					>
+						{option.label}
+					</button>
+				{/each}
+			</div>
+		{/if}
 	</div>
-{/if}
+{/snippet}
+
+<div class="range-root" class:discrete style:width={resolvedWidth}>
+	{#if label}
+		<Label
+			text={label}
+			htmlFor={id}
+			position={labelPosition}
+			value={displayValue}
+			{tooltip}
+			stretch={discrete && showTicks}
+		>
+			{@render rangeControl()}
+		</Label>
+	{:else}
+		{@render rangeControl()}
+	{/if}
+</div>
 
 <style>
+	.range-root {
+		min-width: 0;
+	}
+
+	.range-root.discrete {
+		min-width: 12rem;
+	}
+
+	.range-control {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+		width: 100%;
+		min-width: 0;
+	}
+
 	.range-wrapper {
 		position: relative;
 		width: 100%;
@@ -210,5 +292,37 @@
 	.range-wrapper.disabled .range-thumb::after {
 		background: hsl(0 0% 40%);
 		box-shadow: none;
+	}
+
+	.range-ticks {
+		display: flex;
+		justify-content: space-between;
+		gap: 0.15rem;
+		width: 100%;
+	}
+
+	.range-tick {
+		all: unset;
+		cursor: pointer;
+		font-family: var(--font-secondary);
+		font-size: 0.6rem;
+		line-height: 1.2;
+		color: rgba(255, 255, 255, 0.45);
+		text-align: center;
+		white-space: nowrap;
+		transition: color 0.15s;
+	}
+
+	.range-tick:hover {
+		color: rgba(255, 255, 255, 0.85);
+	}
+
+	.range-tick--selected {
+		color: var(--primary-color);
+	}
+
+	.range-tick:disabled {
+		cursor: not-allowed;
+		opacity: 0.5;
 	}
 </style>

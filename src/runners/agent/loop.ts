@@ -160,14 +160,15 @@ async function defaultComplete(
 ): Promise<LlamaChatCompletionsResponse> {
 	const { chatCompletions } = await import('@/lib/utils/inference/chat-completions-provider');
 	const { viewState } = await import('@/stores/viewStore.svelte');
+	const { sampling } = viewState.activeChatAgent;
 	return chatCompletions(
 		{
 			model: 'llama-server',
-			temperature: viewState.conversationTemperature,
-			max_completion_tokens: viewState.conversationMaxTokens,
-			top_p: viewState.conversationTopP,
-			frequency_penalty: viewState.conversationFrequencyPenalty,
-			presence_penalty: viewState.conversationPresencePenalty,
+			temperature: sampling.temperature,
+			max_completion_tokens: sampling.maxTokens,
+			top_p: sampling.topP,
+			frequency_penalty: sampling.frequencyPenalty,
+			presence_penalty: sampling.presencePenalty,
 			reasoning_effort: viewState.chatReasoningEffort,
 			...request
 		},

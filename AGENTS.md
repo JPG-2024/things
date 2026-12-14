@@ -72,6 +72,23 @@ The app runs **one linear pipeline per article**:
   split by markdown headings and have no knob.
 - `DOCS/ArticleRunner.md` documents the pipeline in detail.
 
+## Chat Agents
+
+- `src/runners/agent/definitions.ts` owns the `ChatAgentDefinition` shape, the
+  seeded agents (`chat` without tools, `research` with the four `AGENT_TOOLS`)
+  and the load-time normalizer. It imports `viewStore` **type-only**; the store
+  owns the list at runtime.
+- The **active agent decides the mode**: `chatAgents` + `chatActiveAgentId` live
+  in `viewState`, `activeChatAgent` is derived, and `hasAgentTools(agent)` picks
+  between `runAgentLoop` and a single completion. There is no agent-loop toggle.
+- Prompt, sampling and tool knobs are read from the agent in `chatStore`,
+  `questionWindows`, `loop.defaultComplete` and `ConversationMode`. Nothing
+  reads a global conversation prompt/sampling anymore.
+- The editor (`AgentEditor`) edits the agent selected in its own picker; only
+  the bar's dropdown (`AgentDropdown`, `Alt+A` cycles) changes the active one.
+  New agents are born without tools.
+- `DOCS/chat-agents.md` documents the model end to end.
+
 ## Build, Lint, and Dev Commands
 
 - Install JS deps: `bun install`
