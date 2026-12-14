@@ -18,6 +18,7 @@
 	const engine = new TtsPlaybackEngine();
 
 	let showControls = $state(false);
+	let hovering = $state(false);
 	let hideControlsTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	const ttsSynthParams = $derived<SynthParams>({
@@ -87,7 +88,9 @@
 	function scheduleHideControls() {
 		if (hideControlsTimeout !== null) {
 			clearTimeout(hideControlsTimeout);
+			hideControlsTimeout = null;
 		}
+		if (hovering) return;
 		hideControlsTimeout = setTimeout(() => {
 			showControls = false;
 		}, 1000);
@@ -110,8 +113,14 @@
 		showControls = true;
 	};
 
-	function handlePlayerMouseMove() {
+	function handlePlayerMouseEnter() {
+		hovering = true;
+		clearHideControls();
 		showControls = true;
+	}
+
+	function handlePlayerMouseLeave() {
+		hovering = false;
 		scheduleHideControls();
 	}
 
@@ -304,7 +313,8 @@
 		role="button"
 		aria-label="Voice settings"
 		tabindex="0"
-		onmousemove={handlePlayerMouseMove}
+		onmouseenter={handlePlayerMouseEnter}
+		onmouseleave={handlePlayerMouseLeave}
 		onclick={handlePlayerClick}
 		onkeydown={handlePlayerKeydown}
 	>

@@ -257,7 +257,7 @@
 			{/if} -->
 		</div>
 	{:else if isStreamingFinal}
-		<div class="chunk-pending">generating final block…</div>
+		<!-- <div class="chunk-pending">generating final block…</div> -->
 	{/if}
 
 	<MarkdownModal

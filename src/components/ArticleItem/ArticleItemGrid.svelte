@@ -17,6 +17,7 @@
 		matchSnippet?: RawSearchMatch;
 		/** Renders the article title below the thumbnail (thumbnail-only mode). */
 		showTitle?: boolean;
+		showPlayAlways?: boolean;
 	}
 
 	let {
@@ -29,7 +30,8 @@
 		unread = false,
 		tooltip = null,
 		matchSnippet = undefined,
-		showTitle = false
+		showTitle = false,
+		showPlayAlways = false
 	}: Props = $props();
 </script>
 
@@ -44,6 +46,7 @@
 				fallbackText={article.title?.slice(0, 80) ?? ''}
 				{unread}
 				{tooltip}
+				{showPlayAlways}
 			/>
 		{/if}
 		{#if showTitle}

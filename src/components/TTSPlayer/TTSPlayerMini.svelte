@@ -115,16 +115,15 @@
 	.tts-player-mini__controls {
 		position: absolute;
 		top: auto;
-		bottom: 25%;
+		bottom: -50%;
 		left: 50%;
 		transform: translateX(-50%);
 		display: flex;
 		align-items: center;
 		gap: 0.35rem;
-		padding: 0.2rem 0.45rem;
+		padding: 0.3rem 1rem;
 		border-radius: 999px;
-		backdrop-filter: blur(4px);
-		-webkit-backdrop-filter: blur(4px);
+		background: var(--toolbar-gradient-inverse);
 	}
 
 	.tts-player-mini__btn {

@@ -42,6 +42,8 @@
 		favorite?: boolean;
 		/** Fired by the star button; wiring lives with the caller. */
 		onToggleFavorite?: (article: ArticleRecord) => void;
+		/** Keeps the YouTube play affordance visible without hover. */
+		showPlayAlways?: boolean;
 		onClick: (article: ArticleRecord) => void;
 		onHoverEnter: (article: ArticleRecord) => void;
 		onHoverLeave: () => void;
@@ -63,6 +65,7 @@
 		showProfileThumb = false,
 		favorite = false,
 		onToggleFavorite = undefined,
+		showPlayAlways = false,
 		onClick,
 		onHoverEnter,
 		onHoverLeave
@@ -166,6 +169,7 @@
 				{matchSnippet}
 				tooltip={resolvedTooltip}
 				{unread}
+				{showPlayAlways}
 			/>
 		{:else}
 			<ArticleItemGrid
@@ -179,6 +183,7 @@
 				tooltip={resolvedTooltip}
 				{matchSnippet}
 				showTitle={showThumbnailTitle}
+				{showPlayAlways}
 			/>
 		{/if}
 	</button>

@@ -12,6 +12,7 @@
 		matchSnippet?: RawSearchMatch;
 		tooltip?: string | null;
 		unread?: boolean;
+		showPlayAlways?: boolean;
 	}
 
 	let {
@@ -20,7 +21,8 @@
 		showText,
 		matchSnippet = undefined,
 		tooltip = null,
-		unread = false
+		unread = false,
+		showPlayAlways = false
 	}: Props = $props();
 
 	// Row sizing comes from the CSS variables ArticleListRow publishes;
@@ -38,6 +40,7 @@
 			fallbackVariant="initial"
 			{tooltip}
 			{unread}
+			{showPlayAlways}
 		/>
 	{/if}
 	{#if showText}

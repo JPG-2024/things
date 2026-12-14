@@ -16,6 +16,8 @@
 		fallbackVariant?: 'text' | 'initial';
 		unread?: boolean;
 		tooltip?: string | null;
+		/** Keeps the YouTube play affordance visible without hover. */
+		showPlayAlways?: boolean;
 	}
 
 	let {
@@ -26,7 +28,8 @@
 		fallbackText = null,
 		fallbackVariant = 'text',
 		unread = false,
-		tooltip = null
+		tooltip = null,
+		showPlayAlways = false
 	}: Props = $props();
 
 	// A fixed box (explicit width + height) opts out of the fluid 16:9 ratio.
@@ -94,6 +97,7 @@
 	{#if videoId}
 		<span
 			class="mini-play"
+			class:always-visible={showPlayAlways}
 			role="button"
 			tabindex="0"
 			aria-label="Play video in floating player"
@@ -184,6 +188,11 @@
 
 	.mini-play:hover {
 		background: rgba(0, 0, 0, 0.85);
+	}
+
+	.article-thumbnail-container .mini-play.always-visible {
+		opacity: 1;
+		pointer-events: auto;
 	}
 
 	.article-thumbnail-placeholder {

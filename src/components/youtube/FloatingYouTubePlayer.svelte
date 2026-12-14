@@ -459,19 +459,16 @@
 	createHotkey(
 		'Escape',
 		() => {
-			// Leave enlarged mode before shrinking to the mini thumbnail, so a
-			// single Escape never jumps from 50vw straight to the thumbnail.
-			// Works for both hover-expanded and button-pinned max mode.
+			// Only restore the normal size from an enlarged frame (hover-expanded
+			// or button-pinned). Escape never minimizes to the mini thumbnail.
 			if (!playerStore.minimized && (playerStore.maximized || playerStore.pinned)) {
 				playerStore.exitMaximized();
-				return;
 			}
-			playerStore.toggleMinimized();
 		},
 		() => ({
 			// Escape is also "stop TTS" while playback owns the audio, and the
 			// hotkey manager fires every matching handler — stay out of its way
-			// so one press cannot both stop TTS and minimize the video.
+			// so one press cannot both stop TTS and resize the player.
 			enabled: active !== null && !viewState.overlayOpen && !ttsActive,
 			ignoreInputs: true,
 			stopPropagation: true,

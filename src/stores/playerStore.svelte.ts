@@ -80,11 +80,6 @@ class PlayerState {
 		this.minimized = false;
 	}
 
-	toggleMinimized(): void {
-		if (this.active === null) return;
-		this.minimized = !this.minimized;
-	}
-
 	clearCollapseTimer(): void {
 		if (this.collapseTimer !== null) {
 			clearTimeout(this.collapseTimer);

@@ -2,15 +2,14 @@
 	import { onMount } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { articleState } from '@/stores/articleStore.svelte';
+	import type { ArticleRecord } from '@/stores/webStore';
 	import { viewState } from '@/stores/viewStore.svelte';
-	import Image from '@/components/Image.svelte';
+	import ArticleItem from '@/components/ArticleItem/ArticleItem.svelte';
 	import RevealText from '@/components/RevealText.svelte';
-	import YouTubePlayer from '@/components/youtube/YouTubePlayer.svelte';
 	import ArticleCategoryEditor from '@/components/ArticleCategoryEditor.svelte';
 	import ArticleToolbar from '@/components/ArticleToolbar.svelte';
 	import AnalysisPanel from '@/components/AnalysisPanel.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
-	import { youTubeVideoId } from '@/runners/articleSources';
 	import MarkdownModal from './MarkdownModal.svelte';
 	import { readRawContent } from '@/lib/utils/rawContent';
 	import { openProfile } from '@/lib/utils/url';
@@ -49,10 +48,25 @@
 	 */
 	const readyTitle = $derived(article.status === 'done' ? article.title : null);
 
-	const isYouTube = $derived(Boolean(article.url && youTubeVideoId(article.url)));
-	const videoId = $derived(article.url ? youTubeVideoId(article.url) : null);
 	/** Resolved src (dev `/@fs`, prod asset src); `thumbnail` alone is a raw media filename. */
 	const thumbnailSrc = $derived(article.thumbnailSrc);
+
+	/** The open article mapped to the list card's shape, so the layout reuses
+	 *  the exact thumbnail (and YouTube play affordance) the list renders. */
+	const listArticle = $derived<ArticleRecord>({
+		id: article.url,
+		url: article.url || null,
+		title: article.title,
+		thumbnail: article.thumbnail,
+		thumbnailSrc,
+		profile: article.profile,
+		domain: article.domain,
+		profilePictureSrc: article.profilePictureSrc
+	});
+
+	// The card is inert here: the article is already open. The play icon keeps
+	// its own handler and opens the floating player.
+	const noop = () => {};
 
 	// Svelte only plays a *local* intro (`transition:`/`in:`) when the enclosing
 	// {#if} block effect has already executed at least once — `REACTION_RAN` is
@@ -71,9 +85,7 @@
 	 * Whether the left cell has something to render. Without it the fixed
 	 * 300px track would sit empty, so the title column takes both columns.
 	 */
-	const hasMedia = $derived(
-		mediaIntroReady && (isYouTube ? Boolean(videoId) : Boolean(thumbnailSrc))
-	);
+	const hasMedia = $derived(mediaIntroReady && Boolean(thumbnailSrc));
 
 	// Raw content is read lazily: the body only lives in memory while the
 	// full-content modal is open, and the reference is dropped on close.
@@ -156,19 +168,17 @@
 
 	{#if hasMedia}
 		<div class="media-col" transition:fade={{ duration: 200 }}>
-			{#if isYouTube && videoId}
-				<YouTubePlayer
-					data={{
-						mediaDirectory: '',
-						thumbnailImage: '',
-						thumbnailImageSrc: thumbnailSrc ?? '',
-						videoId,
-						url: article.url
-					}}
-				/>
-			{:else if thumbnailSrc}
-				<Image src={thumbnailSrc} alt={article.title ?? 'Article'} transitionKey={article.url} />
-			{/if}
+			<ArticleItem
+				article={listArticle}
+				layoutKey="grid"
+				contentMode="thumbnail"
+				thumbnailOnly
+				thumbnailSize="fill"
+				showPlayAlways
+				onClick={noop}
+				onHoverEnter={noop}
+				onHoverLeave={noop}
+			/>
 		</div>
 	{/if}
 
@@ -242,7 +252,8 @@
 		);
 	}
 
-	/* Fixed 300px track holding the article thumbnail or the YouTube player. */
+	/* Fixed track holding the list-style article thumbnail (with its YouTube
+	 * play affordance). */
 	.media-col {
 		grid-column: 1;
 		width: 200px;

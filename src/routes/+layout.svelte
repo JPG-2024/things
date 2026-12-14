@@ -673,7 +673,7 @@
 	:global(body) {
 		margin: 0;
 		font-size: 14px;
-		font-family: 'MonaspaceXenonFrozen', monospace;
+		font-family: monospace;
 		/* border: 2px solid var(--gray-700); */
 	}
 
@@ -681,20 +681,6 @@
 		font-family: 'BetterVCR';
 		src: url('/BetterVCR 25.09.ttf') format('truetype');
 		font-weight: normal;
-		font-style: normal;
-	}
-
-	@font-face {
-		font-family: 'MonaspaceXenonFrozen';
-		src: url('/MonaspaceXenonFrozen-Light.ttf') format('truetype');
-		font-weight: normal;
-		font-style: normal;
-	}
-
-	@font-face {
-		font-family: 'MonaspaceXenonFrozenBold';
-		src: url('/MonaspaceXenonFrozen-Bold.ttf') format('truetype');
-		font-weight: bold;
 		font-style: normal;
 	}
 

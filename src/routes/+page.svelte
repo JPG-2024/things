@@ -568,6 +568,12 @@
 		flex: 1 1 0%;
 		min-height: 0;
 		overflow: hidden;
+		background: linear-gradient(
+			150deg,
+			#000 50%,
+			color-mix(in srgb, var(--primary-color) 18%, black)
+		);
+		background-blend-mode: overlay;
 	}
 
 	/* Anchored to the header's bottom edge and laid over the dashboard. The old
@@ -633,7 +639,7 @@
 		padding: var(--toolbar-padding) 4rem;
 		opacity: 1;
 		background-image: var(--toolbar-gradient, none);
-		box-shadow: inset 0 0 10px color-mix(in srgb, var(--primary-color) 20%, transparent);
+		border-bottom: 1px solid rgba(255, 255, 255, 0.103);
 	}
 
 	.toolbar-center {
