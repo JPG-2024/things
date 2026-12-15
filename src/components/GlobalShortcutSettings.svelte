@@ -1,7 +1,10 @@
 <script lang="ts">
 	import Button from '@/components/inputs/Button.component.svelte';
 	import { globalShortcutStore } from '@/stores/globalShortcutStore.svelte';
-	import { GLOBAL_CAPTURE_ONLY_TRIGGER_LABEL } from '@/lib/utils/clipboard';
+	import {
+		GLOBAL_CAPTURE_ONLY_TRIGGER_LABEL,
+		GLOBAL_CLIPBOARD_TRIGGER_LABEL
+	} from '@/lib/utils/clipboard';
 
 	async function refresh(): Promise<void> {
 		await Promise.all([globalShortcutStore.probe(), globalShortcutStore.probeCapture()]);
@@ -20,7 +23,7 @@
 
 <div class="global-shortcut">
 	<div class="shortcut-row">
-		<span class="status-label">Clipboard shortcut</span>
+		<span class="status-label">Clipboard shortcut ({GLOBAL_CLIPBOARD_TRIGGER_LABEL})</span>
 		<span class="status" class:bound={globalShortcutStore.bound}>
 			{#if !globalShortcutStore.supported}
 				Unavailable on this platform
