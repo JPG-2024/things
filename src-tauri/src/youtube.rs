@@ -54,7 +54,46 @@ fn strip_fmt_param(base_url: &str) -> String {
     base_url.to_string()
 }
 
-async fn fetch_player_data(id: &str) -> Result<Value, String> {
+const PLAYER_URL: &str = "https://www.youtube.com/youtubei/v1/player";
+const ANDROID_UA: &str = "com.google.android.youtube/20.10.38";
+
+fn is_playable(player_data: &Value) -> bool {
+    player_data
+        .pointer("/playabilityStatus/status")
+        .and_then(Value::as_str)
+        .map(|status| status == "OK")
+        .unwrap_or(false)
+}
+
+async fn post_player(id: &str, key: Option<&str>) -> Result<Value, String> {
+    let client = Client::new();
+    let url = match key {
+        Some(key) => format!("{}?key={}", PLAYER_URL, key),
+        None => PLAYER_URL.to_string(),
+    };
+
+    client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("User-Agent", ANDROID_UA)
+        .json(&json!({
+            "context": {
+                "client": {
+                    "clientName": "ANDROID",
+                    "clientVersion": "20.10.38"
+                }
+            },
+            "videoId": id
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch player data: {}", e))?
+        .json::<Value>()
+        .await
+        .map_err(|e| format!("Failed to parse player data: {}", e))
+}
+
+async fn fetch_player_data_with_key(id: &str) -> Result<Value, String> {
     let client = Client::new();
     let video_url = format!("https://www.youtube.com/watch?v={}", id);
 
@@ -78,29 +117,17 @@ async fn fetch_player_data(id: &str) -> Result<Value, String> {
         .and_then(|caps| caps.get(1).map(|m| m.as_str().to_string()))
         .ok_or_else(|| "INNERTUBE_API_KEY not found".to_string())?;
 
-    let player_data = client
-        .post(format!(
-            "https://www.youtube.com/youtubei/v1/player?key={}",
-            api_key
-        ))
-        .header("Content-Type", "application/json")
-        .json(&json!({
-            "context": {
-                "client": {
-                    "clientName": "ANDROID",
-                    "clientVersion": "20.10.38"
-                }
-            },
-            "videoId": id
-        }))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch player data: {}", e))?
-        .json::<Value>()
-        .await
-        .map_err(|e| format!("Failed to parse player data: {}", e))?;
+    post_player(id, Some(&api_key)).await
+}
 
-    Ok(player_data)
+// The keyless InnerTube call is undocumented (the `key` parameter used to be
+// required and is ignored today): it is the fast path, and the watch-page
+// fetch only runs when it is refused or the video is not playable.
+async fn fetch_player_data(id: &str) -> Result<Value, String> {
+    match post_player(id, None).await {
+        Ok(player_data) if is_playable(&player_data) => Ok(player_data),
+        _ => fetch_player_data_with_key(id).await,
+    }
 }
 
 async fn fetch_caption_entries(
@@ -494,5 +521,30 @@ mod tests {
 
         assert_eq!(chapters.len(), 3);
         assert_eq!(chapters[2].end_time, None);
+    }
+
+    #[test]
+    fn playability_gate_accepts_only_ok() {
+        assert!(is_playable(
+            &json!({ "playabilityStatus": { "status": "OK" } })
+        ));
+        assert!(!is_playable(&json!({
+            "playabilityStatus": { "status": "LOGIN_REQUIRED" }
+        })));
+        assert!(!is_playable(&json!({})));
+    }
+
+    // Live check. Ignored because it needs network; run by hand with
+    //   cargo test --manifest-path src-tauri/Cargo.toml --lib live_ -- --ignored
+    #[test]
+    #[ignore = "needs network access"]
+    fn live_player_works_without_api_key() {
+        let player = tokio::runtime::Runtime::new()
+            .expect("runtime")
+            .block_on(fetch_player_data("aircAruvnKk"))
+            .expect("player data");
+
+        assert!(is_playable(&player));
+        assert!(player.pointer("/videoDetails/lengthSeconds").is_some());
     }
 }
