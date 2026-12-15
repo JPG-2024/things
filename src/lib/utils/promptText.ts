@@ -7,6 +7,8 @@
 import {
 	AGENT_EXPLAIN_SYSTEM_MESSAGE,
 	AGENT_EXPLAIN_USER_MESSAGE,
+	CHAPTER_SUMMARY_SYSTEM_MESSAGE,
+	CHAPTER_SUMMARY_USER_MESSAGE,
 	RECURSIVE_SUMMARY_FINAL_USER_MESSAGE,
 	RECURSIVE_SUMMARY_SYSTEM_MESSAGE,
 	RECURSIVE_SUMMARY_USER_MESSAGE,
@@ -22,6 +24,8 @@ export type PromptKey =
 	| 'windowSystem'
 	| 'windowUser'
 	| 'finalUser'
+	| 'chapterSystem'
+	| 'chapterUser'
 	| 'reasoningTitle'
 	| 'agentExplainSystem'
 	| 'agentExplainUser';
@@ -31,6 +35,8 @@ export const PROMPT_DEFAULTS: Record<PromptKey, string> = {
 	windowSystem: RECURSIVE_SUMMARY_SYSTEM_MESSAGE,
 	windowUser: RECURSIVE_SUMMARY_USER_MESSAGE,
 	finalUser: RECURSIVE_SUMMARY_FINAL_USER_MESSAGE,
+	chapterSystem: CHAPTER_SUMMARY_SYSTEM_MESSAGE,
+	chapterUser: CHAPTER_SUMMARY_USER_MESSAGE,
 	reasoningTitle: REASONING_TITLE_INSTRUCTION,
 	agentExplainSystem: AGENT_EXPLAIN_SYSTEM_MESSAGE,
 	agentExplainUser: AGENT_EXPLAIN_USER_MESSAGE

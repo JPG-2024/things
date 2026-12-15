@@ -28,7 +28,17 @@
 		{
 			key: 'finalUser',
 			label: 'Summary · Final result instruction',
-			hint: 'Asked once over the joined window summaries.'
+			hint: 'Asked once over the joined window or chapter summaries.'
+		},
+		{
+			key: 'chapterSystem',
+			label: 'Chapters · System prompt',
+			hint: 'Role given to every chapter summary call.'
+		},
+		{
+			key: 'chapterUser',
+			label: 'Chapters · Chapter instruction',
+			hint: 'Asked for each chapter; the chapter title and text are appended below it.'
 		},
 		{
 			key: 'reasoningTitle',
