@@ -331,6 +331,7 @@
 		display: flex;
 		align-items: center;
 		background-image: var(--toolbar-gradient, none);
+		border-radius: var(--radius-lg);
 		gap: 2rem;
 		padding: 0.5rem 1rem;
 	}

@@ -84,7 +84,7 @@
 		width: 100%;
 		padding: 1rem 0;
 		padding-right: 3rem;
-		padding-bottom: 2rem;
+		padding-bottom: 1rem;
 	}
 
 	.topbar-left {
