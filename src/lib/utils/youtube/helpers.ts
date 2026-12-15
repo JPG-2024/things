@@ -141,3 +141,13 @@ export function normalizeYouTubeHandle(handle: string): string {
 	if (!v) return v;
 	return v.startsWith('@') ? v : `@${v.replace(/^@/, '')}`;
 }
+
+/** Formats seconds as `M:SS` (or `H:MM:SS` past an hour). */
+export function formatYouTubeTimestamp(totalSeconds: number): string {
+	const total = Math.max(0, Math.floor(totalSeconds));
+	const hours = Math.floor(total / 3600);
+	const minutes = Math.floor((total % 3600) / 60);
+	const seconds = total % 60;
+	const pad = (value: number) => value.toString().padStart(2, '0');
+	return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${minutes}:${pad(seconds)}`;
+}

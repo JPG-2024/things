@@ -393,6 +393,9 @@ export async function runArticle(
 		if (profilePictureSrc !== null) {
 			articleState.setProfile(profile, profilePictureSrc);
 		}
+		if (source.chapters !== undefined) {
+			articleState.setChapters(source.chapters);
+		}
 	}
 
 	try {
@@ -432,7 +435,8 @@ export async function runArticle(
 				directory: mediaDirectory,
 				profile,
 				date,
-				mode: effectiveMode === 'metadata' ? 'metadata' : undefined
+				mode: effectiveMode === 'metadata' ? 'metadata' : undefined,
+				...(source.chapters !== undefined ? { chapters: source.chapters } : {})
 			},
 			existing
 		);

@@ -8,6 +8,7 @@
  */
 import { invoke } from '@tauri-apps/api/core';
 import { compactMarkdown } from '@/lib/utils/splitter';
+import { buildTranscriptWithChapters } from '@/lib/utils/chapterText';
 import { isRawArticleUrl } from '@/lib/utils/rawArticles';
 import { extractArticle } from '@/lib/utils/articleExtractor';
 import { downloadImageUrl, getMediaSrc } from '@/lib/utils/files';
@@ -18,7 +19,7 @@ import { getProfile, saveProfile } from '@/stores/webStore';
 import { viewState } from '@/stores/viewStore.svelte';
 import type { ArticleSource } from '@/types/articleAnalysis.types';
 import type { KnownProfile } from '@/runners/articleRunner';
-import type { YouTubeTranscriptPayload } from '@/types/youtube.types';
+import type { YouTubeChapter, YouTubeTranscriptPayload } from '@/types/youtube.types';
 
 /** What a source produced for one article. */
 export interface SourceResult {
@@ -28,6 +29,12 @@ export interface SourceResult {
 	 * fetched in `full` mode).
 	 */
 	text: string | null;
+	/**
+	 * Chapters returned with the YouTube transcript. `undefined` means the
+	 * transcript was not fetched this run, so any stored chapters stay put;
+	 * `null` means it was fetched and the video has none.
+	 */
+	chapters?: YouTubeChapter[] | null;
 	/** File name of the downloaded thumbnail. */
 	thumbnail: string | null;
 	/** Resolved src of the thumbnail. */
@@ -208,6 +215,7 @@ export async function fetchYouTubeSource(
 	// missing transcript must not abort the run: the card is already being
 	// decorated, and the empty body is surfaced later, at the analysis step,
 	// as a "no captions" error.
+	let chapters: YouTubeChapter[] | null | undefined;
 	const bodyTask = (async (): Promise<string | null> => {
 		if (options.storedText) return options.storedText;
 		if (!options.includeTranscript) return null;
@@ -218,17 +226,14 @@ export async function fetchYouTubeSource(
 				language: viewState.language
 			});
 
-			console.log(transcript);
-
 			const captions = Array.isArray(transcript?.captions) ? transcript.captions : [];
+			const rawChapters = Array.isArray(transcript?.chapters) ? transcript.chapters : [];
+			const built = buildTranscriptWithChapters(captions, rawChapters);
+			chapters = built.chapters.length > 0 ? built.chapters : null;
+
 			// An empty transcript is treated like a failed fetch: the runner then
 			// falls back to any raw body already stored for this article.
-			return (
-				captions
-					.map((item) => item.caption)
-					.join(' ')
-					.trim() || null
-			);
+			return built.text || null;
 		} catch (error) {
 			console.warn('[articleSources] youtube transcript fetch failed', error);
 			return null;
@@ -268,6 +273,9 @@ export async function fetchYouTubeSource(
 	})();
 
 	source.text = await bodyTask;
+	if (chapters !== undefined) {
+		source.chapters = chapters;
+	}
 
 	return { source, decoration };
 }

@@ -76,6 +76,8 @@ pub struct WebStoreArticleRecord {
     /// Window divisor that was actually executed. `NULL` means the article was
     /// split by markdown headings instead of by level.
     pub analysis_divisor: Option<i64>,
+    /// YouTube chapter markers stored as JSON (`NULL` = none / not fetched).
+    pub chapters: Option<Value>,
     /// `full` = analysed, `metadata` = captured but pending analysis.
     pub mode: Option<String>,
     /// Channel-page rank (`set_profile_article_order`). `None` keeps the row
@@ -274,6 +276,8 @@ pub struct UpsertWebStoreArticleInput {
     pub profile: Option<String>,
     pub embedding_source_text: Option<String>,
     pub date: Option<String>,
+    /// YouTube chapter markers as JSON, or `NULL` when the video has none.
+    pub chapters: Option<Value>,
     /// `full` | `metadata`. `metadata` marks a captured-but-not-analysed article.
     pub mode: Option<String>,
 }
@@ -392,6 +396,7 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             date TEXT,
             summary TEXT,
             analysis_divisor INTEGER,
+            chapters TEXT,
             mode TEXT,
             profile_rank INTEGER,
             favorited_at INTEGER,
@@ -490,6 +495,12 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         "web_articles",
         "analysis_divisor",
         "ALTER TABLE web_articles ADD COLUMN analysis_divisor INTEGER",
+    )?;
+    ensure_column(
+        conn,
+        "web_articles",
+        "chapters",
+        "ALTER TABLE web_articles ADD COLUMN chapters TEXT",
     )?;
     ensure_column(
         conn,
@@ -1181,6 +1192,8 @@ fn row_to_stored_article(
     let analysis_divisor: Option<i64> = row
         .get::<_, Option<i64>>("analysis_divisor")
         .unwrap_or(None);
+    let chapters: Option<Value> = body_column_or_none(row, "chapters")
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
     let content: Option<String> = body_column_or_none(row, "content");
     let embedding_source_text: Option<String> = body_column_or_none(row, "embedding_source_text");
 
@@ -1204,6 +1217,7 @@ fn row_to_stored_article(
         profile_picture,
         summary,
         analysis_divisor,
+        chapters,
         mode,
         profile_rank,
         favorited_at,
@@ -1223,7 +1237,7 @@ const ARTICLE_COLUMNS: &str = "a.id, a.url, a.created_at, a.title, a.thumbnail, 
         (SELECT COALESCE(
             (SELECT p.profile_picture FROM web_profiles p WHERE LOWER(p.id) = LOWER(a.profile)),
             (SELECT d.profile_picture FROM web_domains d WHERE LOWER(d.id) = LOWER(a.domain))
-        )) AS profile_picture, a.summary, a.analysis_divisor, a.mode";
+        )) AS profile_picture, a.summary, a.analysis_divisor, a.chapters, a.mode";
 
 /// Columns for list/card queries: cards only render title + thumbnail, and the
 /// body shown inside an article comes from its raw content file, not from the
@@ -2026,7 +2040,13 @@ fn upsert_web_store_article_row(
     input.profile = normalize_optional_string(input.profile).map(|p| p.to_lowercase());
     input.embedding_source_text = normalize_optional_string(input.embedding_source_text);
     input.date = normalize_optional_string(input.date);
+    input.chapters = input.chapters.and_then(|value| match &value {
+        Value::Null => None,
+        Value::Array(items) if items.is_empty() => None,
+        _ => Some(value),
+    });
     input.mode = normalize_optional_string(input.mode);
+    let chapters = input.chapters.as_ref().map(Value::to_string);
 
     let now = chrono_like_now();
     let article_id = article_id_for_url(&input.url);
@@ -2055,8 +2075,9 @@ fn upsert_web_store_article_row(
             "UPDATE web_articles SET
                 title = ?1, thumbnail = ?2, content = ?3, media_directory = ?4,
                 main_color = ?5, profile = ?6, domain = ?7,
-                embedding_source_text = ?8, date = ?9, mode = COALESCE(?10, mode), updated_at = ?11
-             WHERE url = ?12 COLLATE NOCASE",
+                embedding_source_text = ?8, date = ?9, chapters = ?10,
+                mode = COALESCE(?11, mode), updated_at = ?12
+             WHERE url = ?13 COLLATE NOCASE",
             params![
                 input.title,
                 input.thumbnail,
@@ -2067,6 +2088,7 @@ fn upsert_web_store_article_row(
                 domain,
                 input.embedding_source_text,
                 input.date,
+                chapters.as_deref(),
                 input.mode,
                 now,
                 input.url
@@ -2106,8 +2128,9 @@ fn upsert_web_store_article_row(
             "UPDATE web_articles SET
                 url = ?1, title = ?2, thumbnail = ?3, content = ?4, media_directory = ?5,
                 main_color = ?6, profile = ?7, domain = ?8,
-                embedding_source_text = ?9, date = ?10, mode = COALESCE(?11, mode), updated_at = ?12
-             WHERE id = ?13",
+                embedding_source_text = ?9, date = ?10, chapters = ?11,
+                mode = COALESCE(?12, mode), updated_at = ?13
+             WHERE id = ?14",
             params![
                 input.url,
                 input.title,
@@ -2119,6 +2142,7 @@ fn upsert_web_store_article_row(
                 domain,
                 input.embedding_source_text,
                 input.date,
+                chapters.as_deref(),
                 input.mode,
                 now,
                 article_id
@@ -2136,8 +2160,8 @@ fn upsert_web_store_article_row(
     conn.execute(
         "INSERT INTO web_articles (id, url, domain, created_at, title, thumbnail, content,
                                media_directory, main_color, profile,
-                               embedding_source_text, date, mode, updated_at, viewed)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0)",
+                               embedding_source_text, date, chapters, mode, updated_at, viewed)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0)",
         params![
             article_id,
             input.url,
@@ -2151,6 +2175,7 @@ fn upsert_web_store_article_row(
             input.profile,
             input.embedding_source_text,
             input.date,
+            chapters.as_deref(),
             input.mode,
             now
         ],
@@ -5055,6 +5080,7 @@ mod tests {
                 profile: Some("AndreaTrega".to_string()),
                 embedding_source_text: None,
                 date: None,
+                chapters: None,
                 mode: Some("metadata".to_string()),
             },
         )
@@ -5095,6 +5121,7 @@ mod tests {
                 profile: None,
                 embedding_source_text: None,
                 date: None,
+                chapters: None,
                 mode: Some("metadata".to_string()),
             },
         )
@@ -5109,6 +5136,43 @@ mod tests {
             .expect("count articles");
         assert_eq!(count, 1);
         assert_eq!(mode, "metadata");
+    }
+
+    #[test]
+    fn upsert_article_row_persists_and_clears_chapters() {
+        let conn = build_in_memory_db();
+        let url = "https://www.youtube.com/watch?v=chapters123".to_string();
+        let chapters = serde_json::json!([
+            {"title": "Intro", "start_time": 0.0, "end_time": 30.0},
+            {"title": "Main", "start_time": 30.0, "end_time": null}
+        ]);
+
+        let input = |chapters: Option<Value>| UpsertWebStoreArticleInput {
+            url: url.clone(),
+            title: Some("Chaptered".to_string()),
+            thumbnail: None,
+            content: None,
+            directory: None,
+            main_color: None,
+            profile: None,
+            embedding_source_text: None,
+            date: None,
+            chapters,
+            mode: Some("full".to_string()),
+        };
+
+        upsert_web_store_article_row(&conn, input(Some(chapters.clone())))
+            .expect("insert chapters");
+        let filter = format!("url = '{}' COLLATE NOCASE", url);
+        let records =
+            query_articles(&conn, ARTICLE_COLUMNS, Some(&filter), Some(1), None).expect("read");
+        assert_eq!(records[0].chapters, Some(chapters));
+
+        upsert_web_store_article_row(&conn, input(Some(serde_json::json!([]))))
+            .expect("clear chapters");
+        let records =
+            query_articles(&conn, ARTICLE_COLUMNS, Some(&filter), Some(1), None).expect("read");
+        assert_eq!(records[0].chapters, None);
     }
 
     #[test]

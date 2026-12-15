@@ -40,12 +40,14 @@ interface QueueEntry {
 	url: string;
 	/**
 	 * `run` runs the whole pipeline, `analysis` re-runs only the windows and
-	 * the title.
+	 * the title, `chapters` summarizes every video chapter, `chapter` only one.
 	 */
-	kind: 'run' | 'analysis';
+	kind: 'run' | 'analysis' | 'chapters' | 'chapter';
 	options: ArticleRunOptions;
 	/** Window level of an `analysis` entry. */
 	windowLevel?: number;
+	/** Original chapter index of a `chapter` entry. */
+	chapterIndex?: number;
 	/** `refresh` jumps the queue. */
 	priority: boolean;
 }
@@ -53,6 +55,7 @@ interface QueueEntry {
 /** What the manager is currently working on. */
 export interface ActiveRun {
 	url: string;
+	kind: QueueEntry['kind'];
 	mode: ArticleMode;
 	step: string | null;
 	done: number;
@@ -77,6 +80,7 @@ class ArticleManager {
 				// Reading the store fields is what registers this effect.
 				void articleState.currentArticle.step;
 				void articleState.currentArticle.progress;
+				void articleState.currentArticle.chapterRun;
 				this.syncActive();
 			});
 		});
@@ -267,6 +271,40 @@ class ArticleManager {
 		this.drain();
 	}
 
+	/** Queues the full chapters analysis of a YouTube article. */
+	summarizeChapters(url: string): void {
+		url = this.canonical(url);
+		resumeRun(url);
+		this.queue = this.queue.filter(
+			(entry) => !(entry.url === url && (entry.kind === 'chapters' || entry.kind === 'chapter'))
+		);
+		this.queue.push({
+			url,
+			kind: 'chapters',
+			options: { mode: 'full' },
+			priority: false
+		});
+		this.drain();
+	}
+
+	/** Queues the summary of one chapter of a YouTube article. */
+	summarizeChapter(url: string, chapterIndex: number): void {
+		url = this.canonical(url);
+		resumeRun(url);
+		this.queue = this.queue.filter(
+			(entry) =>
+				!(entry.url === url && entry.kind === 'chapter' && entry.chapterIndex === chapterIndex)
+		);
+		this.queue.push({
+			url,
+			kind: 'chapter',
+			options: { mode: 'full' },
+			chapterIndex,
+			priority: false
+		});
+		this.drain();
+	}
+
 	/**
 	 * Drops articles from the queue and aborts their in-flight run.
 	 *
@@ -314,6 +352,18 @@ class ArticleManager {
 		if (!articleState.isCurrent(active.url)) return;
 
 		const article = articleState.currentArticle;
+		if (active.kind === 'chapters' || active.kind === 'chapter') {
+			const run = article.chapterRun;
+			active.step = active.kind === 'chapters' ? 'chapters' : 'chapter';
+			active.done = run?.done ?? active.done;
+			active.total = run?.total ?? active.total;
+			loadingStore.update(`runner:${active.url}`, {
+				message: active.step,
+				progress: run ? { done: run.done, total: run.total } : null
+			});
+			return;
+		}
+
 		const progress = article.progress;
 		active.step = article.step;
 		active.done = progress?.done ?? active.done;
@@ -339,8 +389,10 @@ class ArticleManager {
 				if (!entry) break;
 				processed = true;
 
+				const isChapterEntry = entry.kind === 'chapters' || entry.kind === 'chapter';
 				this.active = {
 					url: entry.url,
+					kind: entry.kind,
 					mode: entry.options.mode ?? 'full',
 					step: null,
 					done: 0,
@@ -350,12 +402,19 @@ class ArticleManager {
 					source: 'frontend',
 					module: 'runner',
 					label: entry.url,
-					message: entry.kind === 'analysis' ? 'analysis' : 'pipeline'
+					message:
+						entry.kind === 'analysis'
+							? 'analysis'
+							: entry.kind === 'chapters'
+								? 'chapters'
+								: entry.kind === 'chapter'
+									? 'chapter'
+									: 'pipeline'
 				});
 
 				// Start of a full process for the article on screen: the view
 				// goes back to loading so the topbar sweep re-fires at the end.
-				if (articleState.isCurrent(entry.url)) {
+				if (!isChapterEntry && articleState.isCurrent(entry.url)) {
 					viewState.loading = true;
 					viewState.loaded = false;
 				}
@@ -363,25 +422,29 @@ class ArticleManager {
 				try {
 					await this.runEntry(entry);
 					loadingStore.finish(`runner:${entry.url}`);
-					// End of a full process: `loading` is cleared even when the
-					// user navigated away mid-run, so a finished queue can never
-					// leave the view stuck behind the paste guard. The topbar
-					// sweep only fires when a `full`-mode process ends for the
-					// article on screen (metadata captures never sweep).
-					viewState.loading = false;
-					if (articleState.isCurrent(entry.url) && entry.options.mode === 'full') {
-						articleState.setStatus('done');
-						articleState.setStep(null);
-						viewState.loaded = true;
-						// Auto speech: read the final summary out loud once
-						// nothing else is queued, so the voice never talks
-						// over the next article's analysis in the same batch.
-						if (this.queue.length === 0) {
-							void this.speakSummary(entry.url);
+					if (!isChapterEntry) {
+						// End of a full process: `loading` is cleared even when the
+						// user navigated away mid-run, so a finished queue can never
+						// leave the view stuck behind the paste guard. The topbar
+						// sweep only fires when a `full`-mode process ends for the
+						// article on screen (metadata captures never sweep).
+						viewState.loading = false;
+						if (articleState.isCurrent(entry.url) && entry.options.mode === 'full') {
+							articleState.setStatus('done');
+							articleState.setStep(null);
+							viewState.loaded = true;
+							// Auto speech: read the final summary out loud once
+							// nothing else is queued, so the voice never talks
+							// over the next article's analysis in the same batch.
+							if (this.queue.length === 0) {
+								void this.speakSummary(entry.url);
+							}
 						}
 					}
 				} catch (error) {
-					viewState.loading = false;
+					if (!isChapterEntry) {
+						viewState.loading = false;
+					}
 					// A deleted article is not a failed run: it was aborted before
 					// writing, so there is nothing to log and no row to flag.
 					if (isRunCancelledError(error)) {
@@ -397,10 +460,15 @@ class ArticleManager {
 					// article is on screen to inherit the error status.
 					errorStore.report(error, {
 						feature: 'runner',
-						userMessage: 'Article processing failed',
+						userMessage:
+							entry.kind === 'chapters'
+								? 'Chapter analysis failed'
+								: entry.kind === 'chapter'
+									? 'Chapter summary failed'
+									: 'Article processing failed',
 						context: { url: entry.url }
 					});
-					if (articleState.isCurrent(entry.url)) {
+					if (!isChapterEntry && articleState.isCurrent(entry.url)) {
 						articleState.setStatus('error', error instanceof Error ? error.message : String(error));
 					}
 				} finally {
@@ -441,6 +509,16 @@ class ArticleManager {
 		if (entry.kind === 'analysis') {
 			const { rerunArticleAnalysis } = await import('@/runners/articleRunner');
 			await rerunArticleAnalysis(entry.url, { windowLevel: entry.windowLevel });
+			return;
+		}
+		if (entry.kind === 'chapters') {
+			const { runChaptersAnalysis } = await import('@/runners/chapterRunner');
+			await runChaptersAnalysis(entry.url);
+			return;
+		}
+		if (entry.kind === 'chapter') {
+			const { runSingleChapterSummary } = await import('@/runners/chapterRunner');
+			await runSingleChapterSummary(entry.url, entry.chapterIndex ?? 0);
 			return;
 		}
 
@@ -507,6 +585,7 @@ class ArticleManager {
 			typeof article.profilePictureSrc === 'string' ? article.profilePictureSrc : null;
 		const profile = typeof article.profile === 'string' ? article.profile : null;
 		articleState.setProfile(profile, pictureSrc);
+		articleState.setChapters(article.chapters ?? []);
 	}
 
 	/**

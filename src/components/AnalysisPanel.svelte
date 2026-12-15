@@ -2,6 +2,8 @@
 	import { fly } from 'svelte/transition';
 	import MarkdownRenderer from '@/components/MarkdownRenderer.svelte';
 	import Spacer from '@/components/Spacer.component.svelte';
+	import Tabs from '@/components/Tabs.svelte';
+	import ChaptersPanel from '@/components/ChaptersPanel.svelte';
 	import MarkdownModal from '@/components/MarkdownModal.svelte';
 	import Icon from '@/components/Icon.svelte';
 	import PromptSettingsModal from '@/components/modals/PromptSettingsModal.svelte';
@@ -25,12 +27,30 @@
 
 	let { windows = undefined }: Props = $props();
 
+	const ANALYSIS_TABS = [
+		{ id: 'windows', label: 'Windows' },
+		{ id: 'chapters', label: 'Chapters' }
+	];
+
 	const article = $derived(articleState.currentArticle);
 	const visibleWindows = $derived(windows ?? article.analysis?.windows ?? []);
 	const summary = $derived(article.analysis?.summary ?? '');
 	const isRunning = $derived(article.status === 'running' && article.step === 'analysis');
-	const isStreamingFinal = $derived(isRunning && article.finalStreaming !== null);
-	const finalBlock = $derived(isRunning ? (article.finalStreaming ?? '') : summary);
+	const isChapterFinalStreaming = $derived(article.chapterFinalStreaming !== null);
+	const isStreamingFinal = $derived(
+		(isRunning && article.finalStreaming !== null) || isChapterFinalStreaming
+	);
+	const finalBlock = $derived(
+		isChapterFinalStreaming
+			? (article.chapterFinalStreaming ?? '')
+			: isRunning
+				? (article.finalStreaming ?? '')
+				: summary
+	);
+
+	const isYoutube = $derived(article.url ? detectSource(article.url) === 'youtube' : false);
+	let activeTab = $state('windows');
+	const isChaptersTab = $derived(isYoutube && activeTab === 'chapters');
 
 	/**
 	 * Web articles split by markdown headings and have no knob: the slider is
@@ -53,8 +73,6 @@
 
 	const previewDivisor = $derived(WINDOW_DIVISOR_LADDER[sliderIndex] ?? executedLevel);
 
-	const progress = $derived(article.progress);
-
 	/**
 	 * Stored windows start collapsed: the title list is enough when the
 	 * article was not processed now. A run opens the panel so its windows
@@ -70,6 +88,7 @@
 		shownUrl = article.url;
 		runActive = false;
 		windowsOpen = false;
+		activeTab = 'windows';
 	});
 
 	$effect(() => {
@@ -175,11 +194,43 @@
 	</ol>
 {/snippet}
 
+{#snippet WindowsContent()}
+	<div class="chunks-grid" bind:this={gridEl}>
+		<!-- 						{#if isRunning && visibleWindows.length === 0}
+						<div class="chunk-pending">waiting for the first window…</div>
+					{/if} -->
+		{#each visibleWindows as window, index (window.index)}
+			<div class="chunk-item" transition:fly={{ duration: 300, y: 100 }}>
+				<div class="chunk-heading">
+					{#if window.data.title}
+						<span class="chunk-title">{window.data.title}</span>
+					{/if}
+					<span class="chunk-raw-trigger">
+						<Icon
+							name="Code"
+							size={22}
+							ariaLabel="View raw text"
+							tooltipProps={{ content: 'View raw text' }}
+							onClick={() => void openRawText(index)}
+						/>
+					</span>
+				</div>
+				<div class="chunk-summary">
+					<MarkdownRenderer content={window.data.summary} fontSize={0.7} />
+				</div>
+			</div>
+		{/each}
+	</div>
+{/snippet}
+
 <div class="analysis-shell">
 	<!-- Always rendered, so the prompts are configurable even before the
 		 first run. -->
 	<div class="analysis-tabs">
-		{#if showLevelControl}
+		{#if isYoutube}
+			<Tabs tabs={ANALYSIS_TABS} bind:activeTab />
+		{/if}
+		{#if showLevelControl && !isChaptersTab}
 			<span class="level-label">window</span>
 			<div class="level-slider">
 				<RangeSelector
@@ -192,7 +243,7 @@
 					onCommit={(i) => void applyLevel(String(WINDOW_DIVISOR_LADDER[i]))}
 				/>
 			</div>
-			<span class="level-label">÷{previewDivisor}</span>
+			<span class="level-label">{previewDivisor}</span>
 		{/if}
 		<span class="prompts-trigger">
 			<Icon
@@ -212,39 +263,22 @@
 		</div>
 	{/if} -->
 
-	{#if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
-		<!-- Owns the `@container` context of the grid: it reacts to the width
-		 of this column, not of the window (the filters panel makes those
-		 differ). Kept off `.analysis-shell` so the fixed backdrop of the
-		 raw-text modal is not trapped by the containment. -->
+	{#if isYoutube}
+		{#if activeTab === 'chapters'}
+			<ChaptersPanel />
+		{:else if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
+			<!-- Owns the `@container` context of the grid: it reacts to the width
+			 of this column, not of the window (the filters panel makes those
+			 differ). Kept off `.analysis-shell` so the fixed backdrop of the
+			 raw-text modal is not trapped by the containment. -->
+			<div class="windows-container">
+				{@render WindowsContent()}
+			</div>
+		{/if}
+	{:else if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
 		<div class="windows-container">
 			<Spacer title="Windows" bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
-				<div class="chunks-grid" bind:this={gridEl}>
-					<!-- 						{#if isRunning && visibleWindows.length === 0}
-						<div class="chunk-pending">waiting for the first window…</div>
-					{/if} -->
-					{#each visibleWindows as window, index (window.index)}
-						<div class="chunk-item" transition:fly={{ duration: 300, y: 100 }}>
-							<div class="chunk-heading">
-								{#if window.data.title}
-									<span class="chunk-title">{window.data.title}</span>
-								{/if}
-								<span class="chunk-raw-trigger">
-									<Icon
-										name="Code"
-										size={22}
-										ariaLabel="View raw text"
-										tooltipProps={{ content: 'View raw text' }}
-										onClick={() => void openRawText(index)}
-									/>
-								</span>
-							</div>
-							<div class="chunk-summary">
-								<MarkdownRenderer content={window.data.summary} fontSize={0.7} />
-							</div>
-						</div>
-					{/each}
-				</div>
+				{@render WindowsContent()}
 			</Spacer>
 		</div>
 	{/if}
@@ -294,6 +328,7 @@
 		font-size: 0.82rem;
 		opacity: 0.7;
 		font-family: var(--font-secondary);
+		color: var(--bg-color);
 	}
 
 	/* Panel-level action: pinned to the right edge of the tabs row. */

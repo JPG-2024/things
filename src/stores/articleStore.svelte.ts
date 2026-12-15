@@ -7,6 +7,7 @@
  * megabytes of text into the webview.
  */
 import type { ArticleAnalysis } from '@/types/articleAnalysis.types';
+import type { YouTubeChapter } from '@/types/youtube.types';
 
 export type ArticleStatus = 'idle' | 'loading' | 'running' | 'done' | 'error';
 
@@ -21,6 +22,15 @@ export type ArticleStep =
 	| 'embeddings';
 
 export interface ArticleProgress {
+	done: number;
+	total: number;
+}
+
+/** Session-only state of a chapter analysis (all chapters or one). */
+export interface ChapterRunState {
+	kind: 'all' | 'single';
+	/** Original chapter index while a single chapter summary runs. */
+	chapterIndex: number | null;
 	done: number;
 	total: number;
 }
@@ -42,6 +52,14 @@ export interface CurrentArticle {
 	/** Resolved src of the profile picture. */
 	profilePictureSrc: string | null;
 	categories: string[];
+	/** Chapter markers of a YouTube video; empty for other sources. */
+	chapters: YouTubeChapter[];
+	/** Ephemeral chapter summaries keyed by chapter index. Session-only. */
+	chapterSummaries: Record<number, string>;
+	/** Active chapter analysis, null when idle. Session-only. */
+	chapterRun: ChapterRunState | null;
+	/** Final block while a chapters run streams it in. Session-only. */
+	chapterFinalStreaming: string | null;
 	analysis: ArticleAnalysis | null;
 	/** Final block while it streams in; null outside a run. Session-only. */
 	finalStreaming: string | null;
@@ -61,6 +79,10 @@ function emptyArticle(url = ''): CurrentArticle {
 		profile: null,
 		profilePictureSrc: null,
 		categories: [],
+		chapters: [],
+		chapterSummaries: {},
+		chapterRun: null,
+		chapterFinalStreaming: null,
 		analysis: null,
 		finalStreaming: null,
 		error: null
@@ -122,6 +144,34 @@ class ArticleState {
 
 	setCategories(categories: string[]): void {
 		this.currentArticle.categories = [...categories];
+	}
+
+	setChapters(chapters: YouTubeChapter[] | null | undefined): void {
+		this.currentArticle.chapters = Array.isArray(chapters) ? [...chapters] : [];
+	}
+
+	setChapterSummaries(summaries: Record<number, string>): void {
+		this.currentArticle.chapterSummaries = { ...summaries };
+	}
+
+	setChapterSummary(index: number, summary: string): void {
+		this.currentArticle.chapterSummaries = {
+			...this.currentArticle.chapterSummaries,
+			[index]: summary
+		};
+	}
+
+	setChapterRun(run: ChapterRunState | null): void {
+		this.currentArticle.chapterRun = run;
+	}
+
+	setChapterFinalStreaming(text: string | null): void {
+		this.currentArticle.chapterFinalStreaming = text;
+	}
+
+	appendChapterFinalToken(token: string): void {
+		this.currentArticle.chapterFinalStreaming =
+			(this.currentArticle.chapterFinalStreaming ?? '') + token;
 	}
 
 	setAnalysis(analysis: ArticleAnalysis | null): void {

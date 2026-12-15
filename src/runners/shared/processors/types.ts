@@ -45,3 +45,43 @@ export interface WindowSummaryProcessorDef {
 	type: 'windowSummary';
 	build: (config: WindowSummaryProcessorConfig) => WindowSummaryProcessor;
 }
+
+/** One chapter fed to the chapter-summary processor. */
+export interface ChapterSummaryInput {
+	title: string;
+	text: string;
+}
+
+/** Result of summarizing one chapter. */
+export interface ChapterSummaryChunkData {
+	summary: string;
+}
+
+/** Result of merging every chapter summary. */
+export interface ChapterSummaryFinal {
+	summary: string;
+}
+
+/** Configuration of the chapter-summary processor. */
+export interface ChapterSummaryProcessorConfig {
+	/** Model to use for the summarization calls. */
+	model?: string;
+	/** Extra completion options merged into every call. */
+	completionOptions?: Record<string, unknown>;
+}
+
+/** The chapter-summary processor. */
+export interface ChapterSummaryProcessor {
+	/** Summarizes one chapter briefly. */
+	processChapter: (chapter: ChapterSummaryInput, index: number) => Promise<ChapterSummaryChunkData>;
+	/** Merges the chapter summaries into the final summary; the call streams. */
+	combineChapters: (
+		results: ChapterSummaryChunkData[],
+		options?: CombineOptions
+	) => Promise<ChapterSummaryFinal>;
+}
+
+export interface ChapterSummaryProcessorDef {
+	type: 'chapterSummary';
+	build: (config: ChapterSummaryProcessorConfig) => ChapterSummaryProcessor;
+}

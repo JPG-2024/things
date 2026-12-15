@@ -3,6 +3,7 @@ import { getMediaSrc, isResolvedMediaSrc } from '@/lib/utils/files';
 import { pickRandomVideoCandidate } from '@/lib/utils/youtube/helpers';
 import { errorStore } from '@/stores/errorStore.svelte';
 import type { ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
+import type { YouTubeChapter } from '@/types/youtube.types';
 
 export interface ArticleRecord {
 	id: string;
@@ -27,6 +28,8 @@ export interface ArticleRecord {
 	date?: string | null;
 	/** Combined summary of the window analysis. */
 	summary?: string | null;
+	/** YouTube chapter markers; only present on the article-detail fetch. */
+	chapters?: YouTubeChapter[] | null;
 	/** Window divisor that was actually executed; `null` = split by headings. */
 	analysisDivisor?: number | null;
 	/** `full` = analysed, `metadata` = captured but pending analysis. */
@@ -128,6 +131,8 @@ export type WebStoreArticleRecord = {
 	date: string | null;
 	/** Combined summary of the window analysis. */
 	summary: string | null;
+	/** YouTube chapter markers; detail queries only, list rows omit it. */
+	chapters?: YouTubeChapter[] | null;
 	/** Window divisor that was actually executed; `null` = split by headings. */
 	analysisDivisor: number | null;
 	/** `full` = analysed, `metadata` = captured but pending analysis. */
@@ -212,6 +217,7 @@ type UpsertWebStoreArticleInput = {
 	profile: string | null;
 	embeddingSourceText: string | null;
 	date: string | null;
+	chapters: YouTubeChapter[] | null;
 	/** `full` | `metadata`. */
 	mode: ArticleMode | null;
 };
@@ -230,6 +236,8 @@ export type ArticleFieldOverrides = {
 	mainColor?: string | null;
 	profile?: string | null;
 	date?: string | null;
+	/** `undefined` keeps the stored chapters; `null` clears them. */
+	chapters?: YouTubeChapter[] | null;
 	/** `full` | `metadata`. */
 	mode?: ArticleMode;
 };
@@ -287,6 +295,13 @@ function buildUpsertInput(params: {
 	// `full` flag written by `save_article_analysis`.
 	const mode = params.values?.mode ?? existing?.mode ?? null;
 
+	const chapters =
+		params.values?.chapters !== undefined
+			? params.values.chapters && params.values.chapters.length > 0
+				? params.values.chapters
+				: null
+			: (existing?.chapters ?? null);
+
 	// The embedding source text is the text the category classifier compares
 	// against, so it is kept in sync with the title and the summary.
 	const existingSummary = typeof existing?.summary === 'string' ? existing.summary : null;
@@ -301,6 +316,7 @@ function buildUpsertInput(params: {
 		profile,
 		embeddingSourceText,
 		date,
+		chapters,
 		mode
 	};
 }

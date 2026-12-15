@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { isYouTubeEndedEvent, pickRandomVideoCandidate, youTubeVideoId } from './helpers';
+import {
+	formatYouTubeTimestamp,
+	isYouTubeEndedEvent,
+	pickRandomVideoCandidate,
+	youTubeVideoId
+} from './helpers';
 
 describe('youTubeVideoId', () => {
 	test('reads the id of every supported URL shape', () => {
@@ -14,6 +19,16 @@ describe('youTubeVideoId', () => {
 		expect(youTubeVideoId('https://example.com/post')).toBeNull();
 		expect(youTubeVideoId('raw-article')).toBeNull();
 		expect(youTubeVideoId('not a url')).toBeNull();
+	});
+});
+
+describe('formatYouTubeTimestamp', () => {
+	test('uses M:SS under an hour and H:MM:SS past it', () => {
+		expect(formatYouTubeTimestamp(0)).toBe('0:00');
+		expect(formatYouTubeTimestamp(65.9)).toBe('1:05');
+		expect(formatYouTubeTimestamp(3599)).toBe('59:59');
+		expect(formatYouTubeTimestamp(3661)).toBe('1:01:01');
+		expect(formatYouTubeTimestamp(-5)).toBe('0:00');
 	});
 });
 
