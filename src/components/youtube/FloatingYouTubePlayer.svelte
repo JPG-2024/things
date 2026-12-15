@@ -46,37 +46,45 @@
 	 * `postMessage` traffic both ways, so the volume API below works as if the
 	 * player sat one hop away. */
 	let embedSrc = $state<string | null>(null);
-	/** Non-reactive memo: which videoId the current `embedSrc` belongs to.
+	/** Non-reactive memo: which video/start the current `embedSrc` belongs to.
 	 * Kept out of rune-land so resolving the same URL twice never re-runs the
 	 * effect below, and a failed resolve can be retried on the next open. */
-	let embedSrcVideoId: string | null = null;
+	let embedSrcKey: string | null = null;
 
 	/** TEMP diagnostic: in dev, `localStorage['things:direct-embed'] = '1'`
 	 * frames `youtube-nocookie` directly (the pre-wrapper architecture) so the
 	 * wrapper's nested iframe can be A/B tested for frame pacing. Remove once
 	 * the performance question is settled. */
-	function directEmbedOverride(videoId: string): string | null {
+	function directEmbedOverride(videoId: string, startTime?: number): string | null {
 		if (!import.meta.env.DEV) return null;
 		const enabled =
 			import.meta.env.VITE_DIRECT_EMBED === '1' ||
 			localStorage.getItem('things:direct-embed') === '1';
 		if (!enabled) return null;
 		console.warn('[diag] direct YouTube embed override active (no wrapper)');
-		return `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`;
+		const base = `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0&modestbranding=1&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}`;
+		return startTime !== undefined ? `${base}&start=${Math.floor(startTime)}` : base;
 	}
 
 	$effect(() => {
 		const videoId = active?.videoId;
-		if (!videoId || embedSrcVideoId === videoId) return;
-		embedSrcVideoId = videoId;
+		if (!videoId) return;
+		const rawStart = active?.startTime;
+		const startTime =
+			rawStart !== undefined && Number.isFinite(rawStart)
+				? Math.max(0, Math.floor(rawStart))
+				: undefined;
+		const key = `${videoId}:${startTime ?? ''}`;
+		if (embedSrcKey === key) return;
+		embedSrcKey = key;
 		embedSrc = null;
-		const direct = directEmbedOverride(videoId);
+		const direct = directEmbedOverride(videoId, startTime);
 		if (direct) {
 			embedSrc = direct;
 			return;
 		}
 		let cancelled = false;
-		invoke<string>('youtube_embed_url', { videoId })
+		invoke<string>('youtube_embed_url', { videoId, start: startTime ?? null })
 			.then((url) => {
 				if (cancelled) return;
 				embedSrc = url;
@@ -84,7 +92,7 @@
 			.catch((error: unknown) => {
 				if (cancelled) return;
 				embedSrc = null;
-				embedSrcVideoId = null;
+				embedSrcKey = null;
 				// Reported: the player just never loads otherwise, with no
 				// visible hint of why.
 				errorStore.report(error, {
@@ -263,12 +271,30 @@
 		return ttsActive ? Math.min(playerStore.volume, ttsState.volumeWhileTTS) : playerStore.volume;
 	}
 
-	function setPlayerVolume(volume: number): void {
-		frameEl?.contentWindow?.postMessage(
-			JSON.stringify({ event: 'command', func: 'setVolume', args: [volume] }),
-			'*'
-		);
+	function sendPlayerCommand(func: string, args: unknown[]): void {
+		frameEl?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
 	}
+
+	function setPlayerVolume(volume: number): void {
+		sendPlayerCommand('setVolume', [volume]);
+	}
+
+	/** Last seek id sent to the player. `force` re-sends one requested before
+	 * the player was ready (e.g. clicked while the embed was still loading). */
+	let appliedSeekId = 0;
+	function applyPendingSeek(force = false): void {
+		const seek = playerStore.seekRequest;
+		if (!seek || !frameEl) return;
+		if (!force && appliedSeekId === seek.id) return;
+		appliedSeekId = seek.id;
+		sendPlayerCommand('seekTo', [seek.seconds, true]);
+	}
+
+	$effect(() => {
+		const seekId = playerStore.seekRequest?.id;
+		if (!seekId || !frameEl) return;
+		applyPendingSeek();
+	});
 
 	function clearFade(): void {
 		if (fadeTimer !== null) {
@@ -422,6 +448,7 @@
 				playerEventsConfirmed = true;
 				resetVolumeTracking();
 				applyCurrentVolume();
+				applyPendingSeek(true);
 				scheduleReasserts();
 			}
 		};

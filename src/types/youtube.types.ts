@@ -10,6 +10,8 @@ export type YouTubePlayerContext = {
 	thumbnailImageSrc: string;
 	videoId: string;
 	url: string;
+	/** Start offset requested when the player opens this video (chapter click). */
+	startTime?: number;
 };
 
 /** One timed caption of `get_youtube_transcript_timed`. */
@@ -24,6 +26,9 @@ export interface YouTubeChapter {
 	title: string;
 	start_time: number;
 	end_time: number | null;
+	/** Character range of the chapter inside the stored raw transcript. */
+	start_offset?: number;
+	end_offset?: number;
 }
 
 /** Payload of `get_youtube_transcript_timed`. */

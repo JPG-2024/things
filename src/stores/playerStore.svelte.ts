@@ -30,6 +30,9 @@ class PlayerState {
 	volume = $state(100);
 	/** When the video ends, swap it for a random one from the same categories. */
 	autoShuffleOnEnd = $state(true);
+	/** Pending seek for the active video; the id dedupes repeated sends. */
+	seekRequest = $state<{ seconds: number; id: number } | null>(null);
+	seekCounter = 0;
 
 	open(context: YouTubePlayerContext): void {
 		this.clearHoverTimers();
@@ -37,6 +40,7 @@ class PlayerState {
 		this.minimized = false;
 		this.maximized = false;
 		this.pinned = false;
+		this.seekRequest = null;
 	}
 
 	/**
@@ -44,7 +48,11 @@ class PlayerState {
 	 * so callers can share one path (thumbnail play button, Shift+click) without
 	 * duplicating the player-context shape.
 	 */
-	openFromUrl(url: string | null | undefined, thumbnailSrc?: string | null): boolean {
+	openFromUrl(
+		url: string | null | undefined,
+		thumbnailSrc?: string | null,
+		startTime?: number
+	): boolean {
 		if (!url) return false;
 		const videoId = youTubeVideoId(url);
 		if (!videoId) return false;
@@ -53,9 +61,17 @@ class PlayerState {
 			thumbnailImage: '',
 			thumbnailImageSrc: thumbnailSrc ?? getYouTubeThumbnailUrl(videoId),
 			videoId,
-			url
+			url,
+			...(startTime !== undefined ? { startTime } : {})
 		});
 		return true;
+	}
+
+	/** Seeks the active video; the player component relays the message. */
+	requestSeek(seconds: number): void {
+		if (this.active === null) return;
+		this.seekCounter += 1;
+		this.seekRequest = { seconds, id: this.seekCounter };
 	}
 
 	close(): void {
@@ -64,6 +80,7 @@ class PlayerState {
 		this.minimized = false;
 		this.maximized = false;
 		this.pinned = false;
+		this.seekRequest = null;
 	}
 
 	minimize(): void {
