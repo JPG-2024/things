@@ -59,13 +59,12 @@
 			role="dialog"
 			aria-label={ariaLabel}
 			style:max-width={maxWidth}
-			transition:scale={{ start: 0.8, duration: 100 }}
 			onclick={(e) => e.stopPropagation()}
 		>
 			{#if showClose}
 				<button class="close-btn" onclick={handleClose} aria-label="Close modal">×</button>
 			{/if}
-			<div class="modal-content">
+			<div class="modal-content" transition:scale={{ start: 0.8, duration: 100 }}>
 				{@render children?.()}
 			</div>
 		</div>
@@ -88,13 +87,11 @@
 		background: var(--modal-background);
 		width: 100vw;
 		max-width: 1200px;
-		max-height: 100vh;
+		max-height: 100%;
 		height: fit-content;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 		z-index: 10000;
-		/* Lets descendant grids switch to @container rules based on the
-		 * dialog's own width instead of the viewport. */
-		container-type: inline-size;
 		padding: 2rem;
 	}
 
@@ -128,6 +125,9 @@
 
 	.modal-content {
 		color: white;
+		/* Lets descendant grids switch to @container rules based on the
+		 * dialog's own width instead of the viewport. */
+		container-type: inline-size;
 	}
 
 	.close-btn {
