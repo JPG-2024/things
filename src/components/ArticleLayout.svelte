@@ -183,34 +183,36 @@
 	{/if}
 
 	<div class="meta-col" class:span-all={!hasMedia}>
-		<div class="title-row">
-			{#if article.profilePictureSrc || article.profile}
-				<button
-					type="button"
-					class="profile-link"
-					onclick={goToProfile}
-					aria-label={article.profile ? `View ${article.profile}` : 'View profile'}
-				>
-					{#if article.profilePictureSrc}
-						<ProfileThumb
-							src={article.profilePictureSrc}
-							alt={article.profile ?? ''}
-							size={50}
-							decorative
-							profileId={article.profile ?? null}
-						/>
-					{/if}
-					{#if article.profile}
-						<span class="profile-name">{article.profile}</span>
-					{/if}
-				</button>
-			{/if}
-		</div>
-		<div class="category-editor_container">
-			{#if article.url && article.status !== 'running'}
-				<ArticleCategoryEditor articleUrl={article.url} value={article.categories} />
-			{/if}
-			<ArticleToolbar onOpenFullContent={openFullContent} />
+		<div class="profile-article-toolbar">
+			<div class="title-row">
+				{#if article.profilePictureSrc || article.profile}
+					<button
+						type="button"
+						class="profile-link"
+						onclick={goToProfile}
+						aria-label={article.profile ? `View ${article.profile}` : 'View profile'}
+					>
+						{#if article.profilePictureSrc}
+							<ProfileThumb
+								src={article.profilePictureSrc}
+								alt={article.profile ?? ''}
+								size={50}
+								decorative
+								profileId={article.profile ?? null}
+							/>
+						{/if}
+						{#if article.profile}
+							<span class="profile-name">{article.profile}</span>
+						{/if}
+					</button>
+				{/if}
+			</div>
+			<div class="toolbar-controls">
+				{#if article.url && article.status !== 'running'}
+					<ArticleCategoryEditor articleUrl={article.url} value={article.categories} />
+				{/if}
+				<ArticleToolbar onOpenFullContent={openFullContent} />
+			</div>
 		</div>
 	</div>
 
@@ -326,18 +328,25 @@
 		opacity: 0.7;
 	}
 
-	.category-editor_container {
+	.profile-article-toolbar {
 		width: fit-content;
 		display: flex;
-		align-items: center;
+		flex-direction: column;
+		align-items: stretch;
 		background-image: var(--toolbar-gradient, none);
 		border-radius: var(--radius-lg);
-		gap: 2rem;
+		gap: 1rem;
 		padding: 0.5rem 1rem;
 	}
 
-	.category-editor_container :global(.article-category-editor) {
+	.profile-article-toolbar :global(.article-category-editor) {
 		min-width: 0;
+	}
+
+	.toolbar-controls {
+		display: flex;
+		align-items: center;
+		gap: 2rem;
 	}
 
 	.title-row {
@@ -345,7 +354,6 @@
 		align-items: center;
 		gap: 1rem;
 		width: 100%;
-		margin-bottom: 1rem;
 	}
 
 	/* Single click target for the whole profile row: `ProfileThumb` is rendered
