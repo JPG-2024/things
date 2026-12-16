@@ -376,7 +376,7 @@
 	.chat-view__input-bar-container {
 		position: absolute;
 		inset: auto 0 0 0;
-		margin: 0 3rem 4rem;
+		margin: 0 2rem 4rem;
 		background: transparent;
 		pointer-events: none;
 	}
