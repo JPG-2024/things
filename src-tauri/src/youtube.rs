@@ -124,10 +124,14 @@ async fn fetch_player_data_with_key(id: &str) -> Result<Value, String> {
 // required and is ignored today): it is the fast path, and the watch-page
 // fetch only runs when it is refused or the video is not playable.
 async fn fetch_player_data(id: &str) -> Result<Value, String> {
-    match post_player(id, None).await {
-        Ok(player_data) if is_playable(&player_data) => Ok(player_data),
-        _ => fetch_player_data_with_key(id).await,
+    let player_data = post_player(id, None).await?;
+    if !is_playable(&player_data) {
+        return Err(format!(
+            "Keyless player not playable: {:?}",
+            player_data.pointer("/playabilityStatus/status")
+        ));
     }
+    Ok(player_data)
 }
 
 async fn fetch_caption_entries(
