@@ -250,8 +250,8 @@ Use a static options object. Common for media-player-style controls.
 ## Loading Registry & Durable Log
 
 - `src/stores/loadingStore.svelte.ts` is the live-status registry: two `SvelteMap`s
-  maps, `backend` (Rust-owned services/jobs: llama servers, db ops, scrapes,
-  downloads, voice cloning) and `frontend` (webview pipelines: runner, TTS).
+  maps, `backend` (Rust-owned services/jobs: db ops, scrapes, downloads, voice
+  cloning) and `frontend` (webview pipelines: runner, TTS).
   API: `start/update/finish/fail/remove`. Terminal transitions **delete** the
   entry — the float shows live work only; history lives in the log. `fail`
   only logs: error _reporting_ stays with the call sites (`errorStore`).
@@ -278,7 +278,7 @@ Use a static options object. Common for media-player-style controls.
   reintroduce the flood.
 - Settings → "Logging" (dev-only Spacer) edits level + module toggles;
   `settingsStore` persists them and mirrors them into Rust via `syncLogFilters`.
-- Producers wired: llamaHealth (burst entries + up/down transitions),
+- Producers wired: llamaHealth (up/down transitions),
   externalServicesHealth (transitions only), dbState, musicStore downloads,
   scrapStore, ttsStore (add-voice stages + first-blob generation),
   articleManager (`runner:<url>` entry + step/progress mirror). Grid fetches

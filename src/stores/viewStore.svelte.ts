@@ -21,7 +21,6 @@ import {
 } from '@/runners/agent/definitions';
 import { getProfiles } from '@/stores/webStore';
 import type { ArticleRecord, WebStoreCategoryRecord } from '@/stores/webStore';
-import type { LlamaServerStatus } from '@/lib/utils/llamaModels';
 import type { LogLevelName, LogModule } from '@/lib/utils/appLog';
 // Type-only cycle: tabAnimationStore imports PROFILE_ARTICLE_TABS at runtime,
 // but the id union lives there. Erased on emit, so no runtime cycle.
@@ -222,7 +221,6 @@ class ViewState {
 	// OpenCode Go provider: model id from https://opencode.ai/inference/v1/models.
 	opencodeModel = $state<string>('');
 
-	llamaModelsDir = $state<string>('');
 	/**
 	 * Hand-downloaded Phonon checkpoint directory (`config.json` +
 	 * `tokenizer.json` + weights), validated by `tts_validate_checkpoint`.
@@ -230,18 +228,8 @@ class ViewState {
 	 * `phonon`; empty until the user supplies a checkpoint.
 	 */
 	phononModelsDir = $state<string>('');
-	llamaInferenceModel = $state<string>('');
 	llamaInferencePort = $state(envPort(ENV_LLAMA_URL, 8080));
-	// llama-server memory tuning: context window in tokens and prompt-cache
-	// budget in MiB. Both only take effect when a server (re)starts.
-	llamaInferenceCtxSize = $state(32768);
-	llamaCacheRamMb = $state(1024);
-	// Whether the inference server allows/emits thinking (`--reasoning on|off`).
-	// Only takes effect when the server (re)starts.
-	llamaReasoning = $state(false);
-	llamaEmbeddingsModel = $state<string>('');
 	llamaEmbeddingsPort = $state(envPort(ENV_EMBEDDINGS_URL, 8083));
-	llamaAutoStart = $state(true);
 	llamaBaseUrl = $derived(`http://127.0.0.1:${this.llamaInferencePort}`);
 	embeddingsBaseUrl = $derived(`http://127.0.0.1:${this.llamaEmbeddingsPort}`);
 
@@ -273,12 +261,14 @@ class ViewState {
 	embeddingStoreChunkText = $state(true);
 	embeddingsServiceUp = $state(false);
 	inferenceServiceUp = $state(false);
+	/** Model ids discovered from each llama-server's `/v1/models`. */
+	inferenceModels = $state<string[]>([]);
+	embeddingsModels = $state<string[]>([]);
 	/** Chromium availability for the embedded scrapers (articles + YouTube). */
 	scrapBrowserUp = $state(false);
 	ttsServiceUp = $state(false);
 	ttsAuthRequired = $state(false);
 	whisperServiceUp = $state(false);
-	llamaServersStatus = $state<LlamaServerStatus[]>([]);
 	categoryTopN = $state(1);
 	// Window level of the analysis: an index into `WINDOW_DIVISOR_LADDER`. It
 	// applies to raw text and YouTube videos; web articles split by markdown

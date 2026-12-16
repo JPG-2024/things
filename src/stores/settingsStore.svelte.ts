@@ -105,13 +105,8 @@ function serializeView() {
 		aiUrl: viewState.aiUrl,
 		aiModel: viewState.aiModel,
 		opencodeModel: viewState.opencodeModel,
-		llamaModelsDir: viewState.llamaModelsDir,
 		phononModelsDir: viewState.phononModelsDir,
-		llamaInferenceModel: viewState.llamaInferenceModel,
 		llamaInferencePort: viewState.llamaInferencePort,
-		llamaInferenceCtxSize: viewState.llamaInferenceCtxSize,
-		llamaCacheRamMb: viewState.llamaCacheRamMb,
-		llamaEmbeddingsModel: viewState.llamaEmbeddingsModel,
 		llamaEmbeddingsPort: viewState.llamaEmbeddingsPort,
 		categoryTopN: viewState.categoryTopN,
 		categoryMinSimilarity: viewState.categoryMinSimilarity,
@@ -138,8 +133,6 @@ function serializeView() {
 			clipboardTtsEnabled: viewState.clipboardTtsEnabled,
 			globalShortcutConsented: viewState.globalShortcutConsented,
 			embeddingsEnabled: viewState.embeddingsEnabled,
-			llamaAutoStart: viewState.llamaAutoStart,
-			llamaReasoning: viewState.llamaReasoning,
 			captureOnlyOnPaste: viewState.captureOnlyOnPaste,
 			captureHotkeyFocusWindow: viewState.captureHotkeyFocusWindow,
 			groupArticlesByProfile: viewState.groupArticlesByProfile
@@ -200,24 +193,11 @@ function applyView(raw: unknown): void {
 	if (typeof raw.aiUrl === 'string') viewState.aiUrl = raw.aiUrl;
 	if (typeof raw.aiModel === 'string') viewState.aiModel = raw.aiModel;
 	if (typeof raw.opencodeModel === 'string') viewState.opencodeModel = raw.opencodeModel;
-	if (typeof raw.llamaModelsDir === 'string') viewState.llamaModelsDir = raw.llamaModelsDir;
 	if (typeof raw.phononModelsDir === 'string' && raw.phononModelsDir.trim()) {
 		viewState.phononModelsDir = raw.phononModelsDir;
 	}
-	if (typeof raw.llamaInferenceModel === 'string') {
-		viewState.llamaInferenceModel = raw.llamaInferenceModel;
-	}
 	if (typeof raw.llamaInferencePort === 'number') {
 		viewState.llamaInferencePort = clamp(Math.trunc(raw.llamaInferencePort), 1024, 65535);
-	}
-	if (typeof raw.llamaInferenceCtxSize === 'number') {
-		viewState.llamaInferenceCtxSize = clamp(Math.trunc(raw.llamaInferenceCtxSize), 512, 131072);
-	}
-	if (typeof raw.llamaCacheRamMb === 'number') {
-		viewState.llamaCacheRamMb = clamp(Math.trunc(raw.llamaCacheRamMb), 0, 65536);
-	}
-	if (typeof raw.llamaEmbeddingsModel === 'string') {
-		viewState.llamaEmbeddingsModel = raw.llamaEmbeddingsModel;
 	}
 	if (typeof raw.llamaEmbeddingsPort === 'number') {
 		viewState.llamaEmbeddingsPort = clamp(Math.trunc(raw.llamaEmbeddingsPort), 1024, 65535);
@@ -303,12 +283,6 @@ function applyView(raw: unknown): void {
 	}
 	if (typeof toggles.embeddingsEnabled === 'boolean') {
 		viewState.embeddingsEnabled = toggles.embeddingsEnabled;
-	}
-	if (typeof toggles.llamaAutoStart === 'boolean') {
-		viewState.llamaAutoStart = toggles.llamaAutoStart;
-	}
-	if (typeof toggles.llamaReasoning === 'boolean') {
-		viewState.llamaReasoning = toggles.llamaReasoning;
 	}
 	if (typeof toggles.captureOnlyOnPaste === 'boolean') {
 		viewState.captureOnlyOnPaste = toggles.captureOnlyOnPaste;

@@ -184,7 +184,7 @@ mod tests {
             log::Level::Info
         )));
         assert!(record_allowed(&md(
-            "things_lib::llama_server",
+            "things_lib::db_manager",
             log::Level::Info
         )));
 

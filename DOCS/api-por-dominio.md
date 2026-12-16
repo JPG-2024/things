@@ -7,7 +7,7 @@ El research terminó. Aquí está la síntesis agrupada por dominio:
 ### 1. Inferencia / LLM
 | Superficie | Definición | Consumidor |
 |---|---|---|
-| `llama-server` (2 procesos: `127.0.0.1:8080` inferencia, `0.0.0.0:8083` embeddings) | `src-tauri/src/llama_server.rs:212-266` | `src/lib/utils/llamaHealth.ts:245-310` |
+| `llama-server` (2 servidores manuales: `127.0.0.1:8080` inferencia, `0.0.0.0:8083` embeddings) | configuración en `src/stores/viewStore.svelte.ts` | `src/lib/utils/llamaHealth.ts:73-123` (health + `/v1/models`) |
 | `POST /v1/chat/completions` (local) | `src/lib/utils/inference/llama-completions.ts:398-403` | `chat-completions-provider.ts:199` |
 | `POST /v1/embeddings` (local) | `llama-completions.ts:579-584` | `embeddingStore.ts:174`, `embeddingAnalysis.ts:93`, `categoryEmbeddings.ts:108` |
 | Facade de proveedor (opencode / openrouter / llama) | `chat-completions-provider.ts:155-199` | chatStore, taskFactories, windowSummary, reasoningTitle… |
@@ -83,9 +83,8 @@ LanceDB: `index_chunks`, `search_similar_chunks`, deletes, exemplars → `embedd
 4. `VITE_TTS_API_URL` y `VITE_WHISPER_API_URL` sin fallback (otros sí).
 5. Invokes directos fuera de los wrappers (`+page.svelte:163`, `settingsStore:613`).
 6. `webStore.ts` no es un store rune, es fachada IPC.
-7. Tipos Rust↔TS duplicados sin codegen (`LlamaServerStatus`).
-8. `fetch_remote_profile` acepta `base_url` desde la webview **sin el guard SSRF** que sí tiene `article_scrape.rs:131-230`.
-9. SQL por interpolación en `get_web_store_article_by_url` (`web_store.rs:1961`).
+7. `fetch_remote_profile` acepta `base_url` desde la webview **sin el guard SSRF** que sí tiene `article_scrape.rs:131-230`.
+8. SQL por interpolación en `get_web_store_article_by_url` (`web_store.rs:1961`).
 
 ---
 

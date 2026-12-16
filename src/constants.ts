@@ -64,13 +64,6 @@ export const MARKDOWN_FONT_SIZE_MAX = 1.4;
 export const MARKDOWN_FONT_SIZE_STEP = 0.05;
 
 /**
- * BOOT-3: delay before the deferred llama autostart (see `+layout.svelte`),
- * so the model reconciliation and server spawn do not compete with the first
- * render and the initial page fetches.
- */
-export const LLAMA_AUTOSTART_DELAY_MS = 3000;
-
-/**
  * Article grid knobs for the entity cards: `columns * rows` is the article
  * count fetched from the backend and shown per card. The card itself is
  * fluid (it fills its grid cell), so only the in-card grid is configured.

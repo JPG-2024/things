@@ -66,7 +66,6 @@ pub use crate::phonon_tts::{
 };
 
 mod embedding_store;
-mod llama_server;
 mod track_download;
 pub use crate::embedding_store::{
     delete_article_embeddings, delete_category_exemplar_embedding,
@@ -74,11 +73,6 @@ pub use crate::embedding_store::{
     index_chunks, rebuild_category_exemplar_embeddings, search_similar_category_exemplars,
     search_similar_chunks, upsert_category_exemplar_embeddings,
 };
-pub use crate::llama_server::{
-    ensure_llama_servers, list_llama_models, llama_defaults, llama_servers_runtime,
-    stop_llama_servers,
-};
-use crate::llama_server::{kill_spawned_servers, LlamaServersState};
 pub use crate::track_download::download_track;
 mod global_shortcut;
 use std::collections::HashMap;
@@ -200,7 +194,6 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_store::Builder::new().build())
-        .manage(LlamaServersState::default())
         .manage(AudioRecorderState::default())
         .manage(PhononState::default())
         .manage(global_shortcut::GlobalShortcutState::default())
@@ -298,11 +291,6 @@ pub fn run() {
             youtube_embed_url,
             download_and_save_image,
             url_to_folder_name,
-            ensure_llama_servers,
-            stop_llama_servers,
-            llama_servers_runtime,
-            list_llama_models,
-            llama_defaults,
             read_clipboard_text,
             global_shortcut_supported,
             probe_global_shortcut,
@@ -347,9 +335,6 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            let state = app_handle.state::<LlamaServersState>();
-            kill_spawned_servers(&state);
-
             // The scrape browser is a child of this process: release it
             // explicitly so quitting never leaves an orphaned Chromium.
             let scrape_state = app_handle.state::<BrowserState>();

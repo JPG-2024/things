@@ -41,16 +41,7 @@
 	import { rebuildCategoryIndex } from '@/lib/utils/categoryEmbeddings';
 	import { parseCategoryIds } from '@/lib/utils/categoryIds';
 	import { onMount } from 'svelte';
-	import { open } from '@tauri-apps/plugin-dialog';
-	import {
-		ensureLlamaServers,
-		listLlamaModels,
-		reconcileLlamaModels,
-		startLlamaServers,
-		stopLlamaServers
-	} from '@/lib/utils/llamaHealth';
 	import type { ExternalServiceName } from '@/lib/utils/externalServicesHealth';
-	import { partitionModels, type LlamaModelEntry } from '@/lib/utils/llamaModels';
 	import { WINDOW_DIVISOR_LADDER } from '@/lib/utils/windowAnalysis';
 	import {
 		getTTSApiKey,
@@ -68,13 +59,6 @@
 	import { LOG_LEVEL_NAMES, LOG_MODULES, type LogLevelName } from '@/lib/utils/appLog';
 
 	let rebuildingCategories = $state(false);
-	let models = $state<LlamaModelEntry[]>([]);
-	let modelsError = $state<string | null>(null);
-	let loadingModels = $state(false);
-	let showAllModels = $state(false);
-	let restarting = $state(false);
-	let starting = $state(false);
-	let stopping = $state(false);
 	let ttsApiKey = $state('');
 	let ttsAuthStatus = $state<{ valid: boolean; error?: string } | null>(null);
 	let validatingTTSKey = $state(false);
@@ -170,36 +154,6 @@
 		}
 	}
 
-	function toOptions(entries: LlamaModelEntry[]) {
-		return entries.map((model) => ({ label: model.name, value: model.name }));
-	}
-
-	function ensureSelected(entries: LlamaModelEntry[], selected: string) {
-		const options = toOptions(entries);
-		if (
-			selected &&
-			!options.some((option) => option.value === selected) &&
-			models.some((model) => model.name === selected)
-		) {
-			options.push({ label: selected, value: selected });
-		}
-		return options;
-	}
-
-	const inferenceOptions = $derived(
-		ensureSelected(
-			showAllModels ? models : partitionModels(models).chat,
-			viewState.llamaInferenceModel
-		)
-	);
-
-	const embeddingsOptions = $derived(
-		ensureSelected(
-			showAllModels ? models : partitionModels(models).embedding,
-			viewState.llamaEmbeddingsModel
-		)
-	);
-
 	/** Dot color: `up` green, `warn` amber (starting / auth required), `down` red. */
 	type DotTone = 'up' | 'warn' | 'down';
 	/** Status text color: `ok` green, `warn` amber, `error` red, `muted` gray. */
@@ -211,8 +165,8 @@
 		dot: DotTone;
 		status: string;
 		statusTone: StatusTone;
-		/** Configured model file; only present for the local llama.cpp services. */
-		model?: string;
+		/** Model ids discovered from a llama-server; only present for local services. */
+		models?: string[];
 	}
 
 	const LLAMA_SERVICES = [
@@ -238,54 +192,21 @@
 	}
 
 	/**
-	 * Health rows rendered at the top of the modal: HTTP flags for the dot plus
-	 * `llamaServersStatus` for the port/starting/stopped detail and the error.
+	 * Health rows for the local llama servers: HTTP health plus the model ids
+	 * discovered from `/v1/models` and the configured port.
 	 */
 	const llamaHealthRows = $derived(
 		LLAMA_SERVICES.map(({ key, label }): ServiceHealthRow => {
-			const up = key === 'inference' ? viewState.inferenceServiceUp : viewState.embeddingsServiceUp;
-			const model =
-				key === 'inference' ? viewState.llamaInferenceModel : viewState.llamaEmbeddingsModel;
-			const status = viewState.llamaServersStatus.find((entry) => entry.name === key);
-			if (status?.error) {
-				return { key, label, model, dot: 'down', status: status.error, statusTone: 'error' };
-			}
-			if (status?.healthy) {
-				return {
-					key,
-					label,
-					model,
-					dot: 'up',
-					status: `online · :${status.port}`,
-					statusTone: 'ok'
-				};
-			}
-			if (status?.running) {
-				return {
-					key,
-					label,
-					model,
-					dot: 'warn',
-					status: `starting… · :${status.port}`,
-					statusTone: 'warn'
-				};
-			}
-			if (status) {
-				return {
-					key,
-					label,
-					model,
-					dot: 'down',
-					status: `stopped · :${status.port}`,
-					statusTone: 'muted'
-				};
-			}
+			const isInference = key === 'inference';
+			const up = isInference ? viewState.inferenceServiceUp : viewState.embeddingsServiceUp;
+			const port = isInference ? viewState.llamaInferencePort : viewState.llamaEmbeddingsPort;
+			const models = isInference ? viewState.inferenceModels : viewState.embeddingsModels;
 			return {
 				key,
 				label,
-				model,
+				models: up ? models : [],
 				dot: up ? 'up' : 'down',
-				status: up ? 'online' : 'offline',
+				status: `${up ? 'online' : 'offline'} · :${port}`,
 				statusTone: up ? 'ok' : 'error'
 			};
 		})
@@ -309,66 +230,7 @@
 
 	const healthRows = $derived([...llamaHealthRows, ...externalHealthRows]);
 
-	async function refreshModels() {
-		loadingModels = true;
-		modelsError = null;
-		try {
-			const listing = await listLlamaModels(viewState.llamaModelsDir);
-			models = listing.models;
-		} catch (error) {
-			modelsError = error instanceof Error ? error.message : String(error);
-			models = [];
-		} finally {
-			loadingModels = false;
-		}
-	}
-
-	async function handlePickModelsDir() {
-		const selected = await open({ directory: true, multiple: false });
-		if (typeof selected === 'string' && selected.trim()) {
-			viewState.llamaModelsDir = selected;
-			await refreshModels();
-		}
-	}
-
-	async function handleRestartServers() {
-		if (restarting) return;
-		restarting = true;
-		try {
-			await ensureLlamaServers(true);
-		} finally {
-			restarting = false;
-		}
-	}
-
-	async function handleStartServers() {
-		if (starting) return;
-		starting = true;
-		try {
-			await startLlamaServers();
-		} finally {
-			starting = false;
-		}
-	}
-
-	async function handleStopServers() {
-		if (stopping) return;
-		stopping = true;
-		try {
-			await stopLlamaServers();
-		} finally {
-			stopping = false;
-		}
-	}
-
-	// Enabling auto-start starts the servers right away; disabling only affects the
-	// next app launch and never stops servers that are already running.
-	function handleAutoStartChange(checked: boolean) {
-		if (checked) void startLlamaServers();
-	}
-
 	onMount(() => {
-		void reconcileLlamaModels().then(() => refreshModels());
 		void getTTSApiKey().then((key) => {
 			if (key) ttsApiKey = key;
 		});
@@ -641,13 +503,11 @@
 							></span>
 							<div class="service-main">
 								<span class="service-label">{row.label}</span>
-								{#if row.model !== undefined}
-									<span
-										class="service-model"
-										class:empty={!row.model}
-										title={row.model || 'No model selected'}
-									>
-										{row.model || 'no model selected'}
+								{#if row.models && row.models.length > 0}
+									<span class="service-model" title={row.models.join('\n')}>
+										{row.models.length > 1
+											? `${row.models[0]} +${row.models.length - 1}`
+											: row.models[0]}
 									</span>
 								{/if}
 							</div>
@@ -663,38 +523,6 @@
 					{/each}
 				</ul>
 			</section>
-			<ToggleField
-				label="Launch servers automatically"
-				tooltip="Start the local llama.cpp servers when the app opens."
-				bind:checked={viewState.llamaAutoStart}
-				onChange={handleAutoStartChange}
-			/>
-			<TextField
-				label="Models directory"
-				placeholder="~/Downloads/models"
-				bind:value={viewState.llamaModelsDir}
-				onBlur={() => void refreshModels()}
-			>
-				{#snippet suffix()}
-					<Button onClick={() => void handlePickModelsDir()} icon="FolderOpen">Browse</Button>
-				{/snippet}
-			</TextField>
-			<FieldsRow columns={2}>
-				<SearchDropdownField
-					capitalize={false}
-					label="Inference model"
-					bind:value={viewState.llamaInferenceModel}
-					options={inferenceOptions}
-					placeholder={loadingModels ? 'Loading…' : 'Select a model'}
-				/>
-				<SearchDropdownField
-					capitalize={false}
-					label="Embeddings model"
-					bind:value={viewState.llamaEmbeddingsModel}
-					options={embeddingsOptions}
-					placeholder={loadingModels ? 'Loading…' : 'Select a model'}
-				/>
-			</FieldsRow>
 			<FieldsRow columns={2}>
 				<NumberField
 					label="Inference port"
@@ -709,54 +537,10 @@
 					bind:value={viewState.llamaEmbeddingsPort}
 				/>
 			</FieldsRow>
-			<FieldsRow columns={2}>
-				<NumberField
-					label="Inference context"
-					min={512}
-					max={131072}
-					tooltip="Maximum context in tokens. Smaller values use less KV-cache RAM, but prompts longer than this get truncated. Applies after restarting the servers."
-					bind:value={viewState.llamaInferenceCtxSize}
-				/>
-				<NumberField
-					label="Prompt cache (MB)"
-					min={0}
-					max={65536}
-					tooltip="RAM reserved to reuse already processed prompts (0 disables it). Lower values use less RAM but repeated long prompts get re-processed. Applies after restarting the servers."
-					bind:value={viewState.llamaCacheRamMb}
-				/>
-			</FieldsRow>
-			<ToggleField
-				label="Reasoning"
-				tooltip="Pass --reasoning on/off to the inference server. Turning it off disables model thinking; applies after restarting the servers."
-				bind:checked={viewState.llamaReasoning}
-			/>
-			<CheckboxField label="Show all models" bind:checked={showAllModels} />
-			{#if modelsError}
-				<p class="error-text">{modelsError}</p>
-			{/if}
-			<div class="server-actions">
-				<Button
-					onClick={() => void handleStartServers()}
-					disabled={starting || stopping || restarting}
-					icon="Play"
-				>
-					{starting ? 'Starting…' : 'Start'}
-				</Button>
-				<Button
-					onClick={() => void handleStopServers()}
-					disabled={starting || stopping || restarting}
-					icon="Square"
-				>
-					{stopping ? 'Stopping…' : 'Stop'}
-				</Button>
-				<Button
-					onClick={() => void handleRestartServers()}
-					disabled={starting || stopping || restarting}
-					icon="RefreshCw"
-				>
-					{restarting ? 'Restarting…' : 'Restart servers'}
-				</Button>
-			</div>
+			<p class="helper-text">
+				Servers are started manually; the app only polls these ports and discovers their model ids
+				from /v1/models.
+			</p>
 		</div>
 	</Spacer>
 	<Spacer title="Databases" icon="Database">
@@ -1114,6 +898,7 @@
 	}
 
 	.services-block {
+		font-family: var(--font-secondary);
 		display: flex;
 		flex-direction: column;
 		gap: 0.6rem;
@@ -1181,11 +966,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-
-	.service-model.empty {
-		color: rgb(255, 200, 100);
-		font-style: italic;
 	}
 
 	.service-status {
