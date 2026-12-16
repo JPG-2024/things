@@ -169,6 +169,12 @@ Use a static options object. Common for media-player-style controls.
 - Preserve existing `.component.svelte` naming where the repo already uses it.
 - Keep styles inside the component when that is the local pattern.
 
+## Language
+
+- Write all code literals, prompts, tool definitions, error messages, test
+  expectations and UI text in English. Do not mix Spanish strings into code
+  unless explicitly requested.
+
 ## TypeScript Style
 
 - Prefer TypeScript everywhere; avoid introducing `.js` files for new logic.

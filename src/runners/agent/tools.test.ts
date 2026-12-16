@@ -67,11 +67,11 @@ describe('createAgentTools', () => {
 		const tools = createAgentTools(fakeDeps({}, null, calls));
 
 		const result = await tools.search_raw_content.execute({
-			patterns: ['  nvidia  ', 'ab', 'NVIDIA', 'data centers', 'riesgos', 'llm', 'otro', 'finanzas']
+			patterns: ['  nvidia  ', 'ab', 'NVIDIA', 'data centers', 'risks', 'llm', 'other', 'finance']
 		});
 
 		expect(calls).toEqual(
-			['nvidia', 'data centers', 'riesgos'].map((pattern) => ({
+			['nvidia', 'data centers', 'risks'].map((pattern) => ({
 				pattern,
 				contextChars: 60
 			}))
@@ -115,7 +115,7 @@ describe('createAgentTools', () => {
 			patterns: ['first pattern', 'second pattern']
 		});
 
-		expect(result.text).toContain('3 coincidencias. Artículos con coincidencia: 2.');
+		expect(result.text).toContain('3 matches. Articles with a match: 2.');
 		expect(result.text).toContain('"first pattern" → 1 | "second pattern" → 2');
 		expect(result.text).toContain('«first hit»');
 		expect(result.text).not.toContain('«second hit»');
@@ -144,7 +144,7 @@ describe('createAgentTools', () => {
 		const result = await tools.search_raw_content.execute({ patterns: ['alpha', 'beta'] });
 
 		expect(result.text).toContain(
-			'15 de 20 coincidencias (cap aplicado). Artículos con coincidencia: 20.'
+			'15 of 20 matches (cap applied). Articles with a match: 20.'
 		);
 		expect(result.text.match(/^- https:\/\//gm)?.length).toBe(15);
 	});
@@ -223,7 +223,7 @@ describe('createAgentTools', () => {
 				}
 			}
 		);
-		expect(read.text).toContain('[…truncado: 400 chars');
+		expect(read.text).toContain('[truncated: 400 chars');
 		expect(read.sources?.[0]?.snippet?.length).toBe(300); // snippet cap, not the read cap
 	});
 
@@ -241,7 +241,7 @@ describe('createAgentTools', () => {
 		});
 
 		expect(result.text).toContain(
-			'1 artículos contienen todos los patrones (de 4 coincidencias por patrón).'
+			'1 articles contain all patterns (out of 4 matches per pattern).'
 		);
 		expect(result.text).toContain('- https://b');
 		expect(result.text).not.toContain('- https://a');
@@ -269,7 +269,7 @@ describe('createAgentTools', () => {
 			require: 'maybe'
 		});
 
-		expect(result.text).toContain('require debe ser "any" o "all"');
+		expect(result.text).toContain('require must be "any" or "all"');
 		expect(result.text).toContain('"require"');
 		expect(searched).toBe(false);
 	});
@@ -278,19 +278,19 @@ describe('createAgentTools', () => {
 		const tools = createAgentTools(fakeDeps({}));
 		const description = tools.search_raw_content.schema.function.description ?? '';
 		expect(description).toContain('require: "all"');
-		expect(description).toContain('dos conceptos');
+		expect(description).toContain('two concepts');
 	});
 
 	test('read_raw_content reports a missing body and truncates a long one', async () => {
 		const missing = createAgentTools(fakeDeps({}, null));
 		expect((await missing.read_raw_content.execute({ url: 'https://a' })).text).toContain(
-			'No hay cuerpo guardado'
+			'No saved body'
 		);
 
 		const long = createAgentTools(fakeDeps({}, 'x'.repeat(12_500)));
 		const result = await long.read_raw_content.execute({ url: 'https://a' });
-		expect(result.text).toContain('[…truncado: 12500 chars;');
-		expect(result.text).toContain(`Fuente: https://a — Fake title\n${'x'.repeat(12_000)}`);
+		expect(result.text).toContain('[truncated: 12500 chars;');
+		expect(result.text).toContain(`Source: https://a — Fake title\n${'x'.repeat(12_000)}`);
 		expect(result.sources).toEqual([
 			{
 				url: 'https://a',
@@ -331,9 +331,9 @@ describe('extract_web_links', () => {
 
 		const result = await tools.extract_web_links.execute({ url: 'https://example.com' });
 
-		expect(result.text).toContain('2 enlaces del mismo dominio.');
+		expect(result.text).toContain('2 links from the same domain.');
 		expect(result.text).toContain('- https://example.com/a — First post');
-		expect(result.text).toContain('- https://example.com/b — (sin descripción)');
+		expect(result.text).toContain('- https://example.com/b — (no description)');
 		expect(result.text).toContain('read_web_page(url)');
 		expect(result.sources).toBeUndefined();
 	});
@@ -353,19 +353,60 @@ describe('extract_web_links', () => {
 			{ knobs: { ...AGENT_SEARCH_KNOB_DEFAULTS, linksResultCap: 1 } }
 		);
 
-		expect(result.text).toContain('1 de 2 enlaces del mismo dominio (cap aplicado).');
+		expect(result.text).toContain('1 of 2 links from the same domain (cap applied).');
 		expect(result.text).toContain('- https://example.com/a — A');
 		expect(result.text).not.toContain('- https://example.com/b');
+	});
+
+	test('sameDomain: false requests external links and labels the result accordingly', async () => {
+		const calls: Array<{ sameDomain?: boolean }> = [];
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				extractLinks: async (_url, options) => {
+					calls.push(options ?? {});
+					return [{ url: 'https://other.com/post', description: 'External' }];
+				}
+			})
+		);
+
+		const result = await tools.extract_web_links.execute({
+			url: 'https://example.com',
+			sameDomain: false
+		});
+
+		expect(calls).toEqual([{ sameDomain: false }]);
+		expect(result.text).toContain('1 links.');
+		expect(result.text).not.toContain('same domain');
+	});
+
+	test('forwards containerSelector and sameDomain to the extractor', async () => {
+		const calls: Array<{ sameDomain?: boolean; containerSelector?: string }> = [];
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				extractLinks: async (_url, options) => {
+					calls.push(options ?? {});
+					return [{ url: 'https://example.com/a', description: 'A' }];
+				}
+			})
+		);
+
+		await tools.extract_web_links.execute({
+			url: 'https://example.com',
+			sameDomain: false,
+			containerSelector: ' #content '
+		});
+
+		expect(calls).toEqual([{ sameDomain: false, containerSelector: '#content' }]);
 	});
 
 	test('reports an empty list and a missing url as logical results', async () => {
 		const tools = createAgentTools(fakeDeps({}));
 
 		const empty = await tools.extract_web_links.execute({ url: 'https://example.com' });
-		expect(empty.text).toContain('No se encontraron enlaces del mismo dominio');
+		expect(empty.text).toContain('No links from the same domain found');
 
 		const missing = await tools.extract_web_links.execute({});
-		expect(missing.text).toContain('Falta la URL');
+		expect(missing.text).toContain('Missing page URL');
 	});
 
 	test('a scrape failure is a logical result, not a throw', async () => {
@@ -380,7 +421,7 @@ describe('extract_web_links', () => {
 		const result = await tools.extract_web_links.execute({ url: 'http://127.0.0.1' });
 
 		expect(result.ok).toBe(true);
-		expect(result.text).toContain('No se pudieron extraer enlaces');
+		expect(result.text).toContain('Could not extract links');
 		expect(result.text).toContain('Refusing to fetch private/loopback host');
 	});
 });
@@ -400,7 +441,7 @@ describe('read_web_page', () => {
 		const result = await tools.read_web_page.execute({ url: 'https://example.com/live' });
 
 		expect(result.text).toBe(
-			'Fuente: https://example.com/live — Live page\nBody of the live page.'
+			'Source: https://example.com/live — Live page\nBody of the live page.'
 		);
 		expect(result.sources).toEqual([
 			{
@@ -424,8 +465,8 @@ describe('read_web_page', () => {
 
 		const result = await tools.read_web_page.execute({ url: 'https://example.com/live' });
 
-		expect(result.text).toContain('[…truncado: 12500 chars');
-		expect(result.text).toContain(`Fuente: https://example.com/live\n${'x'.repeat(12_000)}`);
+		expect(result.text).toContain('[truncated: 12500 chars');
+		expect(result.text).toContain(`Source: https://example.com/live\n${'x'.repeat(12_000)}`);
 		expect(result.sources?.[0]?.snippet?.length).toBe(300);
 	});
 
@@ -438,9 +479,9 @@ describe('read_web_page', () => {
 			})
 		);
 
-		expect((await tools.read_web_page.execute({})).text).toContain('Falta la URL');
+		expect((await tools.read_web_page.execute({})).text).toContain('Missing page URL');
 		expect((await tools.read_web_page.execute({ url: 'https://example.com' })).text).toContain(
-			'No se pudo leer'
+			'Could not read'
 		);
 	});
 });

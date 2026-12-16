@@ -333,16 +333,46 @@ fn extract_html(html: &str, url: &Url) -> Option<ExtractedArticle> {
     })
 }
 
-/// Anchors of the page. The browser already resolved every `href`, so no
-/// relative-URL handling is needed here. The description prefers the visible
-/// text and falls back to the anchor's own labels and a nested image alt.
-const COLLECT_LINKS_JS: &str = r##"(() => Array.from(document.querySelectorAll('a[href]')).map((a) => {
+/// Anchors of the page, optionally scoped to elements matching a CSS container
+/// selector. The browser already resolved every `href`, so no relative-URL
+/// handling is needed here. The description prefers the visible text and falls
+/// back to the anchor's own labels and a nested image alt.
+const COLLECT_LINKS_JS: &str = r##"(containerSelector) => {
     const collapse = (value) => (value ?? '').replace(/\s+/g, ' ').trim();
-    const text = collapse(a.innerText);
-    const label = collapse(a.getAttribute('title')) || collapse(a.getAttribute('aria-label'));
-    const alt = collapse(a.querySelector('img[alt]')?.alt);
-    return { url: a.href, description: text || label || alt };
-}))()"##;
+    const toLink = (a) => {
+        const text = collapse(a.innerText);
+        const label = collapse(a.getAttribute('title')) || collapse(a.getAttribute('aria-label'));
+        const alt = collapse(a.querySelector('img[alt]')?.alt);
+        return { url: a.href, description: text || label || alt };
+    };
+
+    if (containerSelector === null) {
+        return { links: Array.from(document.querySelectorAll('a[href]')).map(toLink) };
+    }
+
+    let roots;
+    try {
+        roots = Array.from(document.querySelectorAll(containerSelector));
+    } catch (error) {
+        return { error: `Invalid container selector "${containerSelector}": ${error.message}` };
+    }
+    if (roots.length === 0) {
+        return { error: `Container selector matched no elements: ${containerSelector}` };
+    }
+
+    const anchors = [];
+    for (const root of roots) {
+        if (root.matches('a[href]')) anchors.push(root);
+        anchors.push(...root.querySelectorAll('a[href]'));
+    }
+    return { links: anchors.map(toLink) };
+}"##;
+
+#[derive(Deserialize)]
+struct CollectedLinks {
+    links: Option<Vec<RawLink>>,
+    error: Option<String>,
+}
 
 /// Host comparison for "same domain": `www.` is the only prefix treated as
 /// equivalent, so `example.com` and `www.example.com` match while
@@ -358,9 +388,10 @@ fn same_domain(left: &Url, right: &Url) -> bool {
     }
 }
 
-/// Keeps same-domain http(s) links, drops fragments, self-links and repeated
-/// URLs (first occurrence wins) and normalizes an empty description to `None`.
-fn filter_links(raw: Vec<RawLink>, final_url: &Url) -> Vec<ExtractedLink> {
+/// Keeps http(s) links (optionally only same-domain), drops fragments,
+/// self-links and repeated URLs (first occurrence wins) and normalizes an
+/// empty description to `None`.
+fn filter_links(raw: Vec<RawLink>, final_url: &Url, same_domain_only: bool) -> Vec<ExtractedLink> {
     let mut page = final_url.clone();
     page.set_fragment(None);
 
@@ -376,7 +407,7 @@ fn filter_links(raw: Vec<RawLink>, final_url: &Url) -> Vec<ExtractedLink> {
         }
         parsed.set_fragment(None);
 
-        if parsed == page || !same_domain(&parsed, final_url) {
+        if parsed == page || (same_domain_only && !same_domain(&parsed, final_url)) {
             continue;
         }
 
@@ -409,18 +440,35 @@ fn resolve_article(state: &BrowserState, url: &Url) -> Result<ExtractedArticle, 
     }
 }
 
-/// The whole link extraction: render in Chromium, collect the anchors in-page,
-/// then filter and dedupe them in Rust.
-fn resolve_links(state: &BrowserState, url: &Url) -> Result<Vec<ExtractedLink>, ScrapeError> {
+/// The whole link extraction: render in Chromium, collect the anchors in-page
+/// (optionally scoped to a CSS container selector), then filter and dedupe
+/// them in Rust.
+fn resolve_links(
+    state: &BrowserState,
+    url: &Url,
+    same_domain_only: bool,
+    container_selector: Option<&str>,
+) -> Result<Vec<ExtractedLink>, ScrapeError> {
     with_rendered_page(state, url, |page, final_url| {
+        let arg = match container_selector {
+            Some(selector) => serde_json::Value::String(selector.to_string()),
+            None => serde_json::Value::Null,
+        };
         let value = page
-            .evaluate(COLLECT_LINKS_JS, None, ActionOptions::default())
+            .evaluate(COLLECT_LINKS_JS, Some(&arg), ActionOptions::default())
             .map_err(|error| ScrapeError::new(format!("Link collection failed: {error}")))?;
 
-        let raw: Vec<RawLink> = serde_json::from_value(value)
+        let collected: CollectedLinks = serde_json::from_value(value)
             .map_err(|error| ScrapeError::new(format!("Unexpected link list shape: {error}")))?;
+        if let Some(error) = collected.error {
+            return Err(ScrapeError::new(error));
+        }
 
-        Ok(filter_links(raw, final_url))
+        Ok(filter_links(
+            collected.links.unwrap_or_default(),
+            final_url,
+            same_domain_only,
+        ))
     })
 }
 
@@ -442,18 +490,32 @@ pub async fn extract_web_article(
     .map_err(|error| format!("Article extraction task failed: {error}"))?
 }
 
-/// Extracts the same-domain links of a web page, with a description when the
-/// page provides one.
+/// Extracts the links of a web page, with a description when the page provides
+/// one. Restricts to the same domain by default; `same_domain: Some(false)`
+/// returns links from any host. `container_selector` limits collection to the
+/// anchors inside elements matching a CSS selector (e.g. `#main`, `.content`).
 #[tauri::command]
 pub async fn extract_web_links(
     state: tauri::State<'_, BrowserState>,
     url: String,
+    same_domain: Option<bool>,
+    container_selector: Option<String>,
 ) -> Result<Vec<ExtractedLink>, String> {
     let state = state.inner().clone();
+    let same_domain_only = same_domain.unwrap_or(true);
+    let container_selector = container_selector
+        .map(|selector| selector.trim().to_string())
+        .filter(|selector| !selector.is_empty());
 
     tauri::async_runtime::spawn_blocking(move || {
         let parsed = require_public_url(&url).map_err(|error| error.message)?;
-        resolve_links(&state, &parsed).map_err(|error| error.message)
+        resolve_links(
+            &state,
+            &parsed,
+            same_domain_only,
+            container_selector.as_deref(),
+        )
+        .map_err(|error| error.message)
     })
     .await
     .map_err(|error| format!("Link extraction task failed: {error}"))?
@@ -664,6 +726,7 @@ mod tests {
                 raw("https://other.com/post", "Other host"),
             ],
             &base(),
+            true,
         );
 
         assert_eq!(
@@ -676,10 +739,33 @@ mod tests {
     }
 
     #[test]
+    fn filter_links_can_keep_other_domains() {
+        let links = filter_links(
+            vec![
+                raw("https://example.com/related", "Related"),
+                raw("https://blog.example.com/post", "Subdomain"),
+                raw("https://other.com/post", "Other host"),
+            ],
+            &base(),
+            false,
+        );
+
+        assert_eq!(
+            links.iter().map(|link| link.url.as_str()).collect::<Vec<_>>(),
+            vec![
+                "https://example.com/related",
+                "https://blog.example.com/post",
+                "https://other.com/post"
+            ]
+        );
+    }
+
+    #[test]
     fn filter_links_treats_www_as_the_same_host() {
         let from_bare = filter_links(
             vec![raw("https://www.example.com/related", "Related")],
             &base(),
+            true,
         );
         assert_eq!(from_bare.len(), 1);
 
@@ -687,6 +773,7 @@ mod tests {
         let from_www = filter_links(
             vec![raw("https://example.com/related", "Related")],
             &www_page,
+            true,
         );
         assert_eq!(from_www.len(), 1);
     }
@@ -700,6 +787,7 @@ mod tests {
                 raw("tel:+123", "Phone"),
             ],
             &base(),
+            true,
         );
 
         assert!(links.is_empty());
@@ -714,6 +802,7 @@ mod tests {
                 raw("https://example.com/related#other", "Third"),
             ],
             &base(),
+            true,
         );
 
         assert_eq!(
@@ -727,7 +816,11 @@ mod tests {
 
     #[test]
     fn filter_links_drops_the_page_itself() {
-        let links = filter_links(vec![raw("https://example.com/post#top", "Self")], &base());
+        let links = filter_links(
+            vec![raw("https://example.com/post#top", "Self")],
+            &base(),
+            true,
+        );
 
         assert!(links.is_empty());
     }
@@ -740,6 +833,7 @@ mod tests {
                 raw("https://example.com/other", ""),
             ],
             &base(),
+            true,
         );
 
         assert_eq!(links.len(), 2);
@@ -748,7 +842,7 @@ mod tests {
 
     #[test]
     fn filter_links_skips_unparseable_urls() {
-        let links = filter_links(vec![raw("not a url", "Nope")], &base());
+        let links = filter_links(vec![raw("not a url", "Nope")], &base(), true);
 
         assert!(links.is_empty());
     }
@@ -779,7 +873,7 @@ mod tests {
         let url = require_public_url("https://en.wikipedia.org/wiki/Rust_(programming_language)")
             .expect("url");
 
-        let links = resolve_links(&state, &url).expect("link extraction");
+        let links = resolve_links(&state, &url, true, None).expect("link extraction");
 
         assert!(!links.is_empty());
         assert!(links

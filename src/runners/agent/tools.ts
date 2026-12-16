@@ -5,7 +5,11 @@
  * without Tauri; `AGENT_TOOLS` is the instance the loop uses in the app.
  */
 import type { JsonObject, LlamaTool } from '@/lib/utils/inference/llama-completions';
-import type { ExtractedArticle, ExtractedLink } from '@/lib/utils/articleExtractor';
+import type {
+	ExtractLinksOptions,
+	ExtractedArticle,
+	ExtractedLink
+} from '@/lib/utils/articleExtractor';
 import type { RawContentMatch } from '@/lib/utils/rawContent';
 import { extractArticle, extractLinks } from '@/lib/utils/articleExtractor';
 import { readRawContent, searchRawContent } from '@/lib/utils/rawContent';
@@ -62,7 +66,7 @@ export interface AgentToolDeps {
 	searchRawContent(pattern: string, contextChars: number): Promise<RawContentMatch[]>;
 	readRawContent(url: string): Promise<string | null>;
 	readArticle(url: string): Promise<{ title: string | null; profileId?: string | null } | null>;
-	extractLinks(url: string): Promise<ExtractedLink[]>;
+	extractLinks(url: string, options?: ExtractLinksOptions): Promise<ExtractedLink[]>;
 	extractArticle(url: string): Promise<ExtractedArticle>;
 }
 
@@ -126,25 +130,24 @@ function normalizePatterns(value: unknown): { patterns: string[]; notes: string[
 }
 
 const SEARCH_SCHEMA_HINT =
-	'Envía {"patterns": ["término de 3+ caracteres", ...], "require": "any" | "all"} ' +
-	'con entre 1 y 3 patrones; "all" exige que el artículo contenga todos ellos.';
+	'Send {"patterns": ["3+ character term", ...], "require": "any" | "all"} ' +
+	'with 1 to 3 patterns; "all" requires the article to contain all of them.';
 
 const searchToolSchema: LlamaTool = {
 	type: 'function',
 	function: {
 		name: 'search_raw_content',
 		description:
-			'search_raw_content(patterns) busca texto literal (case-insensitive) en los ' +
-			'cuerpos de todos los artículos capturados. Devuelve el primer fragmento de ' +
-			'coincidencia por artículo. Envía entre 1 y 3 patrones, cada uno de 3+ ' +
-			'caracteres. Prefiere patrones literales y específicos que aparezcan en el ' +
-			'texto (nombres propios, términos técnicos, frases concretas) sobre palabras ' +
-			'genéricas; genera tú los patrones a partir de la pregunta del usuario y de ' +
-			'lo que ya hayas encontrado en iteraciones anteriores. Si ya buscaste algo, ' +
-			'no repitas patrones idénticos: refínalos. Para exigir que un artículo contenga ' +
-			'dos conceptos a la vez (por ejemplo una marca y un tema), envía ambos como ' +
-			'patrones con require: "all": solo devolverá artículos que contengan TODOS los ' +
-			'patrones. Para buscar una frase literal contigua, úsala como un único patrón.',
+			'search_raw_content(patterns) searches for literal text (case-insensitive) in the ' +
+			'bodies of all captured articles. Returns the first matching snippet per article. ' +
+			'Send 1 to 3 patterns, each 3+ characters long. Prefer specific literal patterns ' +
+			'that appear in the text (proper names, technical terms, concrete phrases) over ' +
+			'generic words; generate the patterns yourself from the user question and from ' +
+			'what you already found in previous iterations. If you already searched for ' +
+			'something, do not repeat identical patterns: refine them. To require an article ' +
+			'to contain two concepts at once (for example a brand and a topic), send both as ' +
+			'patterns with require: "all": it will only return articles containing ALL the ' +
+			'patterns. To search for a contiguous literal phrase, use it as a single pattern.',
 		parameters: {
 			type: 'object',
 			properties: {
@@ -153,14 +156,14 @@ const searchToolSchema: LlamaTool = {
 					items: { type: 'string' },
 					minItems: 1,
 					maxItems: SEARCH_MAX_PATTERNS,
-					description: 'Términos literales de 3+ caracteres a buscar en los artículos.'
+					description: 'Literal terms of 3+ characters to search for in the articles.'
 				},
 				require: {
 					type: 'string',
 					enum: ['any', 'all'],
 					description:
-						"'any' (default) devuelve artículos que contienen al menos un patrón; " +
-						"'all' solo los que contienen todos los patrones."
+						"'any' (default) returns articles containing at least one pattern; " +
+						"'all' returns only those containing every pattern."
 				}
 			},
 			required: ['patterns']
@@ -173,16 +176,16 @@ const readToolSchema: LlamaTool = {
 	function: {
 		name: 'read_raw_content',
 		description:
-			'read_raw_content(url) devuelve el cuerpo completo guardado de un artículo ' +
-			'capturado. Úsalo después de search_raw_content para leer un artículo ' +
-			'prometedor. La URL debe ser una de las devueltas por la búsqueda.',
+			'read_raw_content(url) returns the full saved body of a captured article. ' +
+			'Use it after search_raw_content to read a promising article. The URL must be ' +
+			'one of those returned by the search.',
 		parameters: {
 			type: 'object',
 			properties: {
 				url: {
 					type: 'string',
 					format: 'uri',
-					description: 'URL exacta del artículo, tal como aparece en los resultados.'
+					description: 'Exact article URL, as it appears in the results.'
 				}
 			},
 			required: ['url']
@@ -195,20 +198,34 @@ const linksToolSchema: LlamaTool = {
 	function: {
 		name: 'extract_web_links',
 		description:
-			'extract_web_links(url) extrae los enlaces del MISMO DOMINIO de una página web en ' +
-			'vivo (no de la biblioteca). Úsala para descubrir páginas relacionadas cuando el ' +
-			'usuario pide más fuentes, cuando la biblioteca no cubre el tema o cuando da una ' +
-			'URL y pregunta qué hay alrededor. Devuelve un listado de URLs con su descripción; ' +
-			'NO lee el contenido de esas páginas: para leer una, llamá después a ' +
-			'read_web_page(url). Solo devuelve enlaces http(s) del mismo host (www. cuenta ' +
-			'como el mismo dominio).',
+			'extract_web_links(url, sameDomain?, containerSelector?) extracts links from a live ' +
+			'web page (not from the library). Use it to discover related pages when the user ' +
+			'asks for more sources, when the library does not cover the topic, or when the ' +
+			'user gives a URL and asks what is around it. By default (sameDomain: true) it ' +
+			'returns only http(s) links from the same host (www. counts as the same domain); ' +
+			'pass sameDomain: false to include links from other domains. Pass a CSS ' +
+			'containerSelector (e.g. "#main", ".article-body") to collect only anchors inside ' +
+			'the matching containers. Returns a list of URLs with their descriptions; it does ' +
+			'NOT read those pages: to read one, call read_web_page(url) afterwards.',
 		parameters: {
 			type: 'object',
 			properties: {
 				url: {
 					type: 'string',
 					format: 'uri',
-					description: 'URL http(s) de la página de la que extraer los enlaces.'
+					description: 'http(s) URL of the page to extract links from.'
+				},
+				sameDomain: {
+					type: 'boolean',
+					description:
+						'When true (default), only returns links from the same domain as the page. ' +
+						'false includes links from any domain.'
+				},
+				containerSelector: {
+					type: 'string',
+					description:
+						'Optional CSS selector (e.g. "#main", ".article-body") scoping collection ' +
+						'to anchors inside the matching containers.'
 				}
 			},
 			required: ['url']
@@ -221,18 +238,18 @@ const readWebSchema: LlamaTool = {
 	function: {
 		name: 'read_web_page',
 		description:
-			'read_web_page(url) lee el contenido de una página web en vivo y lo devuelve como ' +
-			'markdown, aunque no esté capturada en la biblioteca. Úsala después de ' +
-			'extract_web_links para leer una página descubierta, o cuando el usuario da una ' +
-			'URL que no está en la biblioteca. Para artículos ya capturados preferí ' +
-			'read_raw_content: lee el cuerpo guardado sin volver a renderizar la página.',
+			'read_web_page(url) reads a live web page and returns its content as markdown, ' +
+			'even if it is not captured in the library. Use it after extract_web_links to ' +
+			'read a discovered page, or when the user gives a URL that is not in the ' +
+			'library. For already captured articles prefer read_raw_content: it reads the ' +
+			'saved body without re-rendering the page.',
 		parameters: {
 			type: 'object',
 			properties: {
 				url: {
 					type: 'string',
 					format: 'uri',
-					description: 'URL http(s) de la página a leer.'
+					description: 'http(s) URL of the page to read.'
 				}
 			},
 			required: ['url']
@@ -247,13 +264,13 @@ function errorText(error: unknown): string {
 export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool> {
 	const searchRaw: AgentTool = {
 		schema: searchToolSchema,
-		summary: 'Busca texto literal en los cuerpos de los artículos capturados.',
+		summary: 'Searches for literal text in the bodies of captured articles.',
 		execute: async (args, context) => {
 			const { patterns, notes } = normalizePatterns(args.patterns);
 			if (patterns.length === 0) {
 				return {
 					ok: true,
-					text: ['No hay patrones válidos.', ...notes, SEARCH_SCHEMA_HINT].join('\n')
+					text: ['No valid patterns.', ...notes, SEARCH_SCHEMA_HINT].join('\n')
 				};
 			}
 
@@ -262,7 +279,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 				return {
 					ok: true,
 					text:
-						`require debe ser "any" o "all" (recibido: ${String(args.require)}). ` +
+						`require must be "any" or "all" (received: ${String(args.require)}). ` +
 						SEARCH_SCHEMA_HINT
 				};
 			}
@@ -297,11 +314,11 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 			const capped = articles.length > knobs.resultCap;
 			const header =
 				requireMode === 'all'
-					? `${capped ? `${shown.length} de ${articles.length}` : articles.length} ` +
-						`artículos contienen todos los patrones (de ${rawTotal} coincidencias por patrón)` +
-						`${capped ? ' (cap aplicado)' : ''}.`
-					: `${capped ? `${shown.length} de ${rawTotal}` : rawTotal} coincidencias` +
-						`${capped ? ' (cap aplicado)' : ''}. Artículos con coincidencia: ${articles.length}.`;
+					? `${capped ? `${shown.length} of ${articles.length}` : articles.length} ` +
+						`articles contain all patterns (out of ${rawTotal} matches per pattern)` +
+						`${capped ? ' (cap applied)' : ''}.`
+					: `${capped ? `${shown.length} of ${rawTotal}` : rawTotal} matches` +
+						`${capped ? ' (cap applied)' : ''}. Articles with a match: ${articles.length}.`;
 			const breakdown = counts.map((entry) => `"${entry.pattern}" → ${entry.count}`).join(' | ');
 			const lines = shown.map((match) => {
 				const snippets = snippetsByUrl.get(match.url) ?? [];
@@ -310,7 +327,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 						? snippets.map((snippet, i) => `  "${patterns[i]}": ${snippet}`).join('\n')
 						: `  ${formatSnippet(match, knobs.snippetCapChars)}`;
 				return (
-					`- ${match.url || '(url desconocida)'} — ${match.article?.title || '(sin título)'}\n` +
+					`- ${match.url || '(unknown url)'} — ${match.article?.title || '(untitled)'}\n` +
 					detail
 				);
 			});
@@ -319,12 +336,12 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 				ok: true,
 				text: [
 					header,
-					`Patrones: ${breakdown}`,
-					...(notes.length ? [`Notas: ${notes.join('; ')}`] : []),
+					`Patterns: ${breakdown}`,
+					...(notes.length ? [`Notes: ${notes.join('; ')}`] : []),
 					'',
 					...lines,
 					'',
-					'¿Busca de nuevo con patrones más específicos, o lee un artículo con read_raw_content(url)?'
+					'Search again with more specific patterns, or read an article with read_raw_content(url)?'
 				].join('\n'),
 				sources: shown.map((match) => ({
 					url: match.url,
@@ -343,21 +360,21 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 
 	const readRaw: AgentTool = {
 		schema: readToolSchema,
-		summary: 'Devuelve el cuerpo guardado de un artículo capturado.',
+		summary: 'Returns the saved body of a captured article.',
 		execute: async (args, context) => {
 			if (typeof args.url !== 'string' || !args.url.trim()) {
 				return {
 					ok: true,
-					text: `Falta la URL del artículo. Envía {"url": "https://…"}.`
+					text: `Missing article URL. Send {"url": "https://…"}.`
 				};
 			}
 			const knobs = context?.knobs ?? AGENT_SEARCH_KNOB_DEFAULTS;
 			const body = await deps.readRawContent(args.url);
 			if (body === null) {
-				return { ok: true, text: `No hay cuerpo guardado para esa URL: ${args.url}` };
+				return { ok: true, text: `No saved body for that URL: ${args.url}` };
 			}
 			const article = await deps.readArticle(args.url);
-			const header = `Fuente: ${args.url}${article?.title ? ` — ${article.title}` : ''}\n`;
+			const header = `Source: ${args.url}${article?.title ? ` — ${article.title}` : ''}\n`;
 			const source: AgentSource = {
 				url: args.url,
 				title: article?.title ?? null,
@@ -373,7 +390,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 				text:
 					header +
 					firstChars(body, knobs.readBodyCapChars) +
-					`\n[…truncado: ${total} chars; usa search_raw_content con patrones más específicos para acotar]`,
+					`\n[truncated: ${total} chars; use search_raw_content with more specific patterns to narrow it down]`,
 				sources: [source]
 			};
 		}
@@ -381,38 +398,50 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 
 	const extractPageLinks: AgentTool = {
 		schema: linksToolSchema,
-		summary: 'Extrae los enlaces del mismo dominio de una página web en vivo.',
+		summary: 'Extracts links from a live web page (same domain by default).',
 		execute: async (args, context) => {
 			const url = typeof args.url === 'string' ? args.url.trim() : '';
 			if (!url) {
 				return {
 					ok: true,
-					text: 'Falta la URL de la página. Envía {"url": "https://…"}.'
+					text: 'Missing page URL. Send {"url": "https://…"}.'
 				};
 			}
+			const sameDomain = args.sameDomain !== false;
+			const scope = sameDomain ? ' from the same domain' : '';
+			const containerSelector =
+				typeof args.containerSelector === 'string' ? args.containerSelector.trim() : '';
 
 			let links: ExtractedLink[];
 			try {
-				links = await deps.extractLinks(url);
+				links = await deps.extractLinks(url, {
+					sameDomain,
+					...(containerSelector ? { containerSelector } : {})
+				});
 			} catch (error) {
 				return {
 					ok: true,
-					text: `No se pudieron extraer enlaces de ${url}: ${errorText(error)}`
+					text: `Could not extract links from ${url}: ${errorText(error)}`
 				};
 			}
 
 			if (links.length === 0) {
-				return { ok: true, text: `No se encontraron enlaces del mismo dominio en ${url}.` };
+				return {
+					ok: true,
+					text: sameDomain
+						? `No links from the same domain found on ${url}.`
+						: `No links found on ${url}.`
+				};
 			}
 
 			const knobs = context?.knobs ?? AGENT_SEARCH_KNOB_DEFAULTS;
 			const shown = links.slice(0, knobs.linksResultCap);
 			const capped = links.length > knobs.linksResultCap;
 			const header =
-				`${capped ? `${shown.length} de ${links.length}` : links.length} enlaces del ` +
-				`mismo dominio${capped ? ' (cap aplicado)' : ''}.`;
+				`${capped ? `${shown.length} of ${links.length}` : links.length} links` +
+				`${scope}${capped ? ' (cap applied)' : ''}.`;
 			const lines = shown.map(
-				(link) => `- ${link.url} — ${link.description || '(sin descripción)'}`
+				(link) => `- ${link.url} — ${link.description || '(no description)'}`
 			);
 
 			return {
@@ -422,7 +451,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 					'',
 					...lines,
 					'',
-					'Para leer una de estas páginas, usa read_web_page(url).'
+					'To read one of these pages, use read_web_page(url).'
 				].join('\n')
 			};
 		}
@@ -430,13 +459,13 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 
 	const readWeb: AgentTool = {
 		schema: readWebSchema,
-		summary: 'Lee una página web en vivo como markdown.',
+		summary: 'Reads a live web page as markdown.',
 		execute: async (args, context) => {
 			const url = typeof args.url === 'string' ? args.url.trim() : '';
 			if (!url) {
 				return {
 					ok: true,
-					text: 'Falta la URL de la página. Envía {"url": "https://…"}.'
+					text: 'Missing page URL. Send {"url": "https://…"}.'
 				};
 			}
 
@@ -444,11 +473,11 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 			try {
 				article = await deps.extractArticle(url);
 			} catch (error) {
-				return { ok: true, text: `No se pudo leer ${url}: ${errorText(error)}` };
+				return { ok: true, text: `Could not read ${url}: ${errorText(error)}` };
 			}
 
 			const knobs = context?.knobs ?? AGENT_SEARCH_KNOB_DEFAULTS;
-			const header = `Fuente: ${url}${article.title ? ` — ${article.title}` : ''}\n`;
+			const header = `Source: ${url}${article.title ? ` — ${article.title}` : ''}\n`;
 			const source: AgentSource = {
 				url,
 				title: article.title,
@@ -463,7 +492,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 				text:
 					header +
 					firstChars(article.content, knobs.readBodyCapChars) +
-					`\n[…truncado: ${total} chars; pedí una sección concreta si necesitás el resto]`,
+					`\n[truncated: ${total} chars; request a specific section if you need the rest]`,
 				sources: [source]
 			};
 		}

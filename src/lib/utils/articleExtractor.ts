@@ -40,8 +40,23 @@ export async function extractArticle(url: string): Promise<ExtractedArticle> {
 	return { title: title || null, content, image: image || null };
 }
 
-export async function extractLinks(url: string): Promise<ExtractedLink[]> {
-	const result = await invoke<ExtractedLink[]>('extract_web_links', { url });
+export interface ExtractLinksOptions {
+	/** Restrict results to the page's host (`www.` counts as the same domain). Defaults to `true`. */
+	sameDomain?: boolean;
+	/** CSS selector (e.g. `#main`, `.content`) limiting collection to anchors inside matching elements. */
+	containerSelector?: string;
+}
+
+export async function extractLinks(
+	url: string,
+	options?: ExtractLinksOptions
+): Promise<ExtractedLink[]> {
+	const containerSelector = options?.containerSelector?.trim();
+	const result = await invoke<ExtractedLink[]>('extract_web_links', {
+		url,
+		sameDomain: options?.sameDomain ?? true,
+		...(containerSelector ? { containerSelector } : {})
+	});
 	if (!Array.isArray(result)) {
 		throw new Error(`Link extractor returned an unexpected result for ${url}`);
 	}

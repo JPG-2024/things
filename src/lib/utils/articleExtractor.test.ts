@@ -101,7 +101,38 @@ describe('extractLinks', () => {
 		]);
 		expect(lastCall).toEqual({
 			command: 'extract_web_links',
-			args: { url: 'https://example.com/post' }
+			args: { url: 'https://example.com/post', sameDomain: true }
+		});
+	});
+
+	test('passes sameDomain: false when external links are requested', async () => {
+		handler = () => [];
+
+		await extractLinks('https://example.com/post', { sameDomain: false });
+
+		expect(lastCall).toEqual({
+			command: 'extract_web_links',
+			args: { url: 'https://example.com/post', sameDomain: false }
+		});
+	});
+
+	test('passes a trimmed containerSelector and omits it when empty', async () => {
+		handler = () => [];
+
+		await extractLinks('https://example.com/post', { containerSelector: ' #main ' });
+		expect(lastCall).toEqual({
+			command: 'extract_web_links',
+			args: {
+				url: 'https://example.com/post',
+				sameDomain: true,
+				containerSelector: '#main'
+			}
+		});
+
+		await extractLinks('https://example.com/post', { containerSelector: '   ' });
+		expect(lastCall).toEqual({
+			command: 'extract_web_links',
+			args: { url: 'https://example.com/post', sameDomain: true }
 		});
 	});
 
