@@ -1348,7 +1348,6 @@
 	}
 
 	h2 {
-		font-family: var(--font-secondary);
 		margin: 0 0 0.5rem 0;
 		font-size: 1.1rem;
 		color: var(--primary-color);
@@ -1375,7 +1374,6 @@
 	.tts-section-title {
 		padding-top: 1.25rem;
 		border-top: 1px solid rgba(255, 255, 255, 0.08);
-		font-family: var(--font-secondary);
 		font-size: 0.8rem;
 		font-weight: 600;
 		letter-spacing: 0.02em;

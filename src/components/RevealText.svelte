@@ -24,7 +24,6 @@
 		position: relative;
 		min-width: 0;
 		overflow-wrap: anywhere;
-		font-family: var(--font-secondary);
 		font-variant: all-small-caps;
 		color: white;
 	}

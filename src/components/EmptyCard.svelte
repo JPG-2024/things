@@ -39,7 +39,6 @@
 		border: 2px dashed var(--bg-color);
 		border-radius: var(--radius-md);
 		padding: 7px 20px;
-		font-family: var(--font-secondary);
 		color: var(--primary-color);
 		font-weight: bold;
 		font-size: 0.88rem;

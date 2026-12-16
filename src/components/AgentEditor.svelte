@@ -420,7 +420,6 @@
 
 	.agent-editor__title {
 		margin: 0.6rem 0 0;
-		font-family: var(--font-secondary);
 		font-size: 0.82rem;
 		font-weight: 600;
 		color: var(--primary-color);
@@ -440,7 +439,6 @@
 	}
 
 	.agent-editor__label {
-		font-family: var(--font-secondary);
 		font-size: 0.82rem;
 		font-weight: 600;
 		opacity: 0.9;

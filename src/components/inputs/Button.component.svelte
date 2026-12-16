@@ -34,7 +34,6 @@
 		color: var(--primary-color);
 		display: inline-flex;
 		align-items: center;
-		font-family: var(--font-secondary);
 		gap: 0.5rem;
 		padding: 0.25rem 0.5rem;
 		transition: text-shadow 0.2s ease;

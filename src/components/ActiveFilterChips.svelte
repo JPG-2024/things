@@ -48,7 +48,6 @@
 		align-items: center;
 		gap: 0.4rem;
 		cursor: pointer;
-		font-family: var(--font-secondary);
 		border-radius: 999px;
 		padding: 3px 12px;
 		color: white;

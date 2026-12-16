@@ -879,7 +879,6 @@
 	}
 
 	h2 {
-		font-family: var(--font-secondary);
 		margin: 0 0 0.5rem 0;
 		font-size: 1.1rem;
 		color: var(--primary-color);
@@ -898,7 +897,6 @@
 	}
 
 	.services-block {
-		font-family: var(--font-secondary);
 		display: flex;
 		flex-direction: column;
 		gap: 0.6rem;

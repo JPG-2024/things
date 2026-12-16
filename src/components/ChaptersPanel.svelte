@@ -120,7 +120,6 @@
 		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--primary-color);
-		font-family: var(--font-secondary);
 		font-size: 0.78rem;
 		font-weight: bold;
 		padding: 0.4rem 0.75rem;
@@ -140,7 +139,6 @@
 	.chapters-hint,
 	.chapter-empty,
 	.chapter-pending {
-		font-family: var(--font-secondary);
 		font-size: 0.78rem;
 		opacity: 0.65;
 	}
@@ -162,7 +160,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.5rem;
-		font-family: var(--font-secondary);
 	}
 
 	.chapter-item {

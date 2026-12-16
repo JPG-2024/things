@@ -200,7 +200,6 @@
 
 	.profile-name {
 		all: unset;
-		font-family: var(--font-secondary);
 		overflow: hidden;
 		cursor: pointer;
 		color: rgba(255, 255, 255, 0.825);

@@ -249,7 +249,6 @@
 
 	.feed-status {
 		font-size: 0.72rem;
-		font-family: var(--font-secondary);
 		margin-left: 20px;
 		color: var(--primary-color);
 	}

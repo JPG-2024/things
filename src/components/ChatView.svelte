@@ -257,7 +257,6 @@
 		flex: 1;
 		min-height: 0;
 		overflow: hidden;
-		font-family: var(--font-secondary);
 		background-image: linear-gradient(
 			130deg,
 			rgba(0, 0, 0) 50%,

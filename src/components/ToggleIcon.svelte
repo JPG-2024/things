@@ -83,7 +83,6 @@
 		color: white;
 		font-size: 0.875rem;
 		opacity: 0.5;
-		font-family: var(--font-secondary);
 	}
 	.label.glow {
 		opacity: 1;

@@ -350,7 +350,6 @@
 		align-items: center;
 		gap: 0.75rem;
 		color: var(--bg-color);
-		font-family: var(--font-secondary);
 		font-style: italic;
 	}
 

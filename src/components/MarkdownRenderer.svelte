@@ -292,7 +292,6 @@
 	}
 
 	.markdown-container :global(h1) {
-		font-family: var(--font-secondary);
 		/* em so it tracks the container (was 0.9rem on a 0.8rem base). */
 		font-size: 1.3em;
 		padding-top: 2rem;
@@ -300,7 +299,6 @@
 	}
 
 	.markdown-container :global(h2) {
-		font-family: var(--font-secondary);
 		/* em so it tracks the container (was 0.9rem on a 0.8rem base). */
 		font-size: 1.1em;
 		padding-top: 2rem;
@@ -308,7 +306,6 @@
 	}
 
 	.markdown-container :global(h3) {
-		font-family: var(--font-secondary);
 		/* em so it tracks the container (was 0.9rem on a 0.8rem base). */
 		font-size: 1.1em;
 		padding-top: 2rem;
@@ -316,13 +313,11 @@
 	}
 
 	.markdown-container :global(h5) {
-		font-family: var(--font-secondary);
 		color: var(--bg-color);
 		font-size: 1em;
 	}
 
 	.markdown-container :global(p) {
-		font-family: var(--font-secondary);
 		padding: 0.5rem 0;
 		line-height: 2;
 		margin:
@@ -372,7 +367,6 @@
 	.markdown-container :global(pre code.hljs) {
 		color: var(--gray-200);
 		font-weight: bold;
-		font-family: var(--font-secondary);
 		font-size: 0.8rem;
 	}
 
@@ -462,7 +456,6 @@
 
 	.markdown-container :global(li) {
 		color: var(--gray-200);
-		font-family: var(--font-secondary);
 		list-style-type: square;
 		line-height: 2.1;
 	}
@@ -504,12 +497,10 @@
 		border: 1px solid var(--gray-800);
 		padding: 10px;
 		text-align: left;
-		font-family: var(--font-secondary);
 		color: var(--gray-300);
 	}
 
 	.markdown-container :global(th) {
-		font-family: var(--font-secondary);
 		font-weight: bold;
 	}
 </style>

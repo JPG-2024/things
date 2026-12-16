@@ -289,7 +289,6 @@
 		pointer-events: auto;
 		background: var(--toolbar-gradient);
 		border-radius: var(--radius-lg);
-		font-family: var(--font-secondary);
 		border-top: 1px solid rgba(243, 243, 243, 0.148);
 		border-bottom: 1px solid rgba(243, 243, 243, 0.148);
 		filter: drop-shadow(0px 0px 5px black);

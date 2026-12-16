@@ -78,7 +78,6 @@
 	}
 
 	.article-content :global(.article-title) {
-		font-family: var(--font-secondary);
 		flex: none;
 		font-size: var(--font-size-article-title);
 		padding: 0 1rem;

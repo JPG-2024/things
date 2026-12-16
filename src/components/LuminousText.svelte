@@ -97,7 +97,6 @@
 		color: var(--primary-color);
 		position: relative;
 		display: inline-block;
-		font-family: var(--font-secondary);
 		padding-top: 3px;
 
 		/* Declared here so `var(--glow-opacity)` resolves against the inline

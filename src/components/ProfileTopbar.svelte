@@ -110,7 +110,6 @@
 	.name {
 		font-size: 1.15rem;
 		font-weight: 600;
-		font-family: var(--font-secondary);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -118,7 +117,6 @@
 
 	.name-detail {
 		font-size: 0.78rem;
-		font-family: var(--font-secondary);
 		color: var(--primary-color);
 		opacity: 0.55;
 		white-space: nowrap;

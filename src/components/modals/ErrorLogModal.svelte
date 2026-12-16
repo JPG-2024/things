@@ -93,7 +93,6 @@
 
 	.error-log__header h2 {
 		margin: 0;
-		font-family: var(--font-secondary);
 		font-size: 1.1rem;
 	}
 
@@ -129,7 +128,6 @@
 
 	.error-entry__tag {
 		flex-shrink: 0;
-		font-family: var(--font-secondary);
 		font-size: 0.65rem;
 		color: var(--gray-500);
 		border: 1px solid var(--gray-700);
@@ -155,7 +153,6 @@
 	}
 
 	.error-entry__meta {
-		font-family: var(--font-secondary);
 		font-size: 0.65rem;
 		color: var(--gray-500);
 	}
@@ -181,7 +178,6 @@
 
 	.error-entry__details summary {
 		cursor: pointer;
-		font-family: var(--font-secondary);
 		font-size: 0.7rem;
 		color: var(--gray-500);
 		user-select: none;

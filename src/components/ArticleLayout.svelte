@@ -313,7 +313,6 @@
 		padding: 0.75rem 1rem;
 		border-radius: var(--radius-sm);
 		background-color: var(--hover-bg);
-		font-family: var(--font-secondary);
 		font-size: 0.85rem;
 		line-height: 1.3;
 	}
@@ -372,7 +371,6 @@
 	.profile-name {
 		overflow: hidden;
 		min-width: 0;
-		font-family: var(--font-secondary);
 		font-size: 0.85rem;
 		line-height: 1.1;
 		font-weight: bold;

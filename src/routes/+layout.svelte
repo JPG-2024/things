@@ -709,7 +709,6 @@
 	:global(body) {
 		margin: 0;
 		font-size: 14px;
-		font-family: monospace;
 		/* border: 2px solid var(--gray-700); */
 	}
 
@@ -728,11 +727,10 @@
 
 	:root {
 		line-height: 24px;
-		font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
+		font-family: 'BetterVCR', monospace;
 
 		--card-border-weigth: 1px;
 
-		--font-secondary: 'BetterVCR', monospace;
 		--font-primary-bold: 'MonaspaceXenonFrozenBold';
 
 		--radius-sm: 6px;
@@ -992,7 +990,6 @@
 		background: var(--gray-900);
 		color: var(--gray-100);
 		padding: 0.4rem 0.7rem;
-		font-family: var(--font-secondary);
 		font-size: 0.7rem;
 		white-space: pre-wrap;
 		z-index: 9999;
@@ -1101,7 +1098,6 @@
 	}
 
 	.shortcut-prompt kbd {
-		font-family: var(--font-secondary);
 		color: var(--primary-color);
 		border: 1px solid var(--article-border);
 		border-radius: var(--radius-sm);
@@ -1128,7 +1124,6 @@
 		gap: 1rem;
 		height: 100vh;
 		color: var(--gray-200);
-		font-family: var(--font-secondary);
 	}
 
 	.render-boundary-actions {

@@ -319,7 +319,6 @@
 	.search-dropdown {
 		position: relative;
 		width: 100%;
-		font-family: var(--font-secondary);
 	}
 
 	.search-dropdown.icon-trigger {
@@ -405,7 +404,6 @@
 		left: 0;
 		right: 0;
 		z-index: 80;
-		font-family: var(--font-secondary);
 		background: #111111;
 		border-radius: var(--radius-sm);
 		overflow: hidden;

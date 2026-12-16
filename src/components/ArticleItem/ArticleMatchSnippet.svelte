@@ -59,7 +59,6 @@
 
 <style>
 	.article-match-snippet {
-		font-family: var(--font-secondary);
 		font-size: 0.8rem;
 		line-height: 1.5rem;
 		padding: 0 1rem;

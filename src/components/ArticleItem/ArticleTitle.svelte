@@ -12,7 +12,6 @@
 
 <style>
 	.article-title {
-		font-family: var(--font-secondary);
 		line-height: 1.4;
 		text-align: left;
 		font-size: var(--font-size-article-title);

@@ -207,7 +207,6 @@
 	}
 
 	.db-name {
-		font-family: var(--font-secondary);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;

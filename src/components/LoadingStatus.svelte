@@ -57,7 +57,6 @@
 		border-radius: var(--radius-md);
 		border-style: dashed; */
 		background: rgba(0, 0, 0, 0.9);
-		font-family: var(--font-secondary);
 		font-size: 0.7rem;
 		pointer-events: none;
 	}

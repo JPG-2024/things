@@ -45,7 +45,6 @@
 
 	.conversation-header h2 {
 		margin: 0 0 0.5rem;
-		font-family: var(--font-secondary);
 		font-size: 1.05rem;
 		color: var(--primary-color);
 		text-transform: capitalize;

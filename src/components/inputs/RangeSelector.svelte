@@ -304,7 +304,6 @@
 	.range-tick {
 		all: unset;
 		cursor: pointer;
-		font-family: var(--font-secondary);
 		font-size: 0.6rem;
 		line-height: 1.2;
 		color: rgba(255, 255, 255, 0.45);

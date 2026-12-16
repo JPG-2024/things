@@ -152,7 +152,6 @@
 	}
 
 	.category-editor__title {
-		font-family: var(--font-secondary);
 		font-size: 0.7rem;
 		color: var(--gray-500);
 		padding-right: 5px;
@@ -195,7 +194,6 @@
 	}
 
 	.add-label {
-		font-family: var(--font-secondary);
 		color: var(--bg-color);
 		font-size: 0.85rem;
 		line-height: 1;

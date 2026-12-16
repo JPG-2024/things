@@ -341,7 +341,6 @@
 	.level-label {
 		font-size: 0.82rem;
 		opacity: 0.7;
-		font-family: var(--font-secondary);
 		color: var(--bg-color);
 	}
 
@@ -410,7 +409,6 @@
 		border: 1px solid color-mix(in srgb, var(--bg-color) 35%, transparent);
 		border-radius: var(--radius-sm);
 		padding: 0.25rem 0.5rem;
-		font-family: var(--font-secondary);
 		font-size: 0.7rem;
 		line-height: 1.3;
 	}
@@ -439,7 +437,6 @@
 		flex-direction: column;
 		gap: 1rem;
 		font-size: 0.8rem;
-		font-family: var(--font-secondary);
 	}
 
 	.chunk-title-list li {
@@ -455,7 +452,6 @@
 		gap: 0.6rem;
 		align-items: flex-start;
 		margin-bottom: 1rem;
-		font-family: var(--font-secondary);
 	}
 
 	.chunk-raw-trigger {
