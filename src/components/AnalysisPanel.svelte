@@ -3,7 +3,6 @@
 	import MarkdownRenderer from '@/components/MarkdownRenderer.svelte';
 	import RevealText from '@/components/RevealText.svelte';
 	import Spacer from '@/components/Spacer.component.svelte';
-	import Tabs from '@/components/Tabs.svelte';
 	import ChaptersPanel from '@/components/ChaptersPanel.svelte';
 	import MarkdownModal from '@/components/MarkdownModal.svelte';
 	import Icon from '@/components/Icon.svelte';
@@ -28,11 +27,6 @@
 
 	let { windows = undefined }: Props = $props();
 
-	const ANALYSIS_TABS = [
-		{ id: 'windows', label: 'Windows' },
-		{ id: 'chapters', label: 'Chapters' }
-	];
-
 	const article = $derived(articleState.currentArticle);
 	const visibleWindows = $derived(windows ?? article.analysis?.windows ?? []);
 	const summary = $derived(article.analysis?.summary ?? '');
@@ -51,8 +45,7 @@
 	);
 
 	const isYoutube = $derived(article.url ? detectSource(article.url) === 'youtube' : false);
-	let activeTab = $state('windows');
-	const isChaptersTab = $derived(isYoutube && activeTab === 'chapters');
+	const chapterRun = $derived(article.chapterRun);
 
 	/**
 	 * Web articles split by markdown headings and have no knob: the slider is
@@ -82,15 +75,18 @@
 	 * reads `windowsOpen`, so a manual toggle is never fought mid-article.
 	 */
 	let windowsOpen = $state(false);
+	let chaptersOpen = $state(false);
 	let runActive = false;
+	let chapterRunActive = false;
 	let shownUrl = '';
 
 	$effect(() => {
 		if (article.url === shownUrl) return;
 		shownUrl = article.url;
 		runActive = false;
+		chapterRunActive = false;
 		windowsOpen = false;
-		activeTab = 'windows';
+		chaptersOpen = false;
 	});
 
 	$effect(() => {
@@ -101,9 +97,20 @@
 		}
 		if (!runActive) return;
 		runActive = false;
-		// A finished analysis collapses; a failed one keeps its partial windows
-		// on screen, so there is something to inspect or to re-run.
+		// A finished analysis collapses both sections; a failed one keeps its
+		// partial windows on screen, so there is something to inspect or re-run.
 		windowsOpen = !summary;
+		if (summary) chaptersOpen = false;
+	});
+
+	$effect(() => {
+		if (chapterRun) {
+			chapterRunActive = true;
+			return;
+		}
+		if (!chapterRunActive) return;
+		chapterRunActive = false;
+		chaptersOpen = false;
 	});
 
 	/**
@@ -228,11 +235,8 @@
 <div class="analysis-shell">
 	<!-- Always rendered, so the prompts are configurable even before the
 		 first run. -->
-	<div class="analysis-tabs">
-		{#if isYoutube}
-			<Tabs tabs={ANALYSIS_TABS} bind:activeTab />
-		{/if}
-		{#if showLevelControl && !isChaptersTab}
+	<div class="analysis-controls">
+		{#if showLevelControl}
 			<span class="level-label">window</span>
 			<div class="level-slider">
 				<RangeSelector
@@ -265,22 +269,6 @@
 		</div>
 	{/if} -->
 
-	{#if isYoutube}
-		{#if activeTab === 'chapters'}
-			<ChaptersPanel />
-		{:else if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
-			<div class="windows-container">
-				{@render WindowsContent()}
-			</div>
-		{/if}
-	{:else if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
-		<div class="windows-container">
-			<Spacer title="Windows" bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
-				{@render WindowsContent()}
-			</Spacer>
-		</div>
-	{/if}
-
 	{#if entities.length > 0}
 		<div class="entities-section">
 			<ul class="entity-list">
@@ -291,6 +279,20 @@
 					</li>
 				{/each}
 			</ul>
+		</div>
+	{/if}
+
+	{#if isYoutube}
+		<Spacer title="Chapters" bind:opened={chaptersOpen}>
+			<ChaptersPanel />
+		</Spacer>
+	{/if}
+
+	{#if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
+		<div class="windows-container">
+			<Spacer title="Windows" bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
+				{@render WindowsContent()}
+			</Spacer>
 		</div>
 	{/if}
 
@@ -321,10 +323,11 @@
 	.analysis-shell {
 		display: flex;
 		flex-direction: column;
-		gap: 3rem;
+		gap: 2rem;
+		padding: 2rem 0;
 	}
 
-	.analysis-tabs {
+	.analysis-controls {
 		display: flex;
 		align-items: center;
 		gap: 1rem;
@@ -342,7 +345,7 @@
 		color: var(--bg-color);
 	}
 
-	/* Panel-level action: pinned to the right edge of the tabs row. */
+	/* Panel-level action: pinned to the right edge of the controls row. */
 	.prompts-trigger {
 		display: inline-flex;
 		align-items: center;
