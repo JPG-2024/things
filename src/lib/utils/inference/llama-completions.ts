@@ -457,8 +457,10 @@ export async function chatCompletions(
 		typeof options?.onReasoningToken === 'function'; // <- update
 	const body: LlamaChatCompletionsRequest = {
 		reasoning_effort: 'none',
-		stream: streamEnabled,
-		...request
+		...request,
+		// An attached onToken means the response is parsed as SSE, so the
+		// request must stream even when the caller left `stream: false`.
+		stream: streamEnabled
 	};
 
 	let res: Response;
