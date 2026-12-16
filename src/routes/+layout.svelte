@@ -22,7 +22,6 @@
 	import { ensureAudioContext } from '@/lib/audioContextManager';
 	import { hashText } from '@/lib/utils/ttsTargets';
 	import { installTargetPointerTracking } from '@/lib/utils/ttsTargetTracker';
-	import { installWheelHistoryNavigation } from '@/lib/utils/wheelHistoryNavigation';
 
 	import SettingsModal from '@/components/modals/SettingsModal.svelte';
 	import ErrorLogModal from '@/components/modals/ErrorLogModal.svelte';
@@ -38,12 +37,14 @@
 		GLOBAL_CLIPBOARD_TRIGGER_LABEL,
 		GLOBAL_CAPTURE_ONLY_TRIGGER_EVENT,
 		captureClipboardLinks,
+		extractDroppedText,
+		handleClipboardContent,
 		readClipboardAndHandle
 	} from '@/lib/utils/clipboard';
 	import { globalShortcutStore } from '@/stores/globalShortcutStore.svelte';
 	import Button from '@/components/inputs/Button.component.svelte';
 	import { selectedArticlesStore } from '@/stores/selectedArticlesStore.svelte';
-	import { recordNavigation } from '@/stores/navigationHistory.svelte';
+	import { createHistoryHotkeys, recordNavigation } from '@/stores/navigationHistory.svelte';
 	import { chatState } from '@/stores/chatStore.svelte';
 	import { resolveChatScope } from '@/lib/utils/chatScope';
 	import { page } from '$app/state';
@@ -249,7 +250,7 @@
 
 	// Real overlays: a modal or drawer owns the pointer and the keyboard. The
 	// TTS mini strip is deliberately not one of them — it is ambient playback,
-	// so it must not gate hotkeys (shift+wheel history nav, grid presets…).
+	// so it must not gate hotkeys (history navigation, grid presets…).
 	const overlayActive = $derived(
 		voiceSettingsState.ttsOpen ||
 			drawersState.isOpen('settings') ||
@@ -405,17 +406,28 @@
 		'Escape',
 		() => {
 			if (articleFilters.filtersPanelVisible) {
+				articleFilters.clearAll();
 				articleFilters.filtersPanelVisible = false;
 				return;
 			}
-			selectedArticlesStore.clear();
+			// A selection owns Escape before the filters panel; opening the
+			// panel is only the fallback when nothing else is being dismissed.
+			if (selectedArticlesStore.selectedUrls.size > 0) {
+				selectedArticlesStore.clear();
+				return;
+			}
+			void articleFilters.openFiltersPanel();
 		},
 		() => ({
 			// While the composer is open Esc belongs to it (dismiss or close its
-			// settings editor), not to the filters panel or the selection.
+			// settings editor), and real overlays own the keyboard. The dashboard
+			// additionally allows Esc to open the filters panel from an idle state.
 			enabled:
-				(articleFilters.filtersPanelVisible || selectedArticlesStore.selectedUrls.size > 0) &&
-				!composerOpen,
+				!composerOpen &&
+				!viewState.overlayOpen &&
+				(page.route.id === '/' ||
+					articleFilters.filtersPanelVisible ||
+					selectedArticlesStore.selectedUrls.size > 0),
 			// Opening the panel focuses the page search input, so Escape must
 			// work from inside inputs while it is visible; once closed, keep
 			// inputs protected so typing there cannot clear article selections.
@@ -457,10 +469,7 @@
 		return installTargetPointerTracking();
 	});
 
-	onMount(() => {
-		// Shift+wheel walks the in-app history (down = back, up = forward).
-		return installWheelHistoryNavigation();
-	});
+	createHistoryHotkeys();
 
 	onMount(() => {
 		// Dev only: mirror the Rust-side log records into the webview console
@@ -509,6 +518,39 @@
 		return () => {
 			window.removeEventListener('unhandledrejection', handleRejection);
 			window.removeEventListener('error', handleError);
+		};
+	});
+
+	onMount(() => {
+		// External drops (links from a browser, text) go through the same
+		// pipeline as the clipboard. `dragDropEnabled: false` in tauri.conf.json
+		// keeps Tauri from intercepting drops so HTML5 events reach the webview.
+		function isEditableTarget(event: DragEvent): boolean {
+			return (
+				event.target instanceof Element &&
+				event.target.closest('input, textarea, [contenteditable="true"]') !== null
+			);
+		}
+
+		function handleDragOver(event: DragEvent): void {
+			if (event.defaultPrevented || isEditableTarget(event) || !event.dataTransfer) return;
+			event.preventDefault();
+			event.dataTransfer.dropEffect = 'copy';
+		}
+
+		function handleDrop(event: DragEvent): void {
+			if (event.defaultPrevented || isEditableTarget(event)) return;
+			const text = extractDroppedText(event.dataTransfer);
+			if (!text) return;
+			event.preventDefault();
+			void handleClipboardContent(text);
+		}
+
+		window.addEventListener('dragover', handleDragOver);
+		window.addEventListener('drop', handleDrop);
+		return () => {
+			window.removeEventListener('dragover', handleDragOver);
+			window.removeEventListener('drop', handleDrop);
 		};
 	});
 
@@ -765,6 +807,11 @@
 
 		color: var(--gray-100);
 
+		--scrollbar-size: 2px;
+		--scrollbar-thumb: rgba(255, 255, 255, 0.25);
+		--scrollbar-thumb-hover: var(--bg-color);
+		--scrollbar-thumb-active: rgba(255, 255, 255, 0.65);
+
 		font-synthesis: none;
 		text-rendering: optimizeLegibility;
 		/* -webkit-font-smoothing: antialiased; */
@@ -782,6 +829,40 @@
 
 	:global(button) {
 		all: unset;
+	}
+
+	/* Estado normal: definí todo acá */
+	:global(::-webkit-scrollbar) {
+		width: 1px;
+		height: var(--scrollbar-size);
+	}
+
+	:global(::-webkit-scrollbar-track) {
+		background: transparent;
+	}
+
+	:global(::-webkit-scrollbar-thumb) {
+		background-color: var(--bg-color);
+		background-clip: padding-box;
+	}
+
+	/* Hover: solo cambia background-color, NO uses el shorthand background
+   (resetea background-clip y el thumb parece otro más ancho) */
+	:global(::-webkit-scrollbar-thumb:hover) {
+		background-color: var(--primary-color);
+		width: 3px;
+	}
+
+	:global(::-webkit-scrollbar-thumb:active) {
+		background-color: var(--scrollbar-thumb-active);
+	}
+
+	:global(::-webkit-scrollbar-button) {
+		display: none;
+	}
+
+	:global(::-webkit-scrollbar-corner) {
+		background: transparent;
 	}
 
 	/* Ultra-wide gutter: the 2200px breakpoint covers 21:9 (2560x1080,
@@ -966,26 +1047,6 @@
 	:global(.tooltip-right) {
 		transform: translate(0, -50%);
 		margin-left: 8px;
-	}
-
-	/* Thin, unobtrusive scrollbars app-wide. */
-	:global(::-webkit-scrollbar) {
-		width: 4px;
-		height: 4px;
-	}
-
-	:global(::-webkit-scrollbar-thumb) {
-		background: rgba(255, 255, 255, 0.25);
-		border-radius: 999px;
-	}
-
-	:global(::-webkit-scrollbar-track) {
-		background: transparent;
-	}
-
-	:global(*) {
-		scrollbar-width: thin;
-		scrollbar-color: rgba(255, 255, 255, 0.25) transparent;
 	}
 
 	/* Floating chat composer: same bar as the chat view, anchored to the

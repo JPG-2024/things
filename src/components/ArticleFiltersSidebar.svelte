@@ -8,9 +8,11 @@
 
 <style>
 	.filters-sidebar {
-		width: 100%;
 		box-sizing: border-box;
-		padding: 0 0.5rem;
-		border-radius: var(--radius-sm);
+		width: 100%;
+		height: 100%;
+		min-height: 0;
+		overflow: hidden;
+		padding: 1rem;
 	}
 </style>

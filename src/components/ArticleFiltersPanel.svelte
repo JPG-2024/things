@@ -80,98 +80,118 @@
 	// Narrowed by the search draft: typing filters the panel lists in live,
 	// while the applied filter (committed on Enter) drives the rest of the
 	// page. Below the min search length only categories render; the fetched
-	// profile/domain lists join the sections once the threshold is crossed.
-	const sections = $derived.by<FilterSection[]>(() => {
+	// profile/domain lists join the section once the threshold is crossed.
+	const sections = $derived.by<{ categories: FilterSection; entities: FilterSection[] }>(() => {
 		const query = viewState.unifiedFilterDraft.trim().toLowerCase();
-		const result: FilterSection[] = [
-			{
-				kind: 'categories',
-				separators: true,
-				// Categories have no picture: EntityBar falls back to EmojiString.
-				items: sectionItems(
-					viewState.categories.map((category) => ({
-						id: category.id,
-						name: category.name,
-						profilePictureSrc: null
-					})),
-					'categories',
-					query,
-					true
-				)
-			}
-		];
-		if (canShowEntities) {
-			result.push(
-				{
-					kind: 'profiles',
-					items: sectionItems(
-						profiles.map((profile) => ({
-							id: profile.id,
-							name: profile.name,
-							profilePictureSrc: profile.profilePictureSrc ?? null
-						})),
-						'profiles',
-						query,
-						false
-					)
-				},
-				{
-					kind: 'domains',
-					items: sectionItems(
-						domains.map((domain) => ({
-							id: domain.id,
-							name: domain.name,
-							profilePictureSrc: domain.profilePictureSrc ?? null
-						})),
-						'domains',
-						query,
-						false
-					)
-				}
-			);
-		}
-		return result;
+		const categories: FilterSection = {
+			kind: 'categories',
+			separators: true,
+			// Categories have no picture: EntityBar falls back to EmojiString.
+			items: sectionItems(
+				viewState.categories.map((category) => ({
+					id: category.id,
+					name: category.name,
+					profilePictureSrc: null
+				})),
+				'categories',
+				query,
+				true
+			)
+		};
+		const entities = canShowEntities
+			? [
+					{
+						kind: 'profiles' as const,
+						items: sectionItems(
+							profiles.map((profile) => ({
+								id: profile.id,
+								name: profile.name,
+								profilePictureSrc: profile.profilePictureSrc ?? null
+							})),
+							'profiles',
+							query,
+							false
+						)
+					},
+					{
+						kind: 'domains' as const,
+						items: sectionItems(
+							domains.map((domain) => ({
+								id: domain.id,
+								name: domain.name,
+								profilePictureSrc: domain.profilePictureSrc ?? null
+							})),
+							'domains',
+							query,
+							false
+						)
+					}
+				]
+			: [];
+		return { categories, entities };
 	});
+
+	function handleSelect(section: FilterSection, item: EntityBarItem) {
+		if (section.kind === 'categories') {
+			articleFilters.toggleSingle('categories', item.id, item.name);
+			viewState.clearUnifiedFilter();
+			return;
+		}
+		void openProfile(item.id);
+	}
 </script>
 
+{#snippet sectionBar(section: FilterSection)}
+	{#if section.items.length > 0}
+		<div class="filter-section">
+			<div class="entity-bar-container">
+				<EntityBar
+					items={section.items}
+					activeIds={articleFilters.ids(section.kind)}
+					separators={section.separators ?? false}
+					onSelect={(item) => handleSelect(section, item)}
+				/>
+			</div>
+		</div>
+	{/if}
+{/snippet}
+
 <div
-	class="filter-sections"
+	class="filter-panel"
 	in:fade={{ duration: 200, easing: cubicIn }}
 	out:fade={{ duration: 300, easing: cubicOut }}
 >
-	{#each sections as section (section.kind)}
-		{#if section.items.length > 0}
-			<div class="filter-section">
-				<div class="entity-bar-container">
-					<EntityBar
-						items={section.items}
-						activeIds={articleFilters.ids(section.kind)}
-						separators={section.separators ?? false}
-						onSelect={(item) => {
-							if (section.kind === 'categories') {
-								articleFilters.toggleSingle('categories', item.id, item.name);
-								articleFilters.filtersPanelVisible = false;
-							} else {
-								void openProfile(item.id);
-							}
-						}}
-					/>
-				</div>
-			</div>
-		{/if}
-	{/each}
+	<div class="filter-half filter-half--categories">
+		{@render sectionBar(sections.categories)}
+	</div>
+	<div class="filter-half filter-half--entities">
+		{#each sections.entities as section (section.kind)}
+			{@render sectionBar(section)}
+		{/each}
+	</div>
 </div>
 
 <style>
-	/* Sections stack vertically, one wrapping row each. Nothing scrolls:
-	   the strip's fixed height clips whatever excess the wraps produce. */
-	.filter-sections {
+	.filter-panel {
+		display: grid;
+		grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+		box-sizing: border-box;
+		height: 100%;
+		min-height: 0;
+	}
+
+	.filter-half {
 		display: flex;
 		flex-direction: column;
-		justify-content: space-evenly;
-		gap: 0.4rem;
-		min-height: 60px;
-		padding: 0.25rem 0;
+		gap: 0.75rem;
+		min-height: 0;
+		overflow-y: auto;
+		padding: 1rem;
+		box-sizing: border-box;
+	}
+
+	.filter-half--categories {
+		border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 	}
 
 	.filter-section {
@@ -179,6 +199,6 @@
 	}
 
 	.entity-bar-container {
-		padding-inline: 2rem;
+		padding-inline: 0.25rem;
 	}
 </style>

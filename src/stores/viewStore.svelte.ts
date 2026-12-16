@@ -75,8 +75,8 @@ export interface MasonryPreset {
 // responsive target (clamped down on narrow windows), and `contentMode`
 // decides whether images/text are shown.
 export const MASONRY_PRESETS: MasonryPreset[] = [
-	{ key: 'grid', columns: 4, contentMode: 'thumbnail', padding: '2rem 4rem' },
-	{ key: 'row', columns: 1, contentMode: 'both', padding: '1rem', rowHeight: 60 }
+	{ key: 'row', columns: 1, contentMode: 'both', padding: '1rem', rowHeight: 60 },
+	{ key: 'grid', columns: 4, contentMode: 'thumbnail', padding: '2rem 4rem' }
 ];
 
 // Icon and label per preset for the vertical preset rail in ArticleList. Keyed
@@ -383,8 +383,8 @@ class ViewState {
 	rawSearchLoading = $state(false);
 	keywordSearchResults: ArticleRecord[] | null = $state(null);
 	keywordSearchLoading = $state(false);
-	/** True when the active dashboard tab reports an empty result set. Drives
-	 * the filters-strip auto-close in `+page.svelte`. Session-only UI state. */
+	/** True when the active dashboard tab reports an empty result set.
+	 * Session-only UI state. */
 	dashboardNoResults = $state(false);
 	rawSearchContextChars = $state(200);
 	/** Pattern the raw search last ran for (single-flight guard, REN-5). */
@@ -424,10 +424,14 @@ class ViewState {
 		this.unifiedFilter = this.unifiedFilterDraft;
 	}
 
-	/** Clears both the applied search filter and the typed draft. */
+	/** Clears both the applied search filter and the typed draft, plus the
+	 * search results they drove (keyword and raw). */
 	clearUnifiedFilter(): void {
 		this.unifiedFilter = '';
 		this.unifiedFilterDraft = '';
+		this.rawSearchResults = null;
+		this.keywordSearchResults = null;
+		this.keywordSearchLoading = false;
 	}
 }
 
@@ -565,9 +569,6 @@ class ArticleFiltersState {
 	clearAll(): void {
 		this.clear();
 		viewState.clearUnifiedFilter();
-		viewState.rawSearchResults = null;
-		viewState.keywordSearchResults = null;
-		viewState.keywordSearchLoading = false;
 	}
 }
 

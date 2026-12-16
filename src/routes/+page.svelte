@@ -17,6 +17,7 @@
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { scrapStore } from '@/stores/scrapStore.svelte';
 	import { loadingStore } from '@/stores/loadingStore.svelte';
+	import { selectedArticlesStore } from '@/stores/selectedArticlesStore.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import {
 		deleteProfileById,
@@ -52,49 +53,34 @@
 
 	let toolbarEl = $state<HTMLDivElement>();
 	let searchInput = $state<{ focus: () => void } | null>(null);
-	let filtersStripEl = $state<HTMLDivElement>();
-	let filtersAnchorEl = $state<HTMLDivElement>();
 
 	// Focus the page search whenever the filters panel opens (F, icon, typing).
 	$effect(() => {
 		if (articleFilters.filtersPanelVisible) searchInput?.focus();
 	});
 
-	// Click-outside dismissal for the filters strip. `pointerdown` (not
-	// `click`) so a drag-select that starts inside and ends outside does not
-	// dismiss it. Bind to the whole strip instead of the sidebar card so its
-	// gutter and scrollbar count as inside.
-	$effect(() => {
-		if (!articleFilters.filtersPanelVisible) return;
+	// Manual emptying of the search input rolls back the facets and results it
+	// drove. Kept on the input handler (not a draft effect) so programmatic
+	// clears, such as clicking a category, do not wipe the selected facet.
+	function handleSearchInputChange(value: string) {
+		if (value.trim()) return;
+		articleFilters.clearAll();
+		articleFilters.filtersPanelVisible = false;
+	}
 
-		function handlePointerDown(event: PointerEvent) {
-			if (event.button !== 0) return;
-			const target = event.target as Node | null;
-			if (!target) return;
-			if (filtersStripEl?.contains(target)) return;
-			// The search input opens the panel and must not dismiss it: closing
-			// here would make its own focus handler reopen it mid-typing.
-			if (filtersAnchorEl?.contains(target)) return;
-			articleFilters.filtersPanelVisible = false;
+	// The global Escape hotkey ignores inputs while the panel is closed, so
+	// the search input handles that case itself. With the panel open the global
+	// hotkey still owns "clear filters + close" (it does not ignore inputs).
+	function handleSearchEscape(event: KeyboardEvent) {
+		if (articleFilters.filtersPanelVisible) return;
+		event.preventDefault();
+		event.stopPropagation();
+		if (selectedArticlesStore.selectedUrls.size > 0) {
+			selectedArticlesStore.clear();
+			return;
 		}
-
-		window.addEventListener('pointerdown', handlePointerDown, true);
-		return () => window.removeEventListener('pointerdown', handlePointerDown, true);
-	});
-
-	// Auto-close the strip once it stops being useful: no active facets, or a
-	// zero-result view. The transition guard is what keeps manual opens working
-	// while the condition already holds (e.g. F with no filters selected yet).
-	// `filtersPanelVisible` is deliberately not read here, so closing cannot
-	// re-trigger this effect.
-	let filtersUnproductive = false;
-	$effect(() => {
-		const unproductive = !articleFilters.hasActive || viewState.dashboardNoResults;
-		if (unproductive && !filtersUnproductive) {
-			articleFilters.filtersPanelVisible = false;
-		}
-		filtersUnproductive = unproductive;
-	});
+		void articleFilters.openFiltersPanel();
+	}
 
 	// Run tokens, not render state: they only feed guard comparisons and the
 	// cancel invoke, never the template.
@@ -249,23 +235,19 @@
 		return () => clearTimeout(timeout);
 	});
 
-	// Emptying the search input rolls back everything it drove: facets, the
-	// committed term and the raw results. Typing reopens the panel. The guard
-	// keeps mount and manual opens (F) with an empty input untouched.
+	// Typing reopens the filters panel. The guard keeps mount and manual opens
+	// (F) with an empty input untouched; manual emptying is handled by the
+	// input's onChange so programmatic clears do not wipe selected facets.
 	let filterInputHadText = false;
 	$effect(() => {
 		const hasText = viewState.unifiedFilterDraft.trim().length > 0;
 		if (hasText === filterInputHadText) return;
 		filterInputHadText = hasText;
-		if (hasText) {
-			// A clear landing while the panel warms up must not resurrect it.
-			void articleFilters.openFiltersPanel().then(() => {
-				if (!viewState.unifiedFilterDraft.trim()) articleFilters.filtersPanelVisible = false;
-			});
-			return;
-		}
-		articleFilters.clearAll();
-		articleFilters.filtersPanelVisible = false;
+		if (!hasText) return;
+		// A clear landing while the panel warms up must not resurrect it.
+		void articleFilters.openFiltersPanel().then(() => {
+			if (!viewState.unifiedFilterDraft.trim()) articleFilters.filtersPanelVisible = false;
+		});
 	});
 
 	async function handleDeleteProfile(profileId: string) {
@@ -394,14 +376,16 @@
 						Things
 					</LuminousText>
 				</div>
-				<div class="toolbar-center" bind:this={filtersAnchorEl}>
+				<div class="toolbar-center">
 					<Input
 						type="text"
 						bind:this={searchInput}
 						bind:value={viewState.unifiedFilterDraft}
 						search
 						keepValueOnEnter
+						onChange={handleSearchInputChange}
 						onEnter={() => viewState.commitUnifiedFilter()}
+						onEscape={handleSearchEscape}
 						onFocus={() => void articleFilters.openFiltersPanel()}
 					/>
 					{#if articleFilters.hasClearable}
@@ -504,27 +488,14 @@
 			</div>
 		</Toolbar>
 	</div>
-
-	<!-- Filters panel overlays the dashboard from the bottom of the header.
-	     Only opacity/transform animate, so opening it never reflows the
-	     toolbar, the dashboard or the article list; the content mounts on
-	     open and fades in. -->
-	<div
-		class="filters-strip"
-		class:filters-open={articleFilters.filtersPanelVisible}
-		bind:this={filtersStripEl}
-	>
-		<div class="filters-strip-scroll">
-			{#if articleFilters.filtersPanelVisible}
-				<div class="filters-sidebar-slot">
-					<ArticleFiltersSidebar />
-				</div>
-			{/if}
-		</div>
-	</div>
 </div>
 
-<div class="dashboard-container">
+<div class="dashboard-container" class:filters-open={articleFilters.filtersPanelVisible}>
+	{#if articleFilters.filtersPanelVisible}
+		<div class="filters-sidebar-slot">
+			<ArticleFiltersSidebar />
+		</div>
+	{/if}
 	<div id="dashboard-content" class="dashboard-content" class:snap-on={viewState.gridSnapEnabled}>
 		{#if viewState.activeProfileArticleTab === 'profiles'}
 			<ProfilesTab />
@@ -605,9 +576,11 @@
 		/* One minmax(0, 1fr) row gives `.dashboard-content` a definite height,
 		   so its `overflow-y: auto` actually scrolls the article list (and
 		   anchors ArticleList's sticky rail) instead of being clipped by this
-		   box's `overflow: hidden`. The filters strip no longer occupies a row
-		   here — it lives in the toolbar above. */
+		   box's `overflow: hidden`. With the filters panel open the same grid
+		   splits into a filter column on the left and the results/content
+		   column on the right. */
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		grid-template-rows: minmax(0, 1fr);
 		/* Full-bleed: span the viewport (main insets its children by the page
 		   gutter) while `.dashboard-content` re-applies the gutter to the
@@ -616,8 +589,7 @@
 		align-self: stretch;
 		margin-inline: calc(var(--page-gutter-x) * -1);
 		/* In flow under the header: main is a 100vh flex column, so this fills
-		   the height left by the toolbar. The filters panel overlays it instead
-		   of growing the header, so this box never resizes on filter toggles. */
+		   the height left by the toolbar. */
 		flex: 1 1 0%;
 		min-height: 0;
 		overflow: hidden;
@@ -629,41 +601,20 @@
 		background-blend-mode: overlay;
 	}
 
-	/* Anchored to the header's bottom edge and laid over the dashboard. The old
-	   0fr ↔ 1fr grid-row transition reflowed the toolbar, this flex child and
-	   the whole article list on every frame; opacity/transform stay on the
-	   compositor. `top: 100%` uses the header's padding box, so the panel is
-	   full-bleed without negative margins. */
-	.filters-strip {
-		position: absolute;
-		top: 100%;
-		left: 0;
-		right: 0;
-		overflow: hidden;
-		box-shadow: 0 12px 24px rgb(0 0 0 / 35%);
-		pointer-events: none;
-		opacity: 0;
-		transform: translateY(-8px);
-		transition:
-			opacity 180ms ease,
-			transform 180ms ease;
+	.dashboard-container.filters-open {
+		grid-template-columns: clamp(18rem, 24vw, 26rem) minmax(0, 1fr);
 	}
 
-	.filters-strip.filters-open {
-		pointer-events: auto;
-		opacity: 1;
-		transform: translateY(0);
-	}
-
-	.filters-strip-scroll {
-		box-sizing: border-box;
+	.filters-sidebar-slot {
+		min-width: 0;
+		min-height: 0;
 		overflow: hidden;
-		padding: 1rem var(--page-gutter-x);
-		/* Opaque so the dashboard underneath cannot show through the overlay. */
-		background: color-mix(in srgb, var(--gray-900) 93%, transparent);
+		background: var(--toolbar-gradient);
 	}
 
 	.dashboard-content {
+		min-width: 0;
+		min-height: 0;
 		overflow-y: auto;
 
 		padding-inline: var(--page-gutter-x);
@@ -711,7 +662,7 @@
 	@media (max-width: 1200px) {
 		.page-topbar {
 			--toolbar-grid-columns: auto minmax(0, 1fr) auto;
-			--toolbar-grid-areas: 'title search actions' 'tabs tabs tabs';
+			--toolbar-grid-areas: 'title search tabs tabs tabs actions';
 		}
 
 		.toolbar-leading {
@@ -727,7 +678,7 @@
 	   the tabs stay on the last row. */
 	@media (max-width: 1000px) {
 		.page-topbar {
-			--toolbar-grid-areas: 'title title actions' 'search search search' 'tabs tabs tabs';
+			--toolbar-grid-areas: 'title search actions' 'tabs tabs tabs';
 		}
 
 		.toolbar-center {

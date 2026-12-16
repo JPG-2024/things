@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import ArticleList from '@/components/ArticleList.svelte';
-	import EmptyCard from '@/components/EmptyCard.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
@@ -65,8 +64,8 @@
 	const filtersActive = $derived(articleFilters.hasActive);
 
 	// Two independent empty states: a committed raw search with no matches,
-	// and active facets that returned no articles. The first keeps its own
-	// "No matches found" markup; the second shows the clear-filters pill.
+	// and active facets that returned no articles. The second now shares the
+	// same "No matches found" copy instead of a separate clear-filters card.
 	const noSearchResults = $derived(rawSearchVisible && filteredSearchResults.length === 0);
 	const noKeywordResults = $derived(
 		keywordSearchVisible && !viewState.keywordSearchLoading && keywordArticles.length === 0
@@ -120,10 +119,11 @@
 			{placeholderUrls}
 		/>
 	{:else if noFilterResults}
-		<EmptyCard
-			message="0 results for active filters — clear"
-			onclick={() => articleFilters.clear()}
-			fillHeight
+		<ArticleList
+			items={[]}
+			presetOverride="row"
+			itemTransition={articleItemTransition}
+			emptyMessage="No matches found"
 		/>
 	{:else}
 		<ArticleList

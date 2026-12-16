@@ -147,3 +147,33 @@ export function createBackHotkey(): void {
 		})
 	);
 }
+
+/**
+ * Global history navigation: Alt+Left walks back, Alt+Right walks forward.
+ * Overlays own the keyboard while open; plain arrows stay free for tabs,
+ * TTS seeking and detail-page back hotkeys.
+ */
+export function createHistoryHotkeys(): void {
+	const options = () => ({
+		enabled: !viewState.overlayOpen,
+		ignoreInputs: true,
+		stopPropagation: true,
+		preventDefault: true
+	});
+
+	createHotkey(
+		'Alt+ArrowLeft',
+		() => {
+			void navigateBack();
+		},
+		options
+	);
+
+	createHotkey(
+		'Alt+ArrowRight',
+		() => {
+			void navigateForward();
+		},
+		options
+	);
+}

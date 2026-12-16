@@ -30,6 +30,27 @@ export async function readClipboardText(): Promise<string> {
 }
 
 /**
+ * Extracts dropped text from a drag-and-drop transfer. Browsers expose a
+ * dragged link mainly as `text/uri-list` (newline-separated, `#` comments
+ * allowed), with `text/plain` as fallback. Multi-link drops are joined with
+ * newlines so `handlePasteUrl` treats them as a batch.
+ */
+export function extractDroppedText(dataTransfer: DataTransfer | null): string {
+	if (!dataTransfer) return '';
+
+	const uriList = dataTransfer.getData('text/uri-list');
+	if (uriList) {
+		const urls = uriList
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter((line) => line && !line.startsWith('#'));
+		if (urls.length) return urls.join('\n');
+	}
+
+	return dataTransfer.getData('text/plain').trim();
+}
+
+/**
  * Routes clipboard content through the URL/raw pipeline.
  *
  * `handlePasteUrl` is the only entry point: it owns the "capture in the

@@ -20,6 +20,7 @@
 		onFocus?: (value: string) => void;
 		onBlur?: (value: string) => void;
 		onEnter?: (value: string) => void;
+		onEscape?: (event: KeyboardEvent) => void;
 		/** Keep the typed value after Enter (commit-style search instead of send-and-clear). */
 		keepValueOnEnter?: boolean;
 		/**
@@ -46,6 +47,7 @@
 		onFocus,
 		onBlur,
 		onEnter,
+		onEscape,
 		keepValueOnEnter = false,
 		collectUrls = false
 	}: Props = $props();
@@ -112,6 +114,10 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			onEscape?.(event);
+			return;
+		}
 		if (event.key === 'Enter') {
 			event.preventDefault();
 			if (onEnter) {
