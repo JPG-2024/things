@@ -324,9 +324,7 @@
 	.markdown-container :global(p) {
 		font-family: var(--font-secondary);
 		padding: 0.5rem 0;
-		color: var(--gray-200);
 		line-height: 2;
-		text-indent: 2rem;
 		margin:
 			0,
 			5rem 0;
