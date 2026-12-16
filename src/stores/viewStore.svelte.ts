@@ -381,6 +381,8 @@ class ViewState {
 	unifiedFilterDraft = $state('');
 	rawSearchResults: RawSearchResult[] | null = $state(null);
 	rawSearchLoading = $state(false);
+	keywordSearchResults: ArticleRecord[] | null = $state(null);
+	keywordSearchLoading = $state(false);
 	/** True when the active dashboard tab reports an empty result set. Drives
 	 * the filters-strip auto-close in `+page.svelte`. Session-only UI state. */
 	dashboardNoResults = $state(false);
@@ -564,6 +566,8 @@ class ArticleFiltersState {
 		this.clear();
 		viewState.clearUnifiedFilter();
 		viewState.rawSearchResults = null;
+		viewState.keywordSearchResults = null;
+		viewState.keywordSearchLoading = false;
 	}
 }
 

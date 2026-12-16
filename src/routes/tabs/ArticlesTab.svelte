@@ -34,9 +34,23 @@
 
 	const searchArticles = $derived(filteredSearchResults.map((result) => result.article));
 
+	const rawSearchVisible = $derived(
+		viewState.rawSearchResults !== null &&
+			!viewState.rawSearchLoading &&
+			viewState.unifiedFilterDraft.trim() === viewState.unifiedFilter.trim() &&
+			viewState.unifiedFilter.trim() === viewState.rawSearchLastPattern
+	);
+	const keywordResults = $derived(viewState.keywordSearchResults);
+	const keywordSearchVisible = $derived(!rawSearchVisible && keywordResults !== null);
+	const keywordArticles = $derived(keywordSearchVisible ? (keywordResults ?? []) : []);
+
 	const pending = new PendingCaptures();
 	$effect(() => {
-		pending.sync([...articleCacheStore.articlesWithoutProfile, ...searchArticles]);
+		pending.sync([
+			...articleCacheStore.articlesWithoutProfile,
+			...searchArticles,
+			...keywordArticles
+		]);
 	});
 	// A favorites-only view cannot show a fresh (unfavorited) capture, so a
 	// skeleton there would never hand off to a card.
@@ -53,17 +67,16 @@
 	// Two independent empty states: a committed raw search with no matches,
 	// and active facets that returned no articles. The first keeps its own
 	// "No matches found" markup; the second shows the clear-filters pill.
-	const noSearchResults = $derived(
-		viewState.rawSearchResults !== null &&
-			!viewState.rawSearchLoading &&
-			filteredSearchResults.length === 0
+	const noSearchResults = $derived(rawSearchVisible && filteredSearchResults.length === 0);
+	const noKeywordResults = $derived(
+		keywordSearchVisible && !viewState.keywordSearchLoading && keywordArticles.length === 0
 	);
 	const noFilterResults = $derived(
 		filtersActive &&
 			articleCacheStore.articlesWithoutProfile.length === 0 &&
 			!articleCacheStore.loadingArticles
 	);
-	const noResults = $derived(noSearchResults || noFilterResults);
+	const noResults = $derived(noSearchResults || noKeywordResults || noFilterResults);
 
 	// Publish the empty state so the header can auto-close the filters strip.
 	$effect(() => {
@@ -89,12 +102,20 @@
 </script>
 
 <div class="article-tab__container">
-	{#if searchResults !== null}
+	{#if rawSearchVisible}
 		<ArticleList
 			items={searchArticles}
 			presetOverride="row"
 			itemTransition={articleItemTransition}
 			matchOf={(article) => searchMatches.get(article) ?? null}
+			emptyMessage="No matches found"
+			{placeholderUrls}
+		/>
+	{:else if keywordSearchVisible}
+		<ArticleList
+			items={keywordArticles}
+			presetOverride="row"
+			itemTransition={articleItemTransition}
 			emptyMessage="No matches found"
 			{placeholderUrls}
 		/>

@@ -9,8 +9,8 @@
  */
 import { splitByLevels, splitByMarkdownHeaders } from '@/lib/utils/splitText';
 import { isContextSizeError } from '@/runners/shared/contextSizeError';
-import type { ArticleWindow, WindowPayload } from '@/types/articleAnalysis.types';
-import type { WindowSummaryChunkData } from '@/runners/shared/processors';
+import type { AnalysisEntity, ArticleWindow, WindowPayload } from '@/types/articleAnalysis.types';
+import type { WindowSummaryChunkData, WindowSummaryFinal } from '@/runners/shared/processors';
 
 export { reconstructChunks } from '@/lib/utils/splitText';
 
@@ -60,6 +60,8 @@ export interface AnalysisRunOptions {
 	onWindow?: (window: ArticleWindow, index: number, total: number) => void;
 	/** Called when the final block (the merge call) starts. */
 	onFinalStart?: () => void;
+	/** Called once the article-level entities have been extracted. */
+	onEntities?: (entities: AnalysisEntity[]) => void;
 	/** Streams the final block (the merge call). */
 	onFinalToken?: (token: string) => void;
 }
@@ -70,6 +72,8 @@ export type AnalyzeWindowsOptions = AnalysisRunOptions;
 export interface AnalysisRunResult {
 	windows: ArticleWindow[];
 	summary: string;
+	/** Named entities extracted from the joined window summaries. */
+	entities: AnalysisEntity[];
 	/** The divisor that was actually executed; `null` in heading mode. */
 	divisor: number | null;
 }
@@ -172,10 +176,16 @@ interface WindowPipelineOptions<TChunk, TResult> {
 	processChunk: (text: string, index: number, signal?: AbortSignal) => Promise<TChunk>;
 	combineChunks: (
 		chunks: TChunk[],
-		options: { signal?: AbortSignal; onToken?: (token: string) => void }
+		options: {
+			signal?: AbortSignal;
+			onToken?: (token: string) => void;
+			onEntities?: (entities: AnalysisEntity[]) => void;
+		}
 	) => Promise<TResult>;
 	/** Streams the final (merge) call. */
 	onToken?: (token: string) => void;
+	/** Receives the article-level entities once extracted. */
+	onEntities?: (entities: AnalysisEntity[]) => void;
 }
 
 /**
@@ -209,7 +219,8 @@ async function runWindowPipeline<TChunk, TResult>(
 
 			const result = await options.combineChunks(chunks, {
 				signal: options.signal,
-				onToken: options.onToken
+				onToken: options.onToken,
+				onEntities: options.onEntities
 			});
 
 			return { result, divisor };
@@ -232,6 +243,7 @@ async function runWindowPipeline<TChunk, TResult>(
 interface FinalCallOptions {
 	signal?: AbortSignal;
 	onToken?: (token: string) => void;
+	onEntities?: (entities: AnalysisEntity[]) => void;
 }
 
 /**
@@ -242,7 +254,7 @@ interface FinalCallOptions {
 interface AnalysisAdapter<TChunk> {
 	processChunk: (text: string, index: number, signal?: AbortSignal) => Promise<TChunk>;
 	toWindowData: (chunk: TChunk) => WindowPayload;
-	combine: (chunks: TChunk[], options: FinalCallOptions) => Promise<string>;
+	combine: (chunks: TChunk[], options: FinalCallOptions) => Promise<WindowSummaryFinal>;
 }
 
 /**
@@ -259,34 +271,43 @@ async function runAnalysis<TChunk>(
 ): Promise<AnalysisRunResult> {
 	const windows: ArticleWindow[] = [];
 
-	const { result, divisor: executed } = await runWindowPipeline<TChunk, string>(content, {
-		divisor: options.divisor,
-		splitByHeaders: options.splitByHeaders,
-		signal: options.signal,
-		onAttempt: (total) => {
-			// A ladder climb restarts with a fresh set of windows.
-			windows.length = 0;
-			options.onAttempt?.(total);
-		},
-		onChunk: (chunk, slice, index, total) => {
-			const window: ArticleWindow = {
-				index,
-				start: slice.startOffset,
-				end: slice.endOffset,
-				data: adapter.toWindowData(chunk)
-			};
-			windows.push(window);
-			options.onWindow?.(window, index, total);
-		},
-		processChunk: (text, index, signal) => adapter.processChunk(text, index, signal),
-		combineChunks: (chunks, streamOptions) => {
-			options.onFinalStart?.();
-			return adapter.combine(chunks, streamOptions);
-		},
-		onToken: options.onFinalToken
-	});
+	const { result, divisor: executed } = await runWindowPipeline<TChunk, WindowSummaryFinal>(
+		content,
+		{
+			divisor: options.divisor,
+			splitByHeaders: options.splitByHeaders,
+			signal: options.signal,
+			onAttempt: (total) => {
+				// A ladder climb restarts with a fresh set of windows.
+				windows.length = 0;
+				options.onAttempt?.(total);
+			},
+			onChunk: (chunk, slice, index, total) => {
+				const window: ArticleWindow = {
+					index,
+					start: slice.startOffset,
+					end: slice.endOffset,
+					data: adapter.toWindowData(chunk)
+				};
+				windows.push(window);
+				options.onWindow?.(window, index, total);
+			},
+			processChunk: (text, index, signal) => adapter.processChunk(text, index, signal),
+			combineChunks: (chunks, streamOptions) => {
+				options.onFinalStart?.();
+				return adapter.combine(chunks, streamOptions);
+			},
+			onToken: options.onFinalToken,
+			onEntities: options.onEntities
+		}
+	);
 
-	return { windows, summary: result, divisor: executed };
+	return {
+		windows,
+		summary: result.summary,
+		entities: result.entities,
+		divisor: executed
+	};
 }
 
 /**
@@ -310,7 +331,6 @@ export async function analyzeWindows(
 			summary: data.summary,
 			...(data.title ? { title: data.title } : {})
 		}),
-		combine: async (chunks, finalOptions) =>
-			(await processor.combineChunks(chunks, finalOptions)).summary
+		combine: (chunks, finalOptions) => processor.combineChunks(chunks, finalOptions)
 	});
 }

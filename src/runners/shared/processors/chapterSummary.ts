@@ -61,7 +61,7 @@ export const chapterSummaryProcessor: ChapterSummaryProcessorDef = {
 			const response = await chatCompletions(
 				{
 					...completionOptions,
-					stream: false,
+					stream: Boolean(options?.onToken),
 					messages: [
 						{ role: 'system', content: promptState.resolve('windowSystem') },
 						{
@@ -90,18 +90,11 @@ export const chapterSummaryProcessor: ChapterSummaryProcessorDef = {
 				const combined = stitchSummaries(results);
 				if (!combined) return { summary: '' };
 
-				try {
-					const summary = await finalBlock(combined, options);
-					// An empty answer keeps the stitched chapter summaries instead
-					// of losing the run.
-					return { summary: summary || combined };
-				} catch (error) {
-					// An aborted run must propagate so the caller can stop cleanly;
-					// any other failure keeps the stitched summaries on screen.
-					if (error instanceof DOMException && error.name === 'AbortError') throw error;
-					console.warn('[chapterSummary] final combine failed, keeping stitched summaries', error);
-					return { summary: combined };
+				const summary = await finalBlock(combined, options);
+				if (!summary) {
+					throw new Error('chapterSummary final merge returned an empty summary');
 				}
+				return { summary };
 			}
 		};
 	}

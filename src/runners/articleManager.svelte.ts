@@ -33,7 +33,7 @@ import {
 } from '@/runners/shared/runCancellation';
 import { errorStore } from '@/stores/errorStore.svelte';
 import { loadingStore } from '@/stores/loadingStore.svelte';
-import type { ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
+import type { AnalysisEntity, ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
 
 /** One queued article. */
 interface QueueEntry {
@@ -153,7 +153,12 @@ class ArticleManager {
 		const analysis = await getArticleAnalysis(url);
 		if (analysis && (analysis.windows.length > 0 || Boolean(analysis.summary?.trim()))) {
 			// The article is already analysed: nothing to do (D15).
-			this.paintAnalysis(analysis.windows, analysis.summary ?? '', analysis.divisor);
+			this.paintAnalysis(
+				analysis.windows,
+				analysis.summary ?? '',
+				analysis.entities,
+				analysis.divisor
+			);
 			articleState.setStatus('done');
 			// The pipeline only runs on a full process, and this open skips it:
 			// an article with no categories is categorised here instead (profile
@@ -656,8 +661,13 @@ class ArticleManager {
 		}
 	}
 
-	private paintAnalysis(windows: ArticleWindow[], summary: string, divisor: number | null): void {
-		articleState.setAnalysis({ windows, summary, divisor });
+	private paintAnalysis(
+		windows: ArticleWindow[],
+		summary: string,
+		entities: AnalysisEntity[],
+		divisor: number | null
+	): void {
+		articleState.setAnalysis({ windows, summary, divisor, entities });
 	}
 }
 

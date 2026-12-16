@@ -31,6 +31,16 @@
 			hint: 'Asked once over the joined window or chapter summaries.'
 		},
 		{
+			key: 'entitiesSystem',
+			label: 'Entities · System prompt',
+			hint: 'Role given to the article-level named-entity extraction call.'
+		},
+		{
+			key: 'entitiesUser',
+			label: 'Entities · Extraction instruction',
+			hint: 'Asked once over the joined window summaries; the schema constrains the JSON answer.'
+		},
+		{
 			key: 'chapterSystem',
 			label: 'Chapters · System prompt',
 			hint: 'Role given to every chapter summary call.'

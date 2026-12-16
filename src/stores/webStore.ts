@@ -1,8 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getMediaSrc, isResolvedMediaSrc } from '@/lib/utils/files';
 import { pickRandomVideoCandidate } from '@/lib/utils/youtube/helpers';
+import { parseAnalysisEntities } from '@/lib/utils/entities';
 import { errorStore } from '@/stores/errorStore.svelte';
-import type { ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
+import type { AnalysisEntity, ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
 import type { YouTubeChapter } from '@/types/youtube.types';
 
 export interface ArticleRecord {
@@ -777,6 +778,8 @@ export async function getRandomYouTubeArticleInSameProfile(
 export interface StoredArticleAnalysis {
 	url: string;
 	summary: string | null;
+	/** Named entities extracted from the joined window summaries. */
+	entities: AnalysisEntity[];
 	/** The divisor that was actually executed; `null` = split by headings. */
 	divisor: number | null;
 	mode: ArticleMode | null;
@@ -786,6 +789,7 @@ export interface StoredArticleAnalysis {
 type RawArticleAnalysisRecord = {
 	url: string;
 	summary: string | null;
+	entities: unknown;
 	divisor: number | null;
 	mode: string | null;
 	windows: Array<{
@@ -831,6 +835,7 @@ export async function getArticleAnalysis(url: string): Promise<StoredArticleAnal
 		return {
 			url: record.url,
 			summary: record.summary,
+			entities: parseAnalysisEntities(record.entities),
 			divisor: record.divisor,
 			mode: (record.mode as ArticleMode | null) ?? null,
 			windows
@@ -850,6 +855,7 @@ export async function saveArticleAnalysis(params: {
 	summary: string | null;
 	divisor: number | null;
 	windows: ArticleWindow[];
+	entities: AnalysisEntity[];
 }): Promise<void> {
 	try {
 		await invoke('save_article_analysis', {
@@ -857,6 +863,7 @@ export async function saveArticleAnalysis(params: {
 				url: params.url,
 				summary: params.summary,
 				divisor: params.divisor,
+				entities: params.entities,
 				windows: params.windows.map((window) => ({
 					windowIndex: window.index,
 					startOffset: window.start,
@@ -1335,6 +1342,28 @@ export async function getArticlesWithoutProfile(options?: {
 	} catch (error) {
 		console.error('Error fetching articles without profile:', error);
 		return { articles: [], total: 0 };
+	}
+}
+
+export async function searchArticlesByKeywords(options: {
+	query: string;
+	profileIds?: string[];
+	domainIds?: string[];
+	categoryIds?: string[];
+	favorite?: boolean;
+}): Promise<ArticleRecord[]> {
+	try {
+		const records = await invoke<WebStoreArticleRecord[]>('search_article_keywords', {
+			query: options.query,
+			profileIds: options.profileIds ?? null,
+			domainIds: options.domainIds ?? null,
+			categoryIds: options.categoryIds ?? null,
+			favorite: options.favorite ?? null
+		});
+		return await mapArticlesFromRecords(records);
+	} catch (error) {
+		console.error('Error searching articles by keywords:', error);
+		return [];
 	}
 }
 

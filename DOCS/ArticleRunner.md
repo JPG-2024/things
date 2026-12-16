@@ -103,6 +103,9 @@ The only analytic of the app.
 - One LLM call per window, plus one short call that labels its summary
   (best-effort: a failed label only loses the title shown on the card).
 - One LLM call merges the window summaries.
+- One JSON-schema call extracts article-level typed entities (`PER`, `ORG`,
+  `LOC`, `MISC`) from the joined window summaries. A failed extraction is
+  reported and leaves the entity list empty without failing the analysis.
 
 The split depends on the source:
 
@@ -116,7 +119,9 @@ When the context of the model overflows, the run climbs the ladder
 `windows.length`.
 
 The result is persisted with `save_article_analysis`, which replaces the
-windows of the article in one transaction.
+windows of the article in one transaction, stores the article-level entities
+(and indexes their names in `article_keywords` for search), and stores the
+combined summary.
 
 ### 5. TITLE
 

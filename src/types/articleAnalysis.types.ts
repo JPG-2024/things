@@ -19,6 +19,15 @@ export type ArticleSource = 'web' | 'youtube' | 'raw';
  */
 export type ArticleMode = 'full' | 'metadata';
 
+/** Named-entity categories extracted from the joined window summaries. */
+export type EntityType = 'PER' | 'ORG' | 'LOC' | 'MISC';
+
+/** One named entity of an article. */
+export interface AnalysisEntity {
+	name: string;
+	type: EntityType;
+}
+
 /**
  * Payload of one analysed window.
  *
@@ -28,6 +37,8 @@ export type ArticleMode = 'full' | 'metadata';
 export interface WindowPayload {
 	/** Summary of this window. */
 	summary: string;
+	/** Short label of the window, used as its card heading. */
+	title?: string;
 	[key: string]: unknown;
 }
 
@@ -48,6 +59,8 @@ export interface ArticleAnalysis {
 	windows: ArticleWindow[];
 	/** Final block of the analysis. */
 	summary: string;
+	/** Named entities extracted from the joined window summaries. */
+	entities: AnalysisEntity[];
 	/**
 	 * Window divisor that was actually executed.
 	 *

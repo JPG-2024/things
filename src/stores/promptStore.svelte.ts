@@ -31,6 +31,8 @@ class PromptState {
 	windowSystem = $state(PROMPT_DEFAULTS.windowSystem);
 	windowUser = $state(PROMPT_DEFAULTS.windowUser);
 	finalUser = $state(PROMPT_DEFAULTS.finalUser);
+	entitiesSystem = $state(PROMPT_DEFAULTS.entitiesSystem);
+	entitiesUser = $state(PROMPT_DEFAULTS.entitiesUser);
 	chapterSystem = $state(PROMPT_DEFAULTS.chapterSystem);
 	chapterUser = $state(PROMPT_DEFAULTS.chapterUser);
 	reasoningTitle = $state(PROMPT_DEFAULTS.reasoningTitle);
@@ -65,6 +67,8 @@ class PromptState {
 			windowSystem: this.windowSystem,
 			windowUser: this.windowUser,
 			finalUser: this.finalUser,
+			entitiesSystem: this.entitiesSystem,
+			entitiesUser: this.entitiesUser,
 			chapterSystem: this.chapterSystem,
 			chapterUser: this.chapterUser,
 			reasoningTitle: this.reasoningTitle,
@@ -99,6 +103,8 @@ export async function loadPrompts(): Promise<void> {
 		promptState.windowSystem = merged.windowSystem;
 		promptState.windowUser = merged.windowUser;
 		promptState.finalUser = merged.finalUser;
+		promptState.entitiesSystem = merged.entitiesSystem;
+		promptState.entitiesUser = merged.entitiesUser;
 		promptState.chapterSystem = merged.chapterSystem;
 		promptState.chapterUser = merged.chapterUser;
 		promptState.reasoningTitle = merged.reasoningTitle;

@@ -76,10 +76,11 @@ export async function runChaptersAnalysis(url: string): Promise<void> {
 		throwIfRunCancelled(url);
 		const divisor = existingAnalysis?.divisor ?? null;
 		const windows = existingAnalysis?.windows ?? [];
-		await saveArticleAnalysis({ url, summary: result.summary, divisor, windows });
+		const entities = existingAnalysis?.entities ?? [];
+		await saveArticleAnalysis({ url, summary: result.summary, divisor, windows, entities });
 
 		if (articleState.isCurrent(url)) {
-			articleState.setAnalysis({ windows, summary: result.summary, divisor });
+			articleState.setAnalysis({ windows, summary: result.summary, divisor, entities });
 		}
 	} finally {
 		if (articleState.isCurrent(url)) {

@@ -396,6 +396,7 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             date TEXT,
             summary TEXT,
             analysis_divisor INTEGER,
+            analysis_entities TEXT,
             chapters TEXT,
             mode TEXT,
             profile_rank INTEGER,
@@ -462,7 +463,43 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         );
 
         CREATE INDEX IF NOT EXISTS idx_article_windows_article_url
-            ON article_windows(article_url);"
+            ON article_windows(article_url);
+
+        CREATE TABLE IF NOT EXISTS article_keywords (
+            id INTEGER PRIMARY KEY,
+            article_url TEXT NOT NULL,
+            window_index INTEGER NOT NULL,
+            keyword TEXT NOT NULL,
+            keyword_norm TEXT NOT NULL,
+            UNIQUE (article_url, window_index, keyword_norm)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_article_keywords_article_url
+            ON article_keywords(article_url);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS article_keywords_fts USING fts5(
+            keyword,
+            content='article_keywords',
+            content_rowid='id',
+            tokenize='unicode61 remove_diacritics 1'
+        );
+
+        CREATE TRIGGER IF NOT EXISTS article_keywords_ai AFTER INSERT ON article_keywords BEGIN
+            INSERT INTO article_keywords_fts(rowid, keyword)
+            VALUES (new.id, new.keyword);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS article_keywords_ad AFTER DELETE ON article_keywords BEGIN
+            INSERT INTO article_keywords_fts(article_keywords_fts, rowid, keyword)
+            VALUES ('delete', old.id, old.keyword);
+        END;
+
+        CREATE TRIGGER IF NOT EXISTS article_keywords_au AFTER UPDATE ON article_keywords BEGIN
+            INSERT INTO article_keywords_fts(article_keywords_fts, rowid, keyword)
+            VALUES ('delete', old.id, old.keyword);
+            INSERT INTO article_keywords_fts(rowid, keyword)
+            VALUES (new.id, new.keyword);
+        END;"
     ).map_err(|error| error.to_string())?;
 
     migrate_legacy_tables(conn)?;
@@ -495,6 +532,12 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         "web_articles",
         "analysis_divisor",
         "ALTER TABLE web_articles ADD COLUMN analysis_divisor INTEGER",
+    )?;
+    ensure_column(
+        conn,
+        "web_articles",
+        "analysis_entities",
+        "ALTER TABLE web_articles ADD COLUMN analysis_entities TEXT",
     )?;
     ensure_column(
         conn,
@@ -2621,6 +2664,11 @@ fn delete_bucket_rows(
 
     for url in window_urls {
         tx.execute(
+            "DELETE FROM article_keywords WHERE article_url = ?1 COLLATE NOCASE",
+            params![url],
+        )
+        .map_err(|error| error.to_string())?;
+        tx.execute(
             "DELETE FROM article_windows WHERE article_url = ?1 COLLATE NOCASE",
             params![url],
         )
@@ -2629,6 +2677,11 @@ fn delete_bucket_rows(
 
     let mut deleted_count = 0;
     for url in article_urls {
+        tx.execute(
+            "DELETE FROM article_keywords WHERE article_url = ?1 COLLATE NOCASE",
+            params![url],
+        )
+        .map_err(|error| error.to_string())?;
         deleted_count += tx
             .execute(
                 "DELETE FROM web_articles WHERE url = ?1 COLLATE NOCASE",
@@ -2759,12 +2812,23 @@ pub struct ArticleWindowRecord {
     pub updated_at: i64,
 }
 
+/// One named entity of an article, extracted from the joined window summaries.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AnalysisEntityRecord {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub entity_type: String,
+}
+
 /// The whole analysis of an article: the combined summary plus every window.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArticleAnalysisRecord {
     pub url: String,
     pub summary: Option<String>,
+    /// Named entities extracted from the joined window summaries.
+    pub entities: Vec<AnalysisEntityRecord>,
     /// The window divisor that was actually executed. `None` means the
     /// article was split by markdown headings.
     pub divisor: Option<i64>,
@@ -2787,6 +2851,7 @@ pub struct SaveArticleAnalysisInput {
     pub url: String,
     pub summary: Option<String>,
     pub divisor: Option<i64>,
+    pub entities: Vec<AnalysisEntityRecord>,
     pub windows: Vec<ArticleWindowInput>,
 }
 
@@ -2819,16 +2884,25 @@ fn read_article_analysis(
     conn: &Connection,
     url: &str,
 ) -> Result<Option<ArticleAnalysisRecord>, String> {
-    let (summary, divisor, mode): (Option<String>, Option<i64>, Option<String>) = match conn
-        .query_row(
-        "SELECT summary, analysis_divisor, mode FROM web_articles WHERE url = ?1 COLLATE NOCASE",
+    let (summary, divisor, mode, entities_raw): (
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+    ) = match conn.query_row(
+        "SELECT summary, analysis_divisor, mode, analysis_entities
+         FROM web_articles WHERE url = ?1 COLLATE NOCASE",
         params![url],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     ) {
         Ok(value) => value,
         Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
+    let entities = entities_raw
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Vec<AnalysisEntityRecord>>(raw).ok())
+        .unwrap_or_default();
 
     let mut stmt = conn
         .prepare(
@@ -2852,10 +2926,57 @@ fn read_article_analysis(
     Ok(Some(ArticleAnalysisRecord {
         url: url.to_string(),
         summary,
+        entities,
         divisor,
         mode,
         windows,
     }))
+}
+
+fn normalize_keyword(keyword: &str) -> String {
+    keyword
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// Replaces the FTS-indexed keywords of an article with its entity names
+/// inside the caller's transaction. The FTS table is kept in sync by the
+/// schema triggers; entities are article-level, so `window_index` is 0.
+fn replace_article_keywords(
+    conn: &Connection,
+    article_url: &str,
+    entities: &[AnalysisEntityRecord],
+) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM article_keywords WHERE article_url = ?1 COLLATE NOCASE",
+        params![article_url],
+    )
+    .map_err(|error| error.to_string())?;
+
+    let mut seen = HashSet::new();
+    for entity in entities {
+        let keyword = entity.name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if keyword.is_empty() {
+            continue;
+        }
+
+        let keyword_norm = normalize_keyword(&keyword);
+        if !seen.insert(keyword_norm.clone()) {
+            continue;
+        }
+
+        conn.execute(
+            "INSERT OR IGNORE INTO article_keywords
+                 (article_url, window_index, keyword, keyword_norm)
+             VALUES (?1, 0, ?2, ?3)",
+            params![article_url, keyword, keyword_norm],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+
+    Ok(())
 }
 
 /// Writes the analysis of an article in a single transaction: the previous
@@ -2875,6 +2996,8 @@ fn write_article_analysis(
         params![input.url],
     )
     .map_err(|error| error.to_string())?;
+
+    replace_article_keywords(&tx, &input.url, &input.entities)?;
 
     for window in &input.windows {
         tx.execute(
@@ -2896,11 +3019,14 @@ fn write_article_analysis(
         .map_err(|error| error.to_string())?;
     }
 
+    let entities_json =
+        serde_json::to_string(&input.entities).map_err(|error| error.to_string())?;
     tx.execute(
         "UPDATE web_articles
-         SET summary = ?1, analysis_divisor = ?2, mode = 'full', updated_at = ?3
-         WHERE url = ?4 COLLATE NOCASE",
-        params![input.summary, input.divisor, now, input.url],
+         SET summary = ?1, analysis_divisor = ?2, analysis_entities = ?3,
+             mode = 'full', updated_at = ?4
+         WHERE url = ?5 COLLATE NOCASE",
+        params![input.summary, input.divisor, entities_json, now, input.url],
     )
     .map_err(|error| error.to_string())?;
 
@@ -3308,6 +3434,121 @@ pub async fn search_raw_content(
     results.sort_by(|left, right| right.article.created_at.cmp(&left.article.created_at));
 
     Ok(results)
+}
+
+fn build_keyword_fts_query(query: &str) -> Option<String> {
+    let tokens: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .map(|token| format!("{}*", token.to_lowercase()))
+        .collect();
+
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" AND "))
+    }
+}
+
+fn search_articles_by_keywords(
+    conn: &Connection,
+    query: &str,
+    profile_ids: Option<&[String]>,
+    domain_ids: Option<&[String]>,
+    category_ids: Option<&[String]>,
+    favorite: Option<bool>,
+) -> Result<Vec<WebStoreArticleRecord>, String> {
+    let Some(fts_query) = build_keyword_fts_query(query) else {
+        return Ok(Vec::new());
+    };
+
+    let mut where_clauses = Vec::new();
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+    where_clauses.push(
+        "a.url IN (
+            SELECT k.article_url
+            FROM article_keywords k
+            JOIN article_keywords_fts ON article_keywords_fts.rowid = k.id
+            WHERE article_keywords_fts MATCH ?
+        )"
+        .to_string(),
+    );
+    params.push(Box::new(fts_query));
+
+    let profiles = profile_ids.map(normalize_filter_ids).unwrap_or_default();
+    if !profiles.is_empty() {
+        let placeholders = profiles.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        where_clauses.push(format!("LOWER(a.profile) IN ({placeholders})"));
+        for id in &profiles {
+            params.push(Box::new(id.clone()));
+        }
+    }
+
+    let domains = domain_ids.map(normalize_filter_ids).unwrap_or_default();
+    if !domains.is_empty() {
+        let placeholders = domains.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        where_clauses.push(format!("LOWER(a.domain) IN ({placeholders})"));
+        for id in &domains {
+            params.push(Box::new(id.clone()));
+        }
+    }
+
+    let categories: Vec<String> = category_ids
+        .unwrap_or(&[])
+        .iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if !categories.is_empty() {
+        let placeholders = categories.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        where_clauses.push(format!(
+            "a.url IN (
+                SELECT ac.article_url
+                FROM article_category ac
+                WHERE ac.category_id IN ({placeholders})
+            )"
+        ));
+        for id in &categories {
+            params.push(Box::new(id.clone()));
+        }
+    }
+
+    if let Some(favorite_only) = favorite {
+        if favorite_only {
+            where_clauses.push("a.favorited_at IS NOT NULL".to_string());
+        } else {
+            where_clauses.push("a.favorited_at IS NULL".to_string());
+        }
+    }
+
+    let body = format!(
+        " WHERE {}{}",
+        where_clauses.join(" AND "),
+        article_order_clause(false)
+    );
+
+    query_articles_sql(conn, ARTICLE_LIST_COLUMNS, &body, &params)
+}
+
+#[tauri::command]
+pub async fn search_article_keywords(
+    app: AppHandle,
+    query: String,
+    profile_ids: Option<Vec<String>>,
+    domain_ids: Option<Vec<String>>,
+    category_ids: Option<Vec<String>>,
+    favorite: Option<bool>,
+) -> Result<Vec<WebStoreArticleRecord>, String> {
+    let conn = get_db(&app)?;
+    search_articles_by_keywords(
+        &conn,
+        &query,
+        profile_ids.as_deref(),
+        domain_ids.as_deref(),
+        category_ids.as_deref(),
+        favorite,
+    )
 }
 
 #[tauri::command]
@@ -5658,6 +5899,16 @@ mod tests {
             url: "a1".to_string(),
             summary: Some("first summary".to_string()),
             divisor: Some(4),
+            entities: vec![
+                AnalysisEntityRecord {
+                    name: "Gaza".to_string(),
+                    entity_type: "LOC".to_string(),
+                },
+                AnalysisEntityRecord {
+                    name: "ONU".to_string(),
+                    entity_type: "ORG".to_string(),
+                },
+            ],
             windows: vec![
                 ArticleWindowInput {
                     window_index: 0,
@@ -5680,6 +5931,7 @@ mod tests {
             .expect("read analysis")
             .expect("analysis exists");
         assert_eq!(stored.summary.as_deref(), Some("first summary"));
+        assert_eq!(stored.entities, first.entities);
         assert_eq!(stored.divisor, Some(4));
         assert_eq!(stored.mode.as_deref(), Some("full"));
         assert_eq!(stored.windows.len(), 2);
@@ -5692,6 +5944,10 @@ mod tests {
             url: "a1".to_string(),
             summary: Some("second summary".to_string()),
             divisor: Some(8),
+            entities: vec![AnalysisEntityRecord {
+                name: "Alto el fuego".to_string(),
+                entity_type: "MISC".to_string(),
+            }],
             windows: vec![ArticleWindowInput {
                 window_index: 0,
                 start_offset: 0,
@@ -5707,12 +5963,209 @@ mod tests {
             .expect("analysis exists");
         assert_eq!(stored.windows.len(), 1, "windows are replaced, not merged");
         assert_eq!(stored.summary.as_deref(), Some("second summary"));
+        assert_eq!(stored.entities, second.entities);
         assert_eq!(stored.divisor, Some(8));
 
         let window_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM article_windows", [], |row| row.get(0))
             .expect("count windows");
         assert_eq!(window_count, 1);
+    }
+
+    fn search_indexed_keywords(conn: &Connection, query: &str) -> Vec<String> {
+        let mut stmt = conn
+            .prepare(
+                "SELECT article_keywords.keyword
+                 FROM article_keywords_fts
+                 JOIN article_keywords ON article_keywords.id = article_keywords_fts.rowid
+                 WHERE article_keywords_fts MATCH ?1
+                 ORDER BY article_keywords.keyword ASC",
+            )
+            .expect("prepare keyword search");
+        let rows = stmt
+            .query_map(params![query], |row| row.get(0))
+            .expect("query keyword search");
+        rows.map(|row| row.expect("keyword row")).collect()
+    }
+
+    #[test]
+    fn save_article_analysis_indexes_keywords_in_fts_and_replaces_them_on_rerun() {
+        let conn = build_in_memory_db();
+        insert_article(&conn, "a1", "chan", 100, None);
+
+        let first = SaveArticleAnalysisInput {
+            url: "a1".to_string(),
+            summary: Some("first summary".to_string()),
+            divisor: Some(2),
+            entities: vec![
+                AnalysisEntityRecord {
+                    name: "Gaza".to_string(),
+                    entity_type: "LOC".to_string(),
+                },
+                AnalysisEntityRecord {
+                    name: "gaza".to_string(),
+                    entity_type: "LOC".to_string(),
+                },
+                AnalysisEntityRecord {
+                    name: "Naciones Unidas".to_string(),
+                    entity_type: "ORG".to_string(),
+                },
+                AnalysisEntityRecord {
+                    name: "Alto el fuego".to_string(),
+                    entity_type: "MISC".to_string(),
+                },
+            ],
+            windows: vec![
+                ArticleWindowInput {
+                    window_index: 0,
+                    start_offset: 0,
+                    end_offset: 10,
+                    payload: r#"{"summary":"w0"}"#.to_string(),
+                },
+                ArticleWindowInput {
+                    window_index: 1,
+                    start_offset: 10,
+                    end_offset: 20,
+                    payload: r#"{"summary":"w1"}"#.to_string(),
+                },
+            ],
+        };
+        write_article_analysis(&conn, &first).expect("save analysis");
+
+        let keyword_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM article_keywords WHERE article_url = 'a1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count keywords");
+        assert_eq!(keyword_count, 3, "case duplicates are dropped");
+        assert_eq!(
+            search_indexed_keywords(&conn, "\"alto el fuego\""),
+            vec!["Alto el fuego"]
+        );
+        assert_eq!(search_indexed_keywords(&conn, "gaz*"), vec!["Gaza"]);
+        assert_eq!(
+            search_indexed_keywords(&conn, "naciones*"),
+            vec!["Naciones Unidas"]
+        );
+
+        let second = SaveArticleAnalysisInput {
+            url: "a1".to_string(),
+            summary: Some("second summary".to_string()),
+            divisor: Some(4),
+            entities: vec![AnalysisEntityRecord {
+                name: "ONU".to_string(),
+                entity_type: "ORG".to_string(),
+            }],
+            windows: vec![ArticleWindowInput {
+                window_index: 0,
+                start_offset: 0,
+                end_offset: 42,
+                payload: r#"{"summary":"only"}"#.to_string(),
+            }],
+        };
+        write_article_analysis(&conn, &second).expect("save analysis again");
+
+        assert!(search_indexed_keywords(&conn, "gaz*").is_empty());
+        assert!(search_indexed_keywords(&conn, "\"alto el fuego\"").is_empty());
+        assert_eq!(search_indexed_keywords(&conn, "onu*"), vec!["ONU"]);
+    }
+
+    fn search_keyword_urls(
+        conn: &Connection,
+        query: &str,
+        profile_ids: Option<&[String]>,
+        domain_ids: Option<&[String]>,
+        category_ids: Option<&[String]>,
+        favorite: Option<bool>,
+    ) -> Vec<String> {
+        search_articles_by_keywords(
+            conn,
+            query,
+            profile_ids,
+            domain_ids,
+            category_ids,
+            favorite,
+        )
+        .expect("search keywords")
+        .into_iter()
+        .filter_map(|article| article.url)
+        .collect()
+    }
+
+    #[test]
+    fn search_article_keywords_matches_prefix_and_respects_facets() {
+        let conn = build_in_memory_db();
+        insert_article(&conn, "a1", "chan", 100, None);
+        insert_article(&conn, "a2", "other", 200, None);
+        insert_article(&conn, "a3", "chan", 300, None);
+
+        for (url, keyword) in [
+            ("a1", "Naciones Unidas"),
+            ("a1", "Gaza"),
+            ("a2", "Naciones Unidas"),
+            ("a3", "Alto el fuego"),
+        ] {
+            conn.execute(
+                "INSERT INTO article_keywords
+                     (article_url, window_index, keyword, keyword_norm)
+                 VALUES (?1, 0, ?2, ?3)",
+                params![url, keyword, normalize_keyword(keyword)],
+            )
+            .expect("insert keyword");
+        }
+
+        assert_eq!(
+            search_keyword_urls(&conn, "nacion", None, None, None, None),
+            vec!["a2", "a1"]
+        );
+        assert_eq!(
+            search_keyword_urls(&conn, "naciones unidas", None, None, None, None),
+            vec!["a2", "a1"]
+        );
+        assert_eq!(
+            search_keyword_urls(&conn, "alto", None, None, None, None),
+            vec!["a3"]
+        );
+        assert!(search_keyword_urls(&conn, "   ", None, None, None, None).is_empty());
+
+        conn.execute(
+            "INSERT INTO web_categories (id, name, last_modified)
+             VALUES ('cat', 'Cat', 0)",
+            [],
+        )
+        .expect("insert category");
+        conn.execute(
+            "INSERT INTO article_category (article_url, category_id)
+             VALUES ('a1', 'cat')",
+            [],
+        )
+        .expect("link category");
+        conn.execute(
+            "UPDATE web_articles SET favorited_at = 1 WHERE url = 'a2'",
+            [],
+        )
+        .expect("favorite article");
+
+        let cat = vec!["cat".to_string()];
+        assert_eq!(
+            search_keyword_urls(&conn, "nacion", None, None, Some(&cat), None),
+            vec!["a1"]
+        );
+        let profile = vec!["CHAN".to_string()];
+        assert_eq!(
+            search_keyword_urls(&conn, "nacion", Some(&profile), None, None, None),
+            vec!["a1"]
+        );
+        assert_eq!(
+            search_keyword_urls(&conn, "nacion", None, None, None, Some(true)),
+            vec!["a2"]
+        );
+        assert_eq!(
+            search_keyword_urls(&conn, "nacion", None, None, None, Some(false)),
+            vec!["a1"]
+        );
     }
 
     #[test]
@@ -5741,6 +6194,15 @@ mod tests {
             )
             .expect("insert window");
         }
+        for url in ["a1", "a2", "a3"] {
+            conn.execute(
+                "INSERT INTO article_keywords
+                     (article_url, window_index, keyword, keyword_norm)
+                 VALUES (?1, 0, 'Gaza', 'gaza')",
+                params![url],
+            )
+            .expect("insert keyword");
+        }
 
         // "ghost" does not exist: must contribute zero, not fail.
         let deleted_count = delete_bucket_rows(
@@ -5751,6 +6213,12 @@ mod tests {
         .expect("delete bucket rows");
 
         assert_eq!(deleted_count, 2);
+
+        let keyword_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM article_keywords", [], |row| row.get(0))
+            .expect("count keywords");
+        assert_eq!(keyword_count, 1, "only a3 keywords must survive");
+        assert_eq!(search_indexed_keywords(&conn, "gaz*"), vec!["Gaza"]);
 
         let article_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM web_articles", [], |row| row.get(0))

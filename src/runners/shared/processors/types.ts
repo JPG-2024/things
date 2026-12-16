@@ -3,6 +3,8 @@
  * (the persisted analytic).
  */
 
+import type { AnalysisEntity } from '@/types/articleAnalysis.types';
+
 /** Result of summarizing one window. */
 export interface WindowSummaryChunkData {
 	summary: string;
@@ -13,6 +15,8 @@ export interface WindowSummaryChunkData {
 /** Result of merging every window summary. */
 export interface WindowSummaryFinal {
 	summary: string;
+	/** Article-level named entities extracted from the joined window summaries. */
+	entities: AnalysisEntity[];
 }
 
 /** Configuration of the window-summary processor. */
@@ -39,6 +43,8 @@ export interface CombineOptions {
 	signal?: AbortSignal;
 	/** Receives each token of the final, streamed call. */
 	onToken?: (token: string) => void;
+	/** Receives the article entities once extraction finishes. */
+	onEntities?: (entities: AnalysisEntity[]) => void;
 }
 
 export interface WindowSummaryProcessorDef {

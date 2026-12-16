@@ -49,7 +49,7 @@ import { isAutoAnalysisExcluded, isMusicAnalysisSkipped } from '@/runners/shared
 import { findMusicCategoryId } from '@/lib/utils/categoryIds';
 import { embedAnalysis } from '@/lib/utils/embeddingAnalysis';
 import { errorStore } from '@/stores/errorStore.svelte';
-import type { ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
+import type { AnalysisEntity, ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
 
 /** Options of a run. */
 export interface ArticleRunOptions {
@@ -130,11 +130,14 @@ export interface ArticleRunResult {
  */
 function analysisStream(
 	url: string
-): Pick<AnalysisRunOptions, 'onAttempt' | 'onWindow' | 'onFinalStart' | 'onFinalToken'> {
+): Pick<
+	AnalysisRunOptions,
+	'onAttempt' | 'onWindow' | 'onFinalStart' | 'onEntities' | 'onFinalToken'
+> {
 	return {
 		onAttempt: (total) => {
 			if (!articleState.isCurrent(url)) return;
-			articleState.setAnalysis({ windows: [], summary: '', divisor: null });
+			articleState.setAnalysis({ windows: [], summary: '', entities: [], divisor: null });
 			// The final block has not started: keep `finalStreaming` null so the
 			// panel stays in the window pass until `onFinalStart` flips it.
 			articleState.setFinalStreaming(null);
@@ -142,15 +145,24 @@ function analysisStream(
 		},
 		onWindow: (window, index, total) => {
 			if (!articleState.isCurrent(url)) return;
-			const current = articleState.currentArticle.analysis?.windows ?? [];
-			// The final block and the divisor only exist once the whole attempt
-			// is finished: the locals of this run are what gets persisted.
+			const current = articleState.currentArticle.analysis;
 			articleState.setAnalysis({
-				windows: [...current, window],
-				summary: '',
+				windows: [...(current?.windows ?? []), window],
+				summary: current?.summary ?? '',
+				entities: current?.entities ?? [],
 				divisor: null
 			});
 			articleState.setProgress({ done: index + 1, total });
+		},
+		onEntities: (entities) => {
+			if (!articleState.isCurrent(url)) return;
+			const current = articleState.currentArticle.analysis;
+			articleState.setAnalysis({
+				windows: current?.windows ?? [],
+				summary: current?.summary ?? '',
+				entities,
+				divisor: current?.divisor ?? null
+			});
 		},
 		onFinalStart: () => {
 			if (!articleState.isCurrent(url)) return;
@@ -485,6 +497,7 @@ export async function runArticle(
 		// --- 4. ANALYSIS -------------------------------------------------
 		let windows: ArticleWindow[] = existingAnalysis?.windows ?? [];
 		let summary = existingAnalysis?.summary ?? '';
+		let entities: AnalysisEntity[] = existingAnalysis?.entities ?? [];
 		let divisor = existingAnalysis?.divisor ?? null;
 		let reusedAnalysis = false;
 
@@ -531,16 +544,17 @@ export async function runArticle(
 
 			windows = analysis.windows;
 			summary = analysis.summary;
+			entities = analysis.entities;
 			divisor = analysis.divisor;
 
 			// The delete can land in the middle of a long analysis: persisting
 			// the windows now would resurrect the row.
 			throwIfRunCancelled(url);
-			await saveArticleAnalysis({ url, summary, divisor, windows });
+			await saveArticleAnalysis({ url, summary, divisor, windows, entities });
 		}
 
 		if (articleState.isCurrent(url)) {
-			articleState.setAnalysis({ windows, summary, divisor });
+			articleState.setAnalysis({ windows, summary, divisor, entities });
 			articleState.setFinalStreaming(null);
 		}
 
@@ -772,14 +786,16 @@ export async function rerunArticleAnalysis(
 		url,
 		summary: analysis.summary,
 		divisor: analysis.divisor,
-		windows: analysis.windows
+		windows: analysis.windows,
+		entities: analysis.entities
 	});
 
 	if (articleState.isCurrent(url)) {
 		articleState.setAnalysis({
 			windows: analysis.windows,
 			summary: analysis.summary,
-			divisor: analysis.divisor
+			divisor: analysis.divisor,
+			entities: analysis.entities
 		});
 		articleState.setFinalStreaming(null);
 	}

@@ -3,20 +3,25 @@
  * (plus a short title call for the card label) and one final merge call over
  * the joined window summaries.
  *
- * No topics, keywords or grammar constraints: the summary and its label are
- * the only analytics of the MVP runner. The context-overflow ladder lives in
- * `windowAnalysis` and re-runs this processor with smaller windows.
+ * No topics or grammar constraints on summaries: the summary, its label and
+ * the article-level entities are the analytics of the MVP runner. The
+ * context-overflow ladder lives in `windowAnalysis` and re-runs this processor
+ * with smaller windows.
  */
 import { chatCompletions } from '@/lib/utils/inference/chat-completions-provider';
 import { assistantAnswerText } from '@/lib/utils/inference/assistant-text';
 import { parseTitleText } from '@/lib/utils/inference/finalResponse';
+import { parseEntitiesResponse, WINDOW_ENTITIES_RESPONSE_FORMAT } from '@/lib/utils/entities';
 import { TITLE_SYSTEM_MESSAGE, buildWindowTitleUserMessage } from '@/lib/utils/inference/prompts';
 import { promptState } from '@/stores/promptStore.svelte';
+import { errorStore } from '@/stores/errorStore.svelte';
+import { isContextSizeError } from '@/runners/shared/contextSizeError';
 import {
 	ANALYSIS_COMPLETION_OPTIONS,
 	DEFAULT_DYNAMIC_MODEL,
 	DEFAULT_TITLE_COMPLETION_OPTIONS
 } from '@/lib/utils/inference/constants';
+import type { AnalysisEntity } from '@/types/articleAnalysis.types';
 import type {
 	CombineOptions,
 	WindowSummaryChunkData,
@@ -62,6 +67,47 @@ export const windowSummaryProcessor: WindowSummaryProcessorDef = {
 		};
 
 		/**
+		 * Extracts article-level named entities from the joined window summaries
+		 * through a JSON-schema-constrained call.
+		 *
+		 * A context overflow is rethrown so the runner's ladder can retry with
+		 * smaller windows; any other failure is reported and yields no entities.
+		 */
+		const extractEntities = async (
+			text: string,
+			signal?: AbortSignal
+		): Promise<AnalysisEntity[]> => {
+			try {
+				const response = await chatCompletions(
+					{
+						...completionOptions,
+						stream: false,
+						response_format: WINDOW_ENTITIES_RESPONSE_FORMAT,
+						messages: [
+							{ role: 'system', content: promptState.resolve('entitiesSystem') },
+							{
+								role: 'user',
+								content: `${promptState.resolve('entitiesUser')}\n\n${text}`
+							}
+						]
+					},
+					{ signal }
+				);
+				return parseEntitiesResponse(assistantAnswerText(response));
+			} catch (error) {
+				if (error instanceof DOMException && error.name === 'AbortError') throw error;
+				if (isContextSizeError(error)) throw error;
+				errorStore.report(error, {
+					feature: 'inference',
+					userMessage: 'Named-entity extraction failed — the analysis continues without entities',
+					context: { stage: 'windowSummary.entities' },
+					level: 'warn'
+				});
+				return [];
+			}
+		};
+
+		/**
 		 * Final block of the run: one call over the stitched window summaries.
 		 * Streams when a listener is attached.
 		 */
@@ -72,7 +118,7 @@ export const windowSummaryProcessor: WindowSummaryProcessorDef = {
 			const response = await chatCompletions(
 				{
 					...completionOptions,
-					stream: false,
+					stream: Boolean(options?.onToken),
 					messages: [
 						{ role: 'system', content: promptState.resolve('windowSystem') },
 						{
@@ -132,20 +178,15 @@ export const windowSummaryProcessor: WindowSummaryProcessorDef = {
 				options?: CombineOptions
 			): Promise<WindowSummaryFinal> => {
 				const combined = stitchSummaries(results);
-				if (!combined) return { summary: '' };
+				if (!combined) return { summary: '', entities: [] };
 
-				try {
-					const summary = await finalBlock(combined, options);
-					// An empty answer (censored model, thinking-only close) keeps
-					// the stitched window summaries instead of losing the run.
-					return { summary: summary || combined };
-				} catch (error) {
-					// An aborted run must propagate so the caller can stop cleanly;
-					// any other failure keeps the stitched summaries on screen.
-					if (error instanceof DOMException && error.name === 'AbortError') throw error;
-					console.warn('[windowSummary] final combine failed, keeping stitched summaries', error);
-					return { summary: combined };
+				const entities = await extractEntities(combined, options?.signal);
+				options?.onEntities?.(entities);
+				const summary = await finalBlock(combined, options);
+				if (!summary) {
+					throw new Error('windowSummary final merge returned an empty summary');
 				}
+				return { summary, entities };
 			}
 		};
 	}

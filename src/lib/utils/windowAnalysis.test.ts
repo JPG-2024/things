@@ -124,11 +124,19 @@ describe('analyzeWindows', () => {
 							title: 'Window title'
 						};
 					},
-					combineChunks: async (_results: unknown, options?: { onToken?: (t: string) => void }) => {
+					combineChunks: async (
+						_results: unknown,
+						options?: {
+							onToken?: (t: string) => void;
+							onEntities?: (entities: Array<{ name: string; type: string }>) => void;
+						}
+					) => {
 						mergeCalls++;
+						const entities = [{ name: 'Gaza', type: 'LOC' as const }];
+						options?.onEntities?.(entities);
 						options?.onToken?.('final ');
 						options?.onToken?.('summary');
-						return { summary: 'final summary' };
+						return { summary: 'final summary', entities };
 					}
 				};
 			}
@@ -144,6 +152,7 @@ describe('analyzeWindows', () => {
 		expect(windowCalls).toBeGreaterThan(0);
 		expect(mergeCalls).toBe(1);
 		expect(result.summary).toBe('final summary');
+		expect(result.entities).toEqual([{ name: 'Gaza', type: 'LOC' }]);
 		expect(result.windows.length).toBeGreaterThan(0);
 		expect(result.windows[0].data).toEqual({
 			summary: 'window summary',
@@ -155,16 +164,20 @@ describe('analyzeWindows', () => {
 		windowCalls = 0;
 		mergeCalls = 0;
 		const tokens: string[] = [];
+		const streamedEntities: unknown[] = [];
 		const { analyzeWindows } = await import('./windowAnalysis');
 		const result = await analyzeWindows('a'.repeat(200), {
 			divisor: 1,
-			onFinalToken: (token) => tokens.push(token)
+			onFinalToken: (token) => tokens.push(token),
+			onEntities: (entities) => streamedEntities.push(entities)
 		});
 
 		expect(windowCalls).toBe(1);
 		expect(mergeCalls).toBe(1);
 		expect(tokens).toEqual(['final ', 'summary']);
+		expect(streamedEntities).toEqual([[{ name: 'Gaza', type: 'LOC' }]]);
 		expect(result.summary).toBe('final summary');
+		expect(result.entities).toEqual([{ name: 'Gaza', type: 'LOC' }]);
 		expect(result.divisor).toBe(1);
 		expect(result.windows).toHaveLength(1);
 		expect(result.windows[0].data).toEqual({

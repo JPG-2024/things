@@ -22,6 +22,7 @@
 		deleteProfileById,
 		getCategories,
 		mapArticlesFromRecords,
+		searchArticlesByKeywords,
 		type WebStoreArticleRecord
 	} from '@/stores/webStore';
 	import ToggleIcon from '@/components/ToggleIcon.svelte';
@@ -193,6 +194,58 @@
 		const filter = viewState.unifiedFilter.trim();
 		if (!filter) return;
 		const timeout = setTimeout(() => void handleRawSearch(filter), 1000);
+		return () => clearTimeout(timeout);
+	});
+
+	const KEYWORD_SEARCH_DEBOUNCE_MS = 250;
+	const MIN_KEYWORD_SEARCH_CHARS = 2;
+	let keywordSearchGeneration = 0;
+
+	async function runKeywordSearch(
+		generation: number,
+		query: string,
+		profileIds: string[],
+		domainIds: string[],
+		categoryIds: string[],
+		favorite: boolean | undefined
+	) {
+		viewState.keywordSearchLoading = true;
+		try {
+			const articles = await searchArticlesByKeywords({
+				query,
+				profileIds,
+				domainIds,
+				categoryIds,
+				favorite
+			});
+			if (generation !== keywordSearchGeneration) return;
+			viewState.keywordSearchResults = articles;
+		} catch (error) {
+			console.warn('[keyword-search] error', error);
+			if (generation !== keywordSearchGeneration) return;
+			viewState.keywordSearchResults = [];
+		} finally {
+			if (generation === keywordSearchGeneration) viewState.keywordSearchLoading = false;
+		}
+	}
+
+	$effect(() => {
+		const query = viewState.unifiedFilterDraft.trim();
+		const profileIds = articleFilters.ids('profiles');
+		const domainIds = articleFilters.ids('domains');
+		const categoryIds = articleFilters.ids('categories');
+		const favorite = viewState.onlyFavorites ? true : undefined;
+
+		const generation = ++keywordSearchGeneration;
+		if (query.length < MIN_KEYWORD_SEARCH_CHARS) {
+			viewState.keywordSearchResults = null;
+			viewState.keywordSearchLoading = false;
+			return;
+		}
+
+		const timeout = setTimeout(() => {
+			void runKeywordSearch(generation, query, profileIds, domainIds, categoryIds, favorite);
+		}, KEYWORD_SEARCH_DEBOUNCE_MS);
 		return () => clearTimeout(timeout);
 	});
 

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { fly } from 'svelte/transition';
 	import MarkdownRenderer from '@/components/MarkdownRenderer.svelte';
+	import RevealText from '@/components/RevealText.svelte';
 	import Spacer from '@/components/Spacer.component.svelte';
 	import Tabs from '@/components/Tabs.svelte';
 	import ChaptersPanel from '@/components/ChaptersPanel.svelte';
@@ -35,6 +36,7 @@
 	const article = $derived(articleState.currentArticle);
 	const visibleWindows = $derived(windows ?? article.analysis?.windows ?? []);
 	const summary = $derived(article.analysis?.summary ?? '');
+	const entities = $derived(article.analysis?.entities ?? []);
 	const isRunning = $derived(article.status === 'running' && article.step === 'analysis');
 	const isChapterFinalStreaming = $derived(article.chapterFinalStreaming !== null);
 	const isStreamingFinal = $derived(
@@ -203,7 +205,7 @@
 			<div class="chunk-item" transition:fly={{ duration: 300, y: 100 }}>
 				<div class="chunk-heading">
 					{#if window.data.title}
-						<span class="chunk-title">{window.data.title}</span>
+						<RevealText text={window.data.title} reveal={isRunning} fontSize="0.8rem" dot />
 					{/if}
 					<span class="chunk-raw-trigger">
 						<Icon
@@ -267,10 +269,6 @@
 		{#if activeTab === 'chapters'}
 			<ChaptersPanel />
 		{:else if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
-			<!-- Owns the `@container` context of the grid: it reacts to the width
-			 of this column, not of the window (the filters panel makes those
-			 differ). Kept off `.analysis-shell` so the fixed backdrop of the
-			 raw-text modal is not trapped by the containment. -->
 			<div class="windows-container">
 				{@render WindowsContent()}
 			</div>
@@ -280,6 +278,19 @@
 			<Spacer title="Windows" bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
 				{@render WindowsContent()}
 			</Spacer>
+		</div>
+	{/if}
+
+	{#if entities.length > 0}
+		<div class="entities-section">
+			<ul class="entity-list">
+				{#each entities as entity (`${entity.type}:${entity.name}`)}
+					<li class="entity-chip" data-type={entity.type}>
+						<span class="entity-name">{entity.name}</span>
+						<span class="entity-type">{entity.type}</span>
+					</li>
+				{/each}
+			</ul>
 		</div>
 	{/if}
 
@@ -310,7 +321,7 @@
 	.analysis-shell {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: 3rem;
 	}
 
 	.analysis-tabs {
@@ -353,33 +364,62 @@
 
 	.windows-container {
 		width: 100%;
-		/* Anchors the `@container` rule below: the grid reacts to the width of
-		 * this column, not to the width of the window — the filters panel makes
-		 * those differ. */
-		container-type: inline-size;
 	}
 
 	.chunks-grid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 1rem;
-		align-items: start;
-	}
-
-	/* Narrow column: a single column instead of two ~290px cards. */
-	@container (max-width: 44rem) {
-		.chunks-grid {
-			grid-template-columns: minmax(0, 1fr);
-		}
+		display: flex;
+		flex-direction: column;
+		gap: 1.25rem;
 	}
 
 	.chunk-item {
-		padding-bottom: 0.75rem;
+		padding-bottom: 1rem;
+		border-bottom: 1px solid color-mix(in srgb, var(--bg-color) 12%, transparent);
 	}
 
 	.chunk-item:last-child {
 		padding-bottom: 0;
 		border-bottom: none;
+	}
+
+	.chunk-summary {
+		min-width: 0;
+	}
+
+	.entities-section {
+		width: 100%;
+	}
+
+	.entity-list {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		align-items: center;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.entity-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		border: 1px solid color-mix(in srgb, var(--bg-color) 35%, transparent);
+		border-radius: var(--radius-sm);
+		padding: 0.25rem 0.5rem;
+		font-family: var(--font-secondary);
+		font-size: 0.7rem;
+		line-height: 1.3;
+	}
+
+	.entity-name {
+		font-weight: 600;
+	}
+
+	.entity-type {
+		opacity: 0.55;
+		font-size: 0.6rem;
+		letter-spacing: 0.04em;
 	}
 
 	.chunk-pending {
@@ -418,15 +458,6 @@
 	.chunk-raw-trigger {
 		display: inline-flex;
 		align-items: center;
-	}
-
-	/* Wraps to as many lines as needed: truncating here would hide part of
-	 * the window title, and the grid lets the cards grow. */
-	.chunk-title {
-		width: 84%;
-		font-size: 0.8rem;
-		font-weight: bold;
-		color: var(--bg-color);
 	}
 
 	.final-section {
