@@ -408,6 +408,9 @@
 			if (articleFilters.filtersPanelVisible) {
 				articleFilters.clearAll();
 				articleFilters.filtersPanelVisible = false;
+				if (document.activeElement instanceof HTMLElement) {
+					document.activeElement.blur();
+				}
 				return;
 			}
 			// A selection owns Escape before the filters panel; opening the
