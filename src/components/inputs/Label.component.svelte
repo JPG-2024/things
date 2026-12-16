@@ -70,7 +70,6 @@
 		font-size: 0.8rem;
 		color: inherit;
 		border-radius: var(--radius-md);
-		backdrop-filter: blur(4px);
 		gap: 0.5rem;
 	}
 

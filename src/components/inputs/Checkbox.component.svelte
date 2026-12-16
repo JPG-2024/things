@@ -64,7 +64,6 @@
 		padding: 8px 12px;
 		border-radius: var(--radius-md);
 		background-color: rgba(255, 255, 255, 0.02);
-		backdrop-filter: blur(4px);
 		cursor: pointer;
 	}
 
