@@ -14,7 +14,7 @@ import { extractArticle } from '@/lib/utils/articleExtractor';
 import { downloadImageUrl, getMediaSrc } from '@/lib/utils/files';
 import { downloadFavicon } from '@/lib/urlRouter/faviconDownloader';
 import { getYouTubeThumbnailUrl } from '@/lib/utils/youtube';
-import { buildYouTubeProfileUrl, youTubeVideoId } from '@/lib/utils/youtube/helpers';
+import { buildYouTubeProfileUrl, isYouTubeUrl, youTubeVideoId } from '@/lib/utils/youtube/helpers';
 import { getProfile, saveProfile } from '@/stores/webStore';
 import { viewState } from '@/stores/viewStore.svelte';
 import type { ArticleSource } from '@/types/articleAnalysis.types';
@@ -394,6 +394,6 @@ export async function fetchRawSource(text: string): Promise<SourceResult> {
 /** Extracts the source of an url. */
 export function detectSource(url: string): ArticleSource {
 	if (isRawArticleUrl(url)) return 'raw';
-	if (/(youtube\.com\/watch\?v=|youtu\.be\/)/.test(url)) return 'youtube';
+	if (isYouTubeUrl(url)) return 'youtube';
 	return 'web';
 }

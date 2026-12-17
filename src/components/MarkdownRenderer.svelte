@@ -260,7 +260,7 @@
 		display: flex;
 		flex-direction: column;
 		width: 100%;
-		color: #fafafa;
+		color: #d2d2d2;
 		text-align: left;
 		word-wrap: break-word;
 		overflow-wrap: break-word;
@@ -336,7 +336,6 @@
 		margin-bottom: 2.5rem;
 		margin-top: 1rem;
 		border-radius: var(--radius-sm);
-
 		padding: 1rem;
 		overflow-x: auto;
 		/* border-style: dashed; */
@@ -353,13 +352,12 @@
 	.markdown-container :global(pre code) {
 		border-radius: 0;
 		background-color: transparent;
-
 		padding: 0;
 		margin: 2rem 0;
 		white-space: pre-wrap;
 		word-wrap: break-word;
 		overflow-wrap: break-word;
-		font-size: 1.2em;
+		font-size: 1.2rem;
 	}
 
 	/* The inline-code rule above paints every code element with the primary
@@ -367,7 +365,7 @@
 	.markdown-container :global(pre code.hljs) {
 		color: var(--gray-200);
 		font-weight: bold;
-		font-size: 0.8rem;
+		font-size: 1rem;
 	}
 
 	/* Token palette for highlight.js. Tokens are injected via {@html}, so the

@@ -5,7 +5,7 @@
 	import { createBackHotkey, navigateBack } from '@/stores/navigationHistory.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import { playerStore } from '@/stores/playerStore.svelte';
-	import { youTubeVideoId } from '@/lib/utils/youtube/helpers';
+	import { isYouTubeUrl } from '@/lib/utils/youtube/helpers';
 	import Icon from './Icon.svelte';
 	import type { Snippet } from 'svelte';
 
@@ -20,11 +20,11 @@
 	createBackHotkey();
 
 	const articleUrl = $derived(articleState.currentArticle.url);
-	const hasVideo = $derived(youTubeVideoId(articleUrl) !== null);
+	const hasVideo = $derived(isYouTubeUrl(articleUrl));
 
 	function playArticleVideo(): void {
 		const url = articleUrl;
-		if (!url || !youTubeVideoId(url)) return;
+		if (!url || !isYouTubeUrl(url)) return;
 		if (playerStore.active?.url === url) {
 			if (playerStore.minimized) playerStore.restore();
 			return;

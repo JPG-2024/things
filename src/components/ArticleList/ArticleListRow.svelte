@@ -81,7 +81,7 @@
 
 	.article-list__cell.active {
 		background: var(--article-selected-gradient);
-		transform: skew(0deg, 2deg);
+		/* transform: skew(1.01deg, 1.02deg); */
 		color: white;
 	}
 

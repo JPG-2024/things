@@ -403,12 +403,6 @@ class ViewState {
 		this.markdownFontSize = Math.round(clamped * 100) / 100;
 	}
 
-	isYouTube = $derived(
-		this.url && /^https?:\/\//.test(this.url)
-			? new URL(this.url).hostname.includes('youtube.com')
-			: false
-	);
-
 	ytVideoId = $derived(this.url ? new URL(this.url).searchParams.get('v') : null);
 
 	ytThumbnailUrl = $derived(this.ytVideoId ? getYouTubeThumbnailUrl(this.ytVideoId) : '');

@@ -13,6 +13,7 @@
 	import { articleManager } from '@/runners/articleManager.svelte';
 	import { readRawWindow } from '@/lib/utils/rawContent';
 	import { detectSource } from '@/runners/articleSources';
+	import { isYouTubeUrl } from '@/lib/utils/youtube/helpers';
 	import {
 		clampWindowLevel,
 		WINDOW_DIVISOR_LADDER,
@@ -44,7 +45,8 @@
 				: summary
 	);
 
-	const isYoutube = $derived(article.url ? detectSource(article.url) === 'youtube' : false);
+	const isYoutube = $derived(isYouTubeUrl(article.url));
+	const hasChapters = $derived(article.chapters.length > 0);
 	const chapterRun = $derived(article.chapterRun);
 
 	/**
@@ -195,6 +197,14 @@
 	}
 </script>
 
+{#snippet WindowsTitle()}
+	<Icon name="Layers" size={25} aria-label="Windows" tooltipProps={{ content: 'Windows' }} />
+{/snippet}
+
+{#snippet ChaptersTitle()}
+	<Icon name="ListVideo" size={25} aria-label="Chapters" tooltipProps={{ content: 'Chapters' }} />
+{/snippet}
+
 {#snippet CollapsedWindows()}
 	<ol class="chunk-title-list">
 		{#each visibleWindows as window (window.index)}
@@ -212,7 +222,7 @@
 			<div class="chunk-item" transition:fly={{ duration: 300, y: 100 }}>
 				<div class="chunk-heading">
 					{#if window.data.title}
-						<RevealText text={window.data.title} reveal={isRunning} fontSize="0.8rem" dot />
+						<RevealText text={window.data.title} reveal={isRunning} fontSize="0.9rem" dot />
 					{/if}
 					<span class="chunk-raw-trigger">
 						<Icon
@@ -282,15 +292,15 @@
 		</div>
 	{/if}
 
-	{#if isYoutube}
-		<Spacer title="Chapters" bind:opened={chaptersOpen}>
+	{#if isYoutube && hasChapters}
+		<Spacer titleSlot={ChaptersTitle} bind:opened={chaptersOpen}>
 			<ChaptersPanel />
 		</Spacer>
 	{/if}
 
 	{#if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
 		<div class="windows-container">
-			<Spacer title="Windows" bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
+			<Spacer titleSlot={WindowsTitle} bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
 				{@render WindowsContent()}
 			</Spacer>
 		</div>
@@ -323,7 +333,6 @@
 	.analysis-shell {
 		display: flex;
 		flex-direction: column;
-		gap: 2rem;
 		padding: 2rem 0;
 	}
 
@@ -351,21 +360,9 @@
 		margin-left: auto;
 	}
 
-	.progress-row {
-		display: flex;
-		align-items: baseline;
-		gap: 0.5rem;
-		font-size: 0.82rem;
-		opacity: 0.7;
-		font-variant-numeric: tabular-nums;
-	}
-
-	.progress-count {
-		font-weight: bold;
-	}
-
 	.windows-container {
 		width: 100%;
+		padding: 1rem 0;
 	}
 
 	.chunks-grid {
@@ -398,7 +395,7 @@
 		gap: 0.5rem;
 		align-items: center;
 		margin: 0;
-		padding: 0;
+		padding: 2rem 0;
 		list-style: none;
 	}
 
@@ -436,7 +433,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-		font-size: 0.8rem;
+		font-size: 1rem;
 	}
 
 	.chunk-title-list li {

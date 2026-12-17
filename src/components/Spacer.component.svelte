@@ -66,7 +66,7 @@
 			<span class="collapse-icon">
 				<Icon
 					name="ChevronRight"
-					size={14}
+					size={20}
 					class="chevron"
 					style={open
 						? 'transform: rotate(90deg); transition: transform 0.2s'

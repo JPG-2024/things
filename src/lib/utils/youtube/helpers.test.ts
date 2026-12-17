@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
 	formatYouTubeTimestamp,
 	isYouTubeEndedEvent,
+	isYouTubeUrl,
 	pickRandomVideoCandidate,
 	youTubeVideoId
 } from './helpers';
@@ -17,8 +18,28 @@ describe('youTubeVideoId', () => {
 
 	test('returns null for non-YouTube or unparseable urls', () => {
 		expect(youTubeVideoId('https://example.com/post')).toBeNull();
+		expect(youTubeVideoId('https://notyoutube.com/watch?v=abc123')).toBeNull();
 		expect(youTubeVideoId('raw-article')).toBeNull();
 		expect(youTubeVideoId('not a url')).toBeNull();
+	});
+});
+
+describe('isYouTubeUrl', () => {
+	test('accepts every supported YouTube URL shape', () => {
+		expect(isYouTubeUrl('https://www.youtube.com/watch?v=abc123')).toBe(true);
+		expect(isYouTubeUrl('https://youtu.be/abc123')).toBe(true);
+		expect(isYouTubeUrl('https://www.youtube.com/shorts/abc123')).toBe(true);
+		expect(isYouTubeUrl('https://www.youtube.com/live/abc123')).toBe(true);
+		expect(isYouTubeUrl('https://www.youtube.com/embed/abc123')).toBe(true);
+	});
+
+	test('rejects non-YouTube, empty, and unparseable urls', () => {
+		expect(isYouTubeUrl('https://example.com/post')).toBe(false);
+		expect(isYouTubeUrl('https://notyoutube.com/watch?v=abc123')).toBe(false);
+		expect(isYouTubeUrl('raw-article')).toBe(false);
+		expect(isYouTubeUrl('')).toBe(false);
+		expect(isYouTubeUrl(null)).toBe(false);
+		expect(isYouTubeUrl(undefined)).toBe(false);
 	});
 });
 

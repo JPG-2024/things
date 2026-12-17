@@ -522,7 +522,7 @@
 		flex-direction: column;
 		align-items: center;
 		gap: 1rem;
-		padding: 1rem 0.3rem;
+		padding: 1rem;
 		border-radius: var(--radius-lg);
 		width: max-content;
 		background: var(--article-toolbar-gradient);

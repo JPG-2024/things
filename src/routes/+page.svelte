@@ -593,11 +593,11 @@
 		flex: 1 1 0%;
 		min-height: 0;
 		overflow: hidden;
-		background: linear-gradient(
-			150deg,
-			#000 50%,
-			color-mix(in srgb, var(--primary-color) 18%, black)
-		);
+		/* 		background-image: linear-gradient(
+			-30deg,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--primary-color) 9%, black)
+		); */
 		background-blend-mode: overlay;
 	}
 

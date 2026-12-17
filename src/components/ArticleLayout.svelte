@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { articleState } from '@/stores/articleStore.svelte';
 	import type { ArticleRecord } from '@/stores/webStore';
@@ -11,12 +11,15 @@
 	import AnalysisPanel from '@/components/AnalysisPanel.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import MarkdownModal from './MarkdownModal.svelte';
+	import MarkdownRenderer from './MarkdownRenderer.svelte';
 	import { readRawContent } from '@/lib/utils/rawContent';
+	import { isYouTubeUrl } from '@/lib/utils/youtube/helpers';
 	import { openProfile } from '@/lib/utils/url';
 	import { downloadFavicon, faviconSrcForDomain } from '@/lib/urlRouter/faviconDownloader';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 
 	const article = $derived(articleState.currentArticle);
+	const isYouTube = $derived(isYouTubeUrl(article.url));
 
 	/**
 	 * Domain thumb for the top title row. Moved out of the removed Topbar: the
@@ -87,8 +90,8 @@
 	 */
 	const hasMedia = $derived(mediaIntroReady && Boolean(thumbnailSrc));
 
-	// Raw content is read lazily: the body only lives in memory while the
-	// full-content modal is open, and the reference is dropped on close.
+	// The body is loaded with the article for the inline content section, except
+	// for YouTube articles which only read it on demand from the full-content modal.
 	let rawContent = $state<string | null>(null);
 	let contentLoading = $state(false);
 	let showFullContentModal = $state(false);
@@ -125,7 +128,9 @@
 
 	function closeFullContent(): void {
 		showFullContentModal = false;
-		// The body can be megabytes: release it as soon as the modal closes.
+	}
+
+	function resetContent(): void {
 		contentRequestId += 1;
 		rawContent = null;
 		contentUrl = null;
@@ -134,10 +139,16 @@
 
 	// The route reuses this component between articles, so an open modal (or
 	// an in-flight read) must never follow the article into the next page.
+	// The inline content section loads the body as soon as the article opens.
 	$effect(() => {
 		const url = article.url;
-		if (contentUrl === null || contentUrl === url) return;
-		closeFullContent();
+		untrack(() => {
+			if (contentUrl !== null && contentUrl !== url) {
+				closeFullContent();
+				resetContent();
+			}
+			if (url && !isYouTube) void loadContent();
+		});
 	});
 
 	createHotkey('F', openFullContent, () => ({
@@ -226,6 +237,18 @@
 	<div class="article-analysis">
 		<AnalysisPanel />
 	</div>
+
+	{#if !isYouTube}
+		<div class="article-content">
+			{#if rawContent}
+				<MarkdownRenderer content={rawContent} translatable />
+			{:else if contentLoading}
+				<p class="article-content-empty">Loading content...</p>
+			{:else}
+				<p class="article-content-empty">No content available for this article.</p>
+			{/if}
+		</div>
+	{/if}
 </div>
 
 <MarkdownModal
@@ -248,9 +271,9 @@
 		row-gap: 1rem;
 		align-items: start;
 		background-image: linear-gradient(
-			10deg,
+			-30deg,
 			rgba(0, 0, 0) 50%,
-			color-mix(in srgb, var(--primary-color) 12%, black)
+			color-mix(in srgb, var(--primary-color) 9%, black)
 		);
 	}
 
@@ -277,6 +300,12 @@
 	.article-analysis,
 	.article-content {
 		grid-column: 1 / -1;
+	}
+
+	.article-content {
+		padding: 2rem;
+		background-color: rgb(19, 19, 19);
+		border-radius: var(--radius-lg);
 	}
 
 	/* Full-width title header spanning both columns, above media + meta:
@@ -391,6 +420,11 @@
 	.article-content {
 		width: 100%;
 		padding-top: 1rem;
+	}
+
+	.article-content-empty {
+		color: var(--text-color-muted, #999);
+		font-style: italic;
 	}
 
 	@media (max-width: 760px) {

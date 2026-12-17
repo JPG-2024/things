@@ -56,6 +56,14 @@ export function normalizeYouTubeUrl(url: string): string {
 export function youTubeVideoId(url: string): string | null {
 	try {
 		const parsed = new URL(url);
+		const host = parsed.hostname;
+		const isYouTubeHost =
+			host === 'youtube.com' ||
+			host.endsWith('.youtube.com') ||
+			host === 'youtu.be' ||
+			host.endsWith('.youtu.be');
+		if (!isYouTubeHost) return null;
+
 		const fromQuery = parsed.searchParams.get('v');
 		if (fromQuery) return fromQuery;
 
@@ -68,6 +76,10 @@ export function youTubeVideoId(url: string): string | null {
 		return null;
 	}
 	return null;
+}
+
+export function isYouTubeUrl(url: string | null | undefined): boolean {
+	return typeof url === 'string' && youTubeVideoId(url) !== null;
 }
 
 /**
