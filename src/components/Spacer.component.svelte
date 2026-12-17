@@ -15,6 +15,8 @@
 		showOnlyContent?: boolean;
 		/** Rendered in place of `children` while the accordion is closed. */
 		collapsedSlot?: Snippet;
+		/** Rendered on the right side of the accordion header. */
+		actionsSlot?: Snippet;
 		children?: Snippet;
 	};
 
@@ -28,6 +30,7 @@
 		forcedClosed = false,
 		showOnlyContent = false,
 		collapsedSlot,
+		actionsSlot,
 		children
 	}: Props = $props();
 
@@ -62,22 +65,29 @@
 	</div>
 {:else if titleSlot}
 	<div class="spacer-accordion">
-		<button class="spacer-header" onclick={toggle}>
-			<span class="collapse-icon">
-				<Icon
-					name="ChevronRight"
-					size={20}
-					class="chevron"
-					style={open
-						? 'transform: rotate(90deg); transition: transform 0.2s'
-						: 'transition: transform 0.2s'}
-				/>
-			</span>
-			{#if icon}
-				<Icon name={icon} size={16} />
+		<div class="spacer-header-row">
+			<button class="spacer-header" onclick={toggle}>
+				<span class="collapse-icon">
+					<Icon
+						name="ChevronRight"
+						size={20}
+						class="chevron"
+						style={open
+							? 'transform: rotate(90deg); transition: transform 0.2s'
+							: 'transition: transform 0.2s'}
+					/>
+				</span>
+				{#if icon}
+					<Icon name={icon} size={16} />
+				{/if}
+				{@render titleSlot()}
+			</button>
+			{#if actionsSlot}
+				<div class="spacer-header-actions">
+					{@render actionsSlot()}
+				</div>
 			{/if}
-			{@render titleSlot()}
-		</button>
+		</div>
 		{#if effectiveOpen}
 			<div class="spacer-content" transition:slide={{ axis: 'y', duration: 100 }}>
 				{@render children?.()}
@@ -139,6 +149,21 @@
 		display: flex;
 		flex-direction: column;
 		width: 100%;
+	}
+
+	.spacer-header-row {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 1rem;
+		width: 100%;
+	}
+
+	.spacer-header-actions {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		padding-inline: 1rem;
 	}
 
 	.spacer-header-centered {

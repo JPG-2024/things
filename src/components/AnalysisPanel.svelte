@@ -6,7 +6,6 @@
 	import ChaptersPanel from '@/components/ChaptersPanel.svelte';
 	import MarkdownModal from '@/components/MarkdownModal.svelte';
 	import Icon from '@/components/Icon.svelte';
-	import PromptSettingsModal from '@/components/modals/PromptSettingsModal.svelte';
 	import RangeSelector from '@/components/inputs/RangeSelector.svelte';
 	import { articleState } from '@/stores/articleStore.svelte';
 	import { viewState } from '@/stores/viewStore.svelte';
@@ -163,7 +162,6 @@
 	let rawModalIndex = $state<number | null>(null);
 	let rawModalText = $state('');
 	let rawModalLoading = $state(false);
-	let promptsOpen = $state(false);
 
 	async function openRawText(index: number) {
 		rawModalIndex = index;
@@ -199,6 +197,23 @@
 
 {#snippet WindowsTitle()}
 	<Icon name="Layers" size={25} aria-label="Windows" tooltipProps={{ content: 'Windows' }} />
+{/snippet}
+
+{#snippet WindowsActions()}
+	{#if showLevelControl}
+		<div class="level-slider">
+			<RangeSelector
+				id="window-level"
+				min={0}
+				max={WINDOW_DIVISOR_LADDER.length - 1}
+				step={1}
+				bind:value={sliderIndex}
+				disabled={isRunning}
+				onCommit={(i) => void applyLevel(String(WINDOW_DIVISOR_LADDER[i]))}
+			/>
+		</div>
+		<span class="level-label">{previewDivisor}</span>
+	{/if}
 {/snippet}
 
 {#snippet ChaptersTitle()}
@@ -243,35 +258,6 @@
 {/snippet}
 
 <div class="analysis-shell">
-	<!-- Always rendered, so the prompts are configurable even before the
-		 first run. -->
-	<div class="analysis-controls">
-		{#if showLevelControl}
-			<span class="level-label">window</span>
-			<div class="level-slider">
-				<RangeSelector
-					id="window-level"
-					min={0}
-					max={WINDOW_DIVISOR_LADDER.length - 1}
-					step={1}
-					bind:value={sliderIndex}
-					disabled={isRunning}
-					onCommit={(i) => void applyLevel(String(WINDOW_DIVISOR_LADDER[i]))}
-				/>
-			</div>
-			<span class="level-label">{previewDivisor}</span>
-		{/if}
-		<span class="prompts-trigger">
-			<Icon
-				name="Text"
-				size={16}
-				ariaLabel="Edit prompts"
-				tooltipProps={{ content: 'edit prompts' }}
-				onClick={() => (promptsOpen = true)}
-			/>
-		</span>
-	</div>
-
 	<!-- 		{#if isRunning && progress && progress.total > 0}
 		<div class="progress-row">
 			<span class="progress-label">analysing windows</span>
@@ -300,7 +286,12 @@
 
 	{#if visibleWindows.length > 0 || (isRunning && !isStreamingFinal)}
 		<div class="windows-container">
-			<Spacer titleSlot={WindowsTitle} bind:opened={windowsOpen} collapsedSlot={CollapsedWindows}>
+			<Spacer
+				titleSlot={WindowsTitle}
+				actionsSlot={WindowsActions}
+				bind:opened={windowsOpen}
+				collapsedSlot={CollapsedWindows}
+			>
 				{@render WindowsContent()}
 			</Spacer>
 		</div>
@@ -325,8 +316,6 @@
 		rawToggle={false}
 		compact
 	/>
-
-	<PromptSettingsModal show={promptsOpen} onClose={() => (promptsOpen = false)} />
 </div>
 
 <style>
@@ -336,28 +325,9 @@
 		padding: 2rem 0;
 	}
 
-	.analysis-controls {
-		display: flex;
-		align-items: center;
-		gap: 1rem;
-	}
-
 	.level-slider {
-		flex: 1;
+		width: 12rem;
 		max-width: 16rem;
-	}
-
-	.level-label {
-		font-size: 0.82rem;
-		opacity: 0.7;
-		color: var(--bg-color);
-	}
-
-	/* Panel-level action: pinned to the right edge of the controls row. */
-	.prompts-trigger {
-		display: inline-flex;
-		align-items: center;
-		margin-left: auto;
 	}
 
 	.windows-container {

@@ -2,6 +2,7 @@
 	import Icon from '@/components/Icon.svelte';
 	import Spacer from '@/components/Spacer.component.svelte';
 	import DatabaseManager from '@/components/DatabaseManager.svelte';
+	import PromptSettingsModal from '@/components/modals/PromptSettingsModal.svelte';
 	import GlobalShortcutSettings from '@/components/GlobalShortcutSettings.svelte';
 	import Button from '@/components/inputs/Button.component.svelte';
 	import Tabs from '@/components/Tabs.svelte';
@@ -59,6 +60,7 @@
 	import { LOG_LEVEL_NAMES, LOG_MODULES, type LogLevelName } from '@/lib/utils/appLog';
 
 	let rebuildingCategories = $state(false);
+	let promptsOpen = $state(false);
 	let ttsApiKey = $state('');
 	let ttsAuthStatus = $state<{ valid: boolean; error?: string } | null>(null);
 	let validatingTTSKey = $state(false);
@@ -558,6 +560,7 @@
 				value={String(viewState.windowLevel)}
 				onChange={(v) => (viewState.windowLevel = Number(v))}
 			/>
+			<Button onClick={() => (promptsOpen = true)} icon="Text">Edit prompts</Button>
 			<TextField
 				label="Exclude auto analysis"
 				placeholder="e.g. 1, 2, 34"
@@ -867,6 +870,8 @@
 			<p class="helper-text">API key for the TTS service. Stored in the local settings file.</p>
 		</div>
 	</Spacer>
+
+	<PromptSettingsModal show={promptsOpen} onClose={() => (promptsOpen = false)} />
 </div>
 
 <style>
