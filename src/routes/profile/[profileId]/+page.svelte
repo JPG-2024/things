@@ -296,9 +296,9 @@
 		padding-right: 2rem;
 		padding-bottom: 7rem;
 		background-image: linear-gradient(
-			10deg,
+			-30deg,
 			rgba(0, 0, 0) 50%,
-			color-mix(in srgb, var(--primary-color) 12%, black)
+			color-mix(in srgb, var(--primary-color) 9%, black)
 		);
 	}
 
