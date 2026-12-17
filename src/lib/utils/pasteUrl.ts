@@ -14,29 +14,12 @@ import { urlRouter } from '@/lib/urlRouter/urlRouter';
 import { extractUrlList, navigate } from '@/lib/utils/url';
 import { findMusicCategoryId } from '@/lib/utils/categoryIds';
 import { playCoinSound, playCoinLostSound } from '@/lib/utils/coinSound';
+import { extractValidUrl } from '@/lib/utils/validUrl';
 import { RAW_PROCESS_LIMIT } from '@/constants';
 
-const HTTP_URL_REGEX = /^https?:\/\/\S+$/i;
+export { extractValidUrl };
+
 const CATEGORY_ROUTE_REGEX = /^\/category\/[^/]+$/;
-
-export function extractValidUrl(value: string): string | null {
-	const trimmedValue = value.trim();
-
-	if (!trimmedValue || !HTTP_URL_REGEX.test(trimmedValue)) {
-		return null;
-	}
-
-	try {
-		const parsedUrl = new URL(trimmedValue);
-		if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-			return null;
-		}
-
-		return parsedUrl.toString();
-	} catch {
-		return null;
-	}
-}
 
 type HandlePasteUrlOptions = {
 	replaceState?: boolean;

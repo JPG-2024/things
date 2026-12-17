@@ -28,7 +28,7 @@ agente activo = chatAgents.find(id === chatActiveAgentId)
 
 **El agente define el modo.** No hay interruptor de agent loop: un agente con
 tools corre `runAgentLoop` y uno sin tools responde en un solo pase. "Chat" es
-un agente sin tools; "Research" es el agente con las cuatro tools.
+un agente sin tools; "Research" es el agente con las cinco tools.
 
 El agente activo es una preferencia global (no por slot de chat): el selector
 vive en el `ChatInputBar` y el editor en Conversation settings. No hay agentes
@@ -73,7 +73,8 @@ Decisiones de diseño:
 		"search_raw_content",
 		"read_raw_content",
 		"extract_web_links",
-		"read_web_page"
+		"read_web_page",
+		"download_tracks"
 	],
 	"toolChoice": "auto",
 	"maxIterations": 8,

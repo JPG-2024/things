@@ -57,6 +57,11 @@ function fakeDeps(
 		readArticle: async () => ({ title: 'Fake title' }),
 		extractLinks: async () => [],
 		extractArticle: async () => ({ title: null, content: '', image: null }),
+		queueTrackDownloads: async (urls) => ({
+			added: urls,
+			skipped: [],
+			pendingCount: urls.length
+		}),
 		...overrides
 	};
 }
@@ -89,7 +94,8 @@ describe('createAgentTools', () => {
 			readRawContent: async () => null,
 			readArticle: async () => null,
 			extractLinks: async () => [],
-			extractArticle: async () => ({ title: null, content: '', image: null })
+			extractArticle: async () => ({ title: null, content: '', image: null }),
+			queueTrackDownloads: async () => ({ added: [], skipped: [], pendingCount: 0 })
 		});
 
 		const result = await tools.search_raw_content.execute({ patterns: 'nvidia' });
@@ -143,9 +149,7 @@ describe('createAgentTools', () => {
 
 		const result = await tools.search_raw_content.execute({ patterns: ['alpha', 'beta'] });
 
-		expect(result.text).toContain(
-			'15 of 20 matches (cap applied). Articles with a match: 20.'
-		);
+		expect(result.text).toContain('15 of 20 matches (cap applied). Articles with a match: 20.');
 		expect(result.text.match(/^- https:\/\//gm)?.length).toBe(15);
 	});
 
@@ -261,7 +265,8 @@ describe('createAgentTools', () => {
 			readRawContent: async () => null,
 			readArticle: async () => null,
 			extractLinks: async () => [],
-			extractArticle: async () => ({ title: null, content: '', image: null })
+			extractArticle: async () => ({ title: null, content: '', image: null }),
+			queueTrackDownloads: async () => ({ added: [], skipped: [], pendingCount: 0 })
 		});
 
 		const result = await tools.search_raw_content.execute({
@@ -309,7 +314,8 @@ describe('createAgentTools', () => {
 			readRawContent: async () => null,
 			readArticle: async () => null,
 			extractLinks: async () => [],
-			extractArticle: async () => ({ title: null, content: '', image: null })
+			extractArticle: async () => ({ title: null, content: '', image: null }),
+			queueTrackDownloads: async () => ({ added: [], skipped: [], pendingCount: 0 })
 		});
 
 		expect(tools.search_raw_content.execute({ patterns: ['needle'] })).rejects.toThrow(
@@ -483,5 +489,108 @@ describe('read_web_page', () => {
 		expect((await tools.read_web_page.execute({ url: 'https://example.com' })).text).toContain(
 			'Could not read'
 		);
+	});
+});
+
+describe('download_tracks', () => {
+	test('queues valid track URLs and does not start downloading', async () => {
+		const calls: string[][] = [];
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				queueTrackDownloads: async (urls) => {
+					calls.push(urls);
+					return {
+						added: urls,
+						skipped: [],
+						pendingCount: urls.length
+					};
+				}
+			})
+		);
+
+		const result = await tools.download_tracks.execute({
+			urls: [' https://www.youtube.com/watch?v=abc ', 'https://youtu.be/def']
+		});
+
+		expect(calls).toEqual([['https://www.youtube.com/watch?v=abc', 'https://youtu.be/def']]);
+		expect(result.text).toContain('2 tracks queued (2 pending in queue).');
+		expect(result.text).toContain('Downloads were queued but not started.');
+		expect(result.text).toContain('Download All');
+	});
+
+	test('reports invalid URLs, skipped duplicates and ignored entries', async () => {
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				queueTrackDownloads: async () => ({
+					added: ['https://example.com/a'],
+					skipped: ['https://example.com/b'],
+					pendingCount: 2
+				})
+			})
+		);
+
+		const result = await tools.download_tracks.execute({
+			urls: ['https://example.com/a', 'not-a-url', 42, '']
+		});
+
+		expect(result.text).toContain('1 track queued (2 pending in queue).');
+		expect(result.text).toContain('Already in queue:\n- https://example.com/b');
+		expect(result.text).toContain('Invalid URLs ignored: not-a-url');
+		expect(result.text).toContain('non-string URL ignored');
+	});
+
+	test('malformed arguments are logical results with the schema hint', async () => {
+		let queued = false;
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				queueTrackDownloads: async () => {
+					queued = true;
+					return { added: [], skipped: [], pendingCount: 0 };
+				}
+			})
+		);
+
+		const nonArray = await tools.download_tracks.execute({ urls: 'https://example.com' });
+		expect(nonArray.text).toContain('urls must be an array of strings');
+		expect(nonArray.text).toContain('{"urls":');
+
+		const invalid = await tools.download_tracks.execute({ urls: ['ftp://example.com/a'] });
+		expect(invalid.text).toContain('No valid track URLs.');
+		expect(invalid.text).toContain('Invalid URLs ignored: ftp://example.com/a');
+		expect(queued).toBe(false);
+	});
+
+	test('caps the batch at 25 URLs', async () => {
+		const calls: string[][] = [];
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				queueTrackDownloads: async (urls) => {
+					calls.push(urls);
+					return { added: urls, skipped: [], pendingCount: urls.length };
+				}
+			})
+		);
+
+		const urls = Array.from({ length: 30 }, (_, i) => `https://example.com/${i}`);
+		const result = await tools.download_tracks.execute({ urls });
+
+		expect(calls[0]).toHaveLength(25);
+		expect(result.text).toContain('only the first 25 URLs were used');
+	});
+
+	test('a queue failure is a logical result, not a throw', async () => {
+		const tools = createAgentTools(
+			fakeDeps({}, null, [], {
+				queueTrackDownloads: async () => {
+					throw new Error('queue unavailable');
+				}
+			})
+		);
+
+		const result = await tools.download_tracks.execute({ urls: ['https://example.com/a'] });
+
+		expect(result.ok).toBe(true);
+		expect(result.text).toContain('Could not queue downloads');
+		expect(result.text).toContain('queue unavailable');
 	});
 });

@@ -75,7 +75,7 @@ The app runs **one linear pipeline per article**:
 ## Chat Agents
 
 - `src/runners/agent/definitions.ts` owns the `ChatAgentDefinition` shape, the
-  seeded agents (`chat` without tools, `research` with the four `AGENT_TOOLS`)
+  seeded agents (`chat` without tools, `research` with the five `AGENT_TOOLS`)
   and the load-time normalizer. It imports `viewStore` **type-only**; the store
   owns the list at runtime.
 - The **active agent decides the mode**: `chatAgents` + `chatActiveAgentId` live

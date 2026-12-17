@@ -13,6 +13,7 @@ import type {
 import type { RawContentMatch } from '@/lib/utils/rawContent';
 import { extractArticle, extractLinks } from '@/lib/utils/articleExtractor';
 import { readRawContent, searchRawContent } from '@/lib/utils/rawContent';
+import { extractValidUrl } from '@/lib/utils/validUrl';
 
 /** A result tied to a concrete article by the tool, never inferred by the model. */
 export interface AgentSource {
@@ -62,16 +63,24 @@ export interface AgentTool {
 	execute(args: JsonObject, context?: AgentToolContext): Promise<ToolResult>;
 }
 
+export interface QueueTrackDownloadsResult {
+	added: string[];
+	skipped: string[];
+	pendingCount: number;
+}
+
 export interface AgentToolDeps {
 	searchRawContent(pattern: string, contextChars: number): Promise<RawContentMatch[]>;
 	readRawContent(url: string): Promise<string | null>;
 	readArticle(url: string): Promise<{ title: string | null; profileId?: string | null } | null>;
 	extractLinks(url: string, options?: ExtractLinksOptions): Promise<ExtractedLink[]>;
 	extractArticle(url: string): Promise<ExtractedArticle>;
+	queueTrackDownloads(urls: string[]): Promise<QueueTrackDownloadsResult>;
 }
 
 const MIN_PATTERN_LENGTH = 3;
 const SEARCH_MAX_PATTERNS = 3;
+const DOWNLOAD_MAX_URLS = 25;
 
 function countChars(text: string): number {
 	return Array.from(text).length;
@@ -129,9 +138,44 @@ function normalizePatterns(value: unknown): { patterns: string[]; notes: string[
 	return { patterns, notes };
 }
 
+function normalizeTrackUrls(value: unknown): {
+	urls: string[];
+	invalid: string[];
+	notes: string[];
+} {
+	if (!Array.isArray(value)) {
+		return { urls: [], invalid: [], notes: ['urls must be an array of strings'] };
+	}
+
+	const urls: string[] = [];
+	const invalid: string[] = [];
+	const notes: string[] = [];
+	for (const item of value) {
+		if (typeof item !== 'string') {
+			notes.push('non-string URL ignored');
+			continue;
+		}
+		const trimmed = item.trim();
+		if (!trimmed) continue;
+		const valid = extractValidUrl(trimmed);
+		if (!valid) {
+			invalid.push(trimmed);
+			continue;
+		}
+		urls.push(valid);
+	}
+	if (urls.length > DOWNLOAD_MAX_URLS) {
+		notes.push(`only the first ${DOWNLOAD_MAX_URLS} URLs were used`);
+		urls.length = DOWNLOAD_MAX_URLS;
+	}
+	return { urls, invalid, notes };
+}
+
 const SEARCH_SCHEMA_HINT =
 	'Send {"patterns": ["3+ character term", ...], "require": "any" | "all"} ' +
 	'with 1 to 3 patterns; "all" requires the article to contain all of them.';
+
+const DOWNLOAD_SCHEMA_HINT = `Send {"urls": ["https://…", ...]} with 1 to ${DOWNLOAD_MAX_URLS} http(s) track URLs.`;
 
 const searchToolSchema: LlamaTool = {
 	type: 'function',
@@ -257,6 +301,33 @@ const readWebSchema: LlamaTool = {
 	}
 };
 
+const downloadTracksSchema: LlamaTool = {
+	type: 'function',
+	function: {
+		name: 'download_tracks',
+		description:
+			"download_tracks(urls) adds track URLs to the user's Downloads queue. It does NOT " +
+			'start downloading: tracks stay pending until the user presses "Download All" in ' +
+			'the Downloads panel. Use it only when the user explicitly asks to download one or ' +
+			'more tracks or audio URLs. Pass direct http(s) URLs (for example YouTube video ' +
+			'links). Duplicates already in the queue are skipped. The current download folder ' +
+			'and playlist/URL-param settings apply.',
+		parameters: {
+			type: 'object',
+			properties: {
+				urls: {
+					type: 'array',
+					items: { type: 'string', format: 'uri' },
+					minItems: 1,
+					maxItems: DOWNLOAD_MAX_URLS,
+					description: 'http(s) URLs of the tracks to queue for download.'
+				}
+			},
+			required: ['urls']
+		}
+	}
+};
+
 function errorText(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
@@ -327,8 +398,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 						? snippets.map((snippet, i) => `  "${patterns[i]}": ${snippet}`).join('\n')
 						: `  ${formatSnippet(match, knobs.snippetCapChars)}`;
 				return (
-					`- ${match.url || '(unknown url)'} — ${match.article?.title || '(untitled)'}\n` +
-					detail
+					`- ${match.url || '(unknown url)'} — ${match.article?.title || '(untitled)'}\n` + detail
 				);
 			});
 
@@ -498,11 +568,56 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 		}
 	};
 
+	const downloadTracks: AgentTool = {
+		schema: downloadTracksSchema,
+		summary: 'Queues track URLs in the Downloads queue (does not start downloading).',
+		execute: async (args) => {
+			const { urls, invalid, notes } = normalizeTrackUrls(args.urls);
+			if (urls.length === 0) {
+				return {
+					ok: true,
+					text: [
+						'No valid track URLs.',
+						...(invalid.length ? [`Invalid URLs ignored: ${invalid.join(', ')}`] : []),
+						...notes,
+						DOWNLOAD_SCHEMA_HINT
+					].join('\n')
+				};
+			}
+
+			let result: QueueTrackDownloadsResult;
+			try {
+				result = await deps.queueTrackDownloads(urls);
+			} catch (error) {
+				return { ok: true, text: `Could not queue downloads: ${errorText(error)}` };
+			}
+
+			const trackWord = result.added.length === 1 ? 'track' : 'tracks';
+			return {
+				ok: true,
+				text: [
+					`${result.added.length} ${trackWord} queued (${result.pendingCount} pending in queue).`,
+					...(result.added.length
+						? [`Queued:\n${result.added.map((url) => `- ${url}`).join('\n')}`]
+						: []),
+					...(result.skipped.length
+						? [`Already in queue:\n${result.skipped.map((url) => `- ${url}`).join('\n')}`]
+						: []),
+					...(invalid.length ? [`Invalid URLs ignored: ${invalid.join(', ')}`] : []),
+					...(notes.length ? [`Notes: ${notes.join('; ')}`] : []),
+					'',
+					'Downloads were queued but not started. Press "Download All" in the Downloads panel to start them.'
+				].join('\n')
+			};
+		}
+	};
+
 	return {
 		[searchRaw.schema.function.name]: searchRaw,
 		[readRaw.schema.function.name]: readRaw,
 		[extractPageLinks.schema.function.name]: extractPageLinks,
-		[readWeb.schema.function.name]: readWeb
+		[readWeb.schema.function.name]: readWeb,
+		[downloadTracks.schema.function.name]: downloadTracks
 	};
 }
 
@@ -515,5 +630,10 @@ export const AGENT_TOOLS: Record<string, AgentTool> = createAgentTools({
 		return getArticleByUrl(url);
 	},
 	extractLinks,
-	extractArticle
+	extractArticle,
+	queueTrackDownloads: async (urls) => {
+		const { musicState } = await import('@/stores/musicStore.svelte');
+		const { added, skipped } = musicState.addToQueue(urls);
+		return { added, skipped, pendingCount: musicState.pendingCount };
+	}
 });

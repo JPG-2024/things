@@ -89,7 +89,8 @@ const RESEARCH_TOOL_NAMES = [
 	'search_raw_content',
 	'read_raw_content',
 	'extract_web_links',
-	'read_web_page'
+	'read_web_page',
+	'download_tracks'
 ];
 
 /**
