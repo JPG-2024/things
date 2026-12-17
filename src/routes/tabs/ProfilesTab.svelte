@@ -1,6 +1,8 @@
 <script lang="ts">
 	import EmptyCard from '@/components/EmptyCard.svelte';
+	import EntityTab from '@/components/EntityTab.svelte';
 	import ProfileList from '@/components/ProfileList.svelte';
+	import ProfileRowList from '@/components/ProfileRowList.svelte';
 	import ProfileWidget from '@/components/ProfileWidget.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
@@ -25,21 +27,43 @@
 	});
 </script>
 
-<ProfileList items={visibleProfiles} itemTransition={profileItemTransition} key={(p) => p.id}>
-	{#snippet row(profile)}
-		<ProfileWidget
-			profileWithArticles={profile}
-			showTitle={false}
-			collapsed={viewState.collapseProfiles}
+<EntityTab bind:layout={viewState.profilesListLayout}>
+	{#if viewState.profilesListLayout === 'row'}
+		<div class="entity-tab__row-content">
+			<ProfileRowList
+				items={visibleProfiles}
+				itemTransition={profileItemTransition}
+				hasMore={articleCacheStore.hasMoreProfiles}
+				loading={articleCacheStore.loadingProfiles}
+				onLoadMore={() => articleCacheStore.loadMoreProfiles()}
+			/>
+		</div>
+	{:else}
+		<ProfileList items={visibleProfiles} itemTransition={profileItemTransition} key={(p) => p.id}>
+			{#snippet row(profile)}
+				<ProfileWidget
+					profileWithArticles={profile}
+					showTitle={false}
+					collapsed={viewState.collapseProfiles}
+				/>
+			{/snippet}
+		</ProfileList>
+	{/if}
+	{#if visibleProfiles.length === 0}
+		<EmptyCard message="404" loading={articleCacheStore.loadingProfiles} fillHeight />
+	{/if}
+	{#if articleCacheStore.hasMoreProfiles && articleFilters.ids('profiles').length === 0}
+		<LoadMoreSentinel
+			onLoadMore={() => articleCacheStore.loadMoreProfiles()}
+			disabled={articleCacheStore.loadingProfiles}
 		/>
-	{/snippet}
-</ProfileList>
-{#if visibleProfiles.length === 0}
-	<EmptyCard message="404" loading={articleCacheStore.loadingProfiles} fillHeight />
-{/if}
-{#if articleCacheStore.hasMoreProfiles && articleFilters.ids('profiles').length === 0}
-	<LoadMoreSentinel
-		onLoadMore={() => articleCacheStore.loadMoreProfiles()}
-		disabled={articleCacheStore.loadingProfiles}
-	/>
-{/if}
+	{/if}
+</EntityTab>
+
+<style>
+	.entity-tab__row-content {
+		min-width: 0;
+		max-width: min(var(--article-list-max-width, 80rem), 100%);
+		margin-inline: auto;
+	}
+</style>

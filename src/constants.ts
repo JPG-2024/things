@@ -86,6 +86,9 @@ export const TAB_PAGE_CONFIG = {
 	articles: { pageSize: 200 }
 } satisfies Record<string, TabPageConfig>;
 
+/** Article thumbnails shown in a category row stack. */
+export const CATEGORY_STACK_THUMB_COUNT = 5;
+
 /** Default card layout per entity tab, seeded into viewState on first run. */
 export const CARD_LAYOUT_DEFAULTS: Record<CardTab, CardLayout> = {
 	profiles: { columns: 2, rows: 3 },

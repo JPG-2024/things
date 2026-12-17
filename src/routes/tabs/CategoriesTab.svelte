@@ -1,6 +1,8 @@
 <script lang="ts">
 	import EmptyCard from '@/components/EmptyCard.svelte';
+	import EntityTab from '@/components/EntityTab.svelte';
 	import ProfileList from '@/components/ProfileList.svelte';
+	import CategoryRowList from '@/components/CategoryRowList.svelte';
 	import CategoryCard from './components/CategoryCard.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
@@ -49,38 +51,58 @@
 	const visibleCategories = $derived(articleCacheStore.categoriesWithArticles);
 </script>
 
-<div class="categories-tab">
-	<ProfileList
-		items={visibleCategories}
-		itemTransition={categoryItemTransition}
-		key={(category) => category.categoryId}
-	>
-		{#snippet row(category)}
-			<CategoryCard
-				{category}
+<EntityTab bind:layout={viewState.categoriesListLayout}>
+	{#if viewState.categoriesListLayout === 'row'}
+		<div class="entity-tab__row-content">
+			<CategoryRowList
+				items={visibleCategories}
+				itemTransition={categoryItemTransition}
 				onCategoryClick={handleCategoryClick}
-				onArticleClick={handleArticleClick}
-				onArticleHoverEnter={handleArticleHoverEnter}
-				onArticleHoverLeave={handleArticleHoverLeave}
+				hasMore={articleCacheStore.hasMoreCategories}
+				loading={articleCacheStore.loadingCategories}
+				onLoadMore={() => articleCacheStore.loadMoreCategories()}
 			/>
-		{/snippet}
-		{#snippet sentinel()}
-			{#if articleCacheStore.hasMoreCategories && visibleCategories.length > 0}
-				<LoadMoreSentinel
-					onLoadMore={() => articleCacheStore.loadMoreCategories()}
-					disabled={articleCacheStore.loadingCategories}
+		</div>
+		{#if articleCacheStore.hasMoreCategories && visibleCategories.length > 0}
+			<LoadMoreSentinel
+				onLoadMore={() => articleCacheStore.loadMoreCategories()}
+				disabled={articleCacheStore.loadingCategories}
+			/>
+		{/if}
+	{:else}
+		<ProfileList
+			items={visibleCategories}
+			itemTransition={categoryItemTransition}
+			key={(category) => category.categoryId}
+		>
+			{#snippet row(category)}
+				<CategoryCard
+					{category}
+					onCategoryClick={handleCategoryClick}
+					onArticleClick={handleArticleClick}
+					onArticleHoverEnter={handleArticleHoverEnter}
+					onArticleHoverLeave={handleArticleHoverLeave}
 				/>
-			{/if}
-		{/snippet}
-	</ProfileList>
+			{/snippet}
+			{#snippet sentinel()}
+				{#if articleCacheStore.hasMoreCategories && visibleCategories.length > 0}
+					<LoadMoreSentinel
+						onLoadMore={() => articleCacheStore.loadMoreCategories()}
+						disabled={articleCacheStore.loadingCategories}
+					/>
+				{/if}
+			{/snippet}
+		</ProfileList>
+	{/if}
 	{#if visibleCategories.length === 0}
 		<EmptyCard message="No categories" loading={articleCacheStore.loadingCategories} fillHeight />
 	{/if}
-</div>
+</EntityTab>
 
 <style>
-	.categories-tab {
-		/* Bottom clearance of the grid lives in ProfileList. */
-		width: 100%;
+	.entity-tab__row-content {
+		min-width: 0;
+		max-width: min(var(--article-list-max-width, 80rem), 100%);
+		margin-inline: auto;
 	}
 </style>

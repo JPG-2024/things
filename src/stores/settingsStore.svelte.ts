@@ -1,6 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { LazyStore } from '@tauri-apps/plugin-store';
-import { viewState } from '@/stores/viewStore.svelte';
+import { viewState, type EntityListLayout } from '@/stores/viewStore.svelte';
 import { normalizeChatAgents, resolveActiveAgentId } from '@/runners/agent/definitions';
 import { playerStore } from '@/stores/playerStore.svelte';
 import { scrapStore } from '@/stores/scrapStore.svelte';
@@ -28,6 +28,10 @@ const STORE_FILE = 'settings.json';
 const SETTINGS_VERSION = 2;
 
 const CARD_TABS: CardTab[] = ['profiles', 'domains', 'categories'];
+
+function isEntityListLayout(value: unknown): value is EntityListLayout {
+	return value === 'row' || value === 'grid';
+}
 
 const LANGUAGES = ['en', 'es', 'fr', 'de', 'pt', 'it', 'ja'] as const;
 
@@ -138,6 +142,9 @@ function serializeView() {
 			groupArticlesByProfile: viewState.groupArticlesByProfile
 		},
 		cardLayout: $state.snapshot(viewState.cardLayout),
+		profilesListLayout: viewState.profilesListLayout,
+		domainsListLayout: viewState.domainsListLayout,
+		categoriesListLayout: viewState.categoriesListLayout,
 		gridColumnsNarrow: viewState.gridColumnsNarrow,
 		gridColumnsWide: viewState.gridColumnsWide,
 		gridSnapEnabled: viewState.gridSnapEnabled,
@@ -301,6 +308,17 @@ function applyView(raw: unknown): void {
 		const rawLayout = cardLayout[tab];
 		if (!isPlainObject(rawLayout)) continue;
 		viewState.cardLayout[tab] = clampCardLayout(mergeValue(CARD_LAYOUT_DEFAULTS[tab], rawLayout));
+	}
+
+	// Entity list layouts: row is the default, grid remains selectable.
+	if (isEntityListLayout(raw.profilesListLayout)) {
+		viewState.profilesListLayout = raw.profilesListLayout;
+	}
+	if (isEntityListLayout(raw.domainsListLayout)) {
+		viewState.domainsListLayout = raw.domainsListLayout;
+	}
+	if (isEntityListLayout(raw.categoriesListLayout)) {
+		viewState.categoriesListLayout = raw.categoriesListLayout;
 	}
 
 	// Entity grid: responsive column counts and row snapping.

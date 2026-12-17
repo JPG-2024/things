@@ -7,9 +7,27 @@
 		cell: ProfileStackCell;
 		/** Selects the layer geometry; the variants declare it explicitly. */
 		variant: LayoutKey;
+		/** Caps the number of visible layers; defaults to the whole preview. */
+		maxThumbs?: number;
 	}
 
-	let { cell, variant }: Props = $props();
+	let { cell, variant, maxThumbs = undefined }: Props = $props();
+
+	const preview = $derived.by(() => {
+		const limit =
+			maxThumbs === undefined ? cell.preview.length : Math.max(1, Math.trunc(maxThumbs));
+		return cell.preview.slice(0, limit);
+	});
+
+	// Row fan was tuned for three thumbs. Spreading the same scale/fan budget
+	// across more layers keeps the last thumb inside the fixed thumb box.
+	const rowGeometry = $derived.by(() => {
+		const count = Math.max(1, preview.length);
+		return {
+			scaleStep: Math.min(0.2, 0.6 / Math.max(1, count - 1)),
+			fanRatio: Math.min(0.26, 0.52 / Math.max(1, count - 1))
+		};
+	});
 
 	// Overlap pile: the first article in profile display order anchors the pile
 	// (straight, at the pile's top-left), and each older thumb steps down-right
@@ -28,7 +46,14 @@
 	}
 </script>
 
-<div class="articles-stack__pile" class:grid={variant === 'grid'} class:row={variant === 'row'}>
+<div
+	class="articles-stack__pile"
+	class:grid={variant === 'grid'}
+	class:row={variant === 'row'}
+	style={variant === 'row'
+		? `--stack-fan-x: calc(var(--row-thumb-width, 100px) * ${rowGeometry.fanRatio}); --stack-scale-step: ${rowGeometry.scaleStep};`
+		: undefined}
+>
 	<!-- Invisible spacer sets the pile's flow height; fan layers overflow it
 	     downward into the pile's reserved bottom padding (grid) or into the row
 	     thumb box, which clips them (row). -->
@@ -37,13 +62,13 @@
 		class:grid={variant === 'grid'}
 		class:row={variant === 'row'}
 	></div>
-	{#each cell.preview as article, index (article.id)}
+	{#each preview as article, index (article.id)}
 		<div
 			class="articles-stack__layer"
 			class:grid={variant === 'grid'}
 			class:row={variant === 'row'}
 			class:placeholder={!article.thumbnailSrc}
-			style={layerStyle(index, cell.preview.length)}
+			style={layerStyle(index, preview.length)}
 		>
 			{#if index === 0 && !article.viewed}
 				<span class="articles-stack__unread-dot" aria-hidden="true"></span>

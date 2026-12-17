@@ -12,7 +12,7 @@ import {
 } from '@/stores/webStore';
 import { PaginationResource } from '@/stores/paginationResource.svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import { TAB_PAGE_CONFIG, type CardLayout } from '@/constants';
+import { CATEGORY_STACK_THUMB_COUNT, TAB_PAGE_CONFIG, type CardLayout } from '@/constants';
 import { articleCapacity } from '@/lib/utils/cardLayout';
 import { viewState } from '@/stores/viewStore.svelte';
 
@@ -537,6 +537,10 @@ class ArticleCacheStore {
 	}) {
 		const categoryIds = options?.categoryIds ?? [];
 		const card = options?.card ?? viewState.cardLayout.categories;
+		const articleCount = Math.max(
+			articleCapacity(card.columns, card.rows),
+			CATEGORY_STACK_THUMB_COUNT
+		);
 		const createdAtFrom = options?.createdAtFrom ?? this.categoryPagesCreatedAtFrom;
 		const signature = JSON.stringify({
 			categoryIds: sortedIds(categoryIds),
@@ -557,7 +561,7 @@ class ArticleCacheStore {
 					queries: categoryIds.map((categoryId) => ({
 						categoryId,
 						offset: 0,
-						articleCount: articleCapacity(card.columns, card.rows)
+						articleCount
 					})),
 					createdAtFrom: createdAtFrom ?? null
 				});
@@ -576,7 +580,7 @@ class ArticleCacheStore {
 				const page = await getCategoriesWithArticlesPage({
 					offset: 0,
 					limit: CATEGORIES_PAGE_SIZE,
-					articleCount: articleCapacity(card.columns, card.rows),
+					articleCount,
 					createdAtFrom: createdAtFrom ?? null
 				});
 				if (fetchId !== this.categoryPagesFetchId) return;

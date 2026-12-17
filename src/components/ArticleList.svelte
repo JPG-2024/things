@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { onDestroy, type Snippet } from 'svelte';
+	import type { Snippet } from 'svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import EmptyCard from '@/components/EmptyCard.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
@@ -19,6 +19,7 @@
 	import { openProfile } from '@/lib/utils/url';
 	import { enterLeave } from '@/lib/utils/itemTransitions';
 	import type { ItemTransition, ItemTransitionOptions } from '@/lib/utils/itemTransitions';
+	import { createRowListNavigation } from '@/lib/utils/rowListNavigation.svelte';
 	import ArticleListRow from '@/components/ArticleList/ArticleListRow.svelte';
 	import ArticleListGrid from '@/components/ArticleList/ArticleListGrid.svelte';
 	import {
@@ -248,25 +249,8 @@
 		renderedItems = gridItems;
 	});
 
-	const PAGE_SELECTION_STEP = 2;
-	const LOAD_MORE_PREFETCH_DISTANCE = 2;
-
 	let listEl = $state<HTMLDivElement>();
-	let activeCellKey = $state<string | null>(null);
 	let activeHoverUrl: string | null = null;
-	let pendingLoadMore: Promise<void> | null = null;
-
-	function requestLoadMore() {
-		if (!hasMore || loading || !onLoadMore || pendingLoadMore !== null) return;
-		pendingLoadMore = Promise.resolve()
-			.then(() => onLoadMore())
-			.catch((error: unknown) => {
-				console.error('Load more failed:', error);
-			})
-			.finally(() => {
-				pendingLoadMore = null;
-			});
-	}
 
 	const navigableCells = $derived(renderedItems.filter((cell) => cell.kind !== 'placeholder'));
 
@@ -278,8 +262,11 @@
 		activeHoverUrl = null;
 	}
 
-	function setActiveCell(cell: Exclude<RenderedCell, { kind: 'placeholder' }>) {
-		activeCellKey = cell.key;
+	function handleSelectionChange(cell: Exclude<RenderedCell, { kind: 'placeholder' }> | null) {
+		if (!cell) {
+			clearActiveHover();
+			return;
+		}
 		if (cell.kind === 'article') {
 			const url = cell.article.url ?? null;
 			activeHoverUrl = url;
@@ -292,29 +279,7 @@
 		}
 	}
 
-	function moveSelection(delta: number) {
-		if (!isRowMode || navigableCells.length === 0) return;
-		const currentIndex =
-			activeCellKey === null ? -1 : navigableCells.findIndex((cell) => cell.key === activeCellKey);
-		const nextIndex =
-			currentIndex === -1
-				? 0
-				: Math.max(0, Math.min(currentIndex + delta, navigableCells.length - 1));
-		const next = navigableCells[nextIndex];
-		if (!next || next.key === activeCellKey) {
-			if (delta > 0 && nextIndex >= navigableCells.length - 1) requestLoadMore();
-			return;
-		}
-		setActiveCell(next);
-		if (delta > 0 && nextIndex >= navigableCells.length - 1 - LOAD_MORE_PREFETCH_DISTANCE) {
-			requestLoadMore();
-		}
-	}
-
-	function activateActiveCell() {
-		if (!isRowMode || activeCellKey === null) return;
-		const cell = navigableCells.find((candidate) => candidate.key === activeCellKey);
-		if (!cell) return;
+	function handleCellActivate(cell: Exclude<RenderedCell, { kind: 'placeholder' }>) {
 		if (cell.kind === 'article') {
 			handleArticleClick(cell.article);
 		} else {
@@ -322,77 +287,16 @@
 		}
 	}
 
-	createHotkey(
-		'ArrowDown',
-		() => moveSelection(1),
-		() => ({
-			enabled: isRowMode && !viewState.overlayOpen,
-			ignoreInputs: true,
-			stopPropagation: true,
-			preventDefault: true
-		})
-	);
-
-	createHotkey(
-		'ArrowUp',
-		() => moveSelection(-1),
-		() => ({
-			enabled: isRowMode && !viewState.overlayOpen,
-			ignoreInputs: true,
-			stopPropagation: true,
-			preventDefault: true
-		})
-	);
-
-	createHotkey(
-		'PageDown',
-		() => moveSelection(PAGE_SELECTION_STEP),
-		() => ({
-			enabled: isRowMode && !viewState.overlayOpen,
-			ignoreInputs: true,
-			stopPropagation: true,
-			preventDefault: true
-		})
-	);
-
-	createHotkey(
-		'PageUp',
-		() => moveSelection(-PAGE_SELECTION_STEP),
-		() => ({
-			enabled: isRowMode && !viewState.overlayOpen,
-			ignoreInputs: true,
-			stopPropagation: true,
-			preventDefault: true
-		})
-	);
-
-	createHotkey(
-		'Enter',
-		() => activateActiveCell(),
-		() => ({
-			enabled: isRowMode && !viewState.overlayOpen && activeCellKey !== null,
-			ignoreInputs: true,
-			stopPropagation: true,
-			preventDefault: true
-		})
-	);
-
-	$effect(() => {
-		if (activeCellKey === null) return;
-		if (navigableCells.some((cell) => cell.key === activeCellKey)) return;
-		clearActiveHover();
-		activeCellKey = null;
-	});
-
-	$effect(() => {
-		const key = activeCellKey;
-		if (!key || !listEl) return;
-		const element = listEl.querySelector(`[data-cell-key="${CSS.escape(key)}"]`);
-		element?.scrollIntoView({ block: 'nearest' });
-	});
-
-	onDestroy(() => {
-		clearActiveHover();
+	const rowNavigation = createRowListNavigation({
+		items: () => navigableCells,
+		keyOf: (cell) => cell.key,
+		isEnabled: () => isRowMode && !viewState.overlayOpen,
+		getContainer: () => listEl,
+		onActivate: handleCellActivate,
+		onSelectionChange: handleSelectionChange,
+		hasMore: () => hasMore,
+		loading: () => loading,
+		onLoadMore: () => onLoadMore?.()
 	});
 
 	// A grouping flip rewrites every cell key (url ↔ profile:<id>), so the keyed
@@ -438,7 +342,6 @@
 				onTabChange={handleTabChange}
 				iconSize={22}
 				iconOnly
-				vertical
 			/>
 		{/if}
 		<!-- Always rendered (unlike Layers below): every ArticleList surface
@@ -467,7 +370,7 @@
 			{#if isRowMode}
 				<ArticleListRow
 					cells={renderedItems}
-					{activeCellKey}
+					activeCellKey={rowNavigation.activeKey}
 					{cellTransition}
 					{matchOf}
 					onClick={handleArticleClick}
@@ -503,37 +406,33 @@
 
 <style>
 	.article-list {
-		width: 100%;
 		position: relative;
 		padding-inline: 1rem;
+		width: min(var(--article-list-max-width, 80rem), 100%);
 	}
 
-	/* Controls rail sized to its content, pinned near the top-left of the
-	 * scrollport so switching presets stays possible while the list scrolls
-	 * under it. Float takes it out of the centering math (flex containers
-	 * ignore floats, so `__content` keeps its full width) while sticky keeps
-	 * it anchored to the nearest scroll container. */
+	/* Controls rail sized to its content, fixed near the top-right of the
+	 * viewport so switching presets stays possible while the list scrolls
+	 * under it. Fixed takes it out of the centering math, so `__content`
+	 * keeps its full width. */
 	.article-list__rail {
-		position: sticky;
-		top: 1rem;
-		float: left;
+		position: absolute;
+		right: 4rem;
+		background: transparent;
 		z-index: 5;
 		display: flex;
-		flex-direction: column;
+		flex-direction: row;
 		align-items: center;
 		gap: 1rem;
-		padding: 1rem;
+		padding: 1.5rem 1rem;
 		border-radius: var(--radius-lg);
 		width: max-content;
-		background: var(--article-toolbar-gradient);
 	}
 
 	/* Centered reading column; the rail no longer offsets it because it
 	 * floats. The cap keeps row items from stretching edge to edge. */
 	.article-list__content {
 		min-width: 0;
-		max-width: min(var(--article-list-max-width, 80rem), 100%);
-		margin-inline: auto;
 	}
 
 	.article-list__header {

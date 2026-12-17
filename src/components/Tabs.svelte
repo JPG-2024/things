@@ -13,8 +13,8 @@
 		iconOnly?: boolean;
 		/** When true, the tabs ignore clicks, wheel and keyboard switches. */
 		disabled?: boolean;
-		// Stacks the tabs in a column. The rail in ArticleList is content-sized
-		// and sticky, so the container height is whatever the tabs need.
+		// Stacks the tabs in a column. The rail in ArticleList is content-sized,
+		// so the container height is whatever the tabs need.
 		vertical?: boolean;
 		onTabChange?: (tabId: string) => void;
 		iconSize?: number;

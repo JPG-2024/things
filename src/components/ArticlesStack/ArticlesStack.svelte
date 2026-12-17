@@ -13,9 +13,11 @@
 		layoutKey?: LayoutKey;
 		/** Navigates to the profile page; ArticleList supplies the default. */
 		onClick: (cell: ProfileStackCell) => void;
+		/** Caps the number of visible layers; defaults to the whole preview. */
+		maxThumbs?: number;
 	}
 
-	let { cell, layoutKey = undefined, onClick }: Props = $props();
+	let { cell, layoutKey = undefined, onClick, maxThumbs = undefined }: Props = $props();
 
 	const isRowMode = $derived(layoutKey === 'row');
 
@@ -35,9 +37,9 @@
 	use:tooltip={{ content: stackTooltip, variant: 'title' }}
 >
 	{#if isRowMode}
-		<ArticlesStackRow {cell} />
+		<ArticlesStackRow {cell} {maxThumbs} />
 	{:else}
-		<ArticlesStackGrid {cell} />
+		<ArticlesStackGrid {cell} {maxThumbs} />
 	{/if}
 	{#if cell.hasFavorite}
 		<!-- Favorite marker at the card's top-right corner, the same spot

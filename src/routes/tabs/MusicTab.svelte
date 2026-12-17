@@ -119,5 +119,8 @@
 
 <style>
 	.article-tab__container {
+		display: flex;
+		justify-content: center;
+		align-items: flex-start;
 	}
 </style>

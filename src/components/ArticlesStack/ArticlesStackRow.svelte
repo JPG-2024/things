@@ -4,13 +4,14 @@
 
 	interface Props {
 		cell: ProfileStackCell;
+		maxThumbs?: number;
 	}
 
-	let { cell }: Props = $props();
+	let { cell, maxThumbs = undefined }: Props = $props();
 </script>
 
 <div class="articles-stack__row-thumb">
-	<ArticlesStackPile {cell} variant="row" />
+	<ArticlesStackPile {cell} variant="row" {maxThumbs} />
 </div>
 <div class="articles-stack__row-text">
 	<div class="articles-stack__row-title">{cell.preview[0]?.title ?? ''}</div>

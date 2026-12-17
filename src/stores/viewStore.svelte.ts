@@ -62,6 +62,8 @@ export function isChatReasoningEffort(value: unknown): value is ChatReasoningEff
 
 export type LayoutKey = 'row' | 'grid';
 
+export type EntityListLayout = 'row' | 'grid';
+
 export interface MasonryPreset {
 	key: LayoutKey;
 	columns: number;
@@ -79,7 +81,7 @@ export const MASONRY_PRESETS: MasonryPreset[] = [
 	{ key: 'grid', columns: 4, contentMode: 'thumbnail', padding: '2rem 4rem' }
 ];
 
-// Icon and label per preset for the vertical preset rail in ArticleList. Keyed
+// Icon and label per preset for the preset rail in ArticleList. Keyed
 // by LayoutKey since presets can share a key; tabs are identified by index.
 export const MASONRY_PRESET_ICONS: Record<LayoutKey, string> = {
 	row: 'LayoutList',
@@ -114,11 +116,11 @@ export const PROFILE_ARTICLE_TABS: {
 	icon: string;
 }[] = [
 	{ id: 'articles', label: 'Articles', icon: 'Library' },
-	{ id: 'raw', label: 'Raw', icon: 'ClipboardType' },
 	{ id: 'music', label: 'Music', icon: 'Music' },
 	{ id: 'categories', label: 'Categories', icon: 'Tags' },
 	{ id: 'profiles', label: 'Profiles', icon: 'Users' },
-	{ id: 'domains', label: 'Domains', icon: 'Globe' }
+	{ id: 'domains', label: 'Domains', icon: 'Globe' },
+	{ id: 'raw', label: 'Raw', icon: 'ClipboardType' }
 ];
 
 export function rgbToHue(rgb: string): number {
@@ -166,6 +168,9 @@ class ViewState {
 		domains: { ...CARD_LAYOUT_DEFAULTS.domains },
 		categories: { ...CARD_LAYOUT_DEFAULTS.categories }
 	});
+	profilesListLayout = $state<EntityListLayout>('row');
+	domainsListLayout = $state<EntityListLayout>('row');
+	categoriesListLayout = $state<EntityListLayout>('row');
 
 	/**
 	 * Responsive entity grid (Profiles/Domains/Categories): column counts used
