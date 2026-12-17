@@ -1,3 +1,9 @@
+<script module lang="ts">
+	// Only the topmost open modal reacts to Escape; nested modals (prompts over
+	// settings) must close one layer at a time.
+	const openModals: symbol[] = [];
+</script>
+
 <script lang="ts">
 	import { fade, scale } from 'svelte/transition';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
@@ -34,7 +40,19 @@
 		children
 	}: Props = $props();
 
+	const modalId = Symbol();
+
+	$effect(() => {
+		if (!show) return;
+		openModals.push(modalId);
+		return () => {
+			const index = openModals.indexOf(modalId);
+			if (index !== -1) openModals.splice(index, 1);
+		};
+	});
+
 	const handleClose = () => {
+		if (openModals[openModals.length - 1] !== modalId) return;
 		onClose();
 	};
 
