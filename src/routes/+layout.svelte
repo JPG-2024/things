@@ -770,6 +770,27 @@
 			transparent 100%
 		);
 
+		--article-selected-gradient: linear-gradient(
+			45deg,
+			rgba(0, 0, 0) 0%,
+			color-mix(in srgb, var(--primary-color) 20%, rgb(12, 12, 12)) 20%,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--primary-color) 2%, rgb(13, 13, 13)) 30%,
+			var(--gray-900) 90%,
+			transparent 100%
+		);
+
+		--article-toolbar-gradient: linear-gradient(
+			45deg,
+			rgba(0, 0, 0) 0%,
+
+			color-mix(in srgb, var(--bg-color) 20%, rgb(12, 12, 12)) 20%,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--bg-color) 2%, rgb(13, 13, 13)) 30%,
+			var(--gray-900) 90%,
+			transparent 100%
+		);
+
 		--toolbar-gradient-inverse: linear-gradient(
 			45deg,
 			rgba(0, 0, 0) 0%,
@@ -834,7 +855,7 @@
 
 	/* Estado normal: definí todo acá */
 	:global(::-webkit-scrollbar) {
-		width: 1px;
+		width: 6px;
 		height: var(--scrollbar-size);
 	}
 
@@ -843,7 +864,7 @@
 	}
 
 	:global(::-webkit-scrollbar-thumb) {
-		background-color: var(--bg-color);
+		background-color: var(--gray-700);
 		background-clip: padding-box;
 	}
 

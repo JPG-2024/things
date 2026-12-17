@@ -14,5 +14,6 @@
 		min-height: 0;
 		overflow: hidden;
 		padding: 1rem;
+		border-right: solid rgba(255, 255, 255, 0.103);
 	}
 </style>

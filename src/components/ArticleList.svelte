@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import type { Snippet } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import EmptyCard from '@/components/EmptyCard.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
@@ -248,6 +248,153 @@
 		renderedItems = gridItems;
 	});
 
+	const PAGE_SELECTION_STEP = 2;
+	const LOAD_MORE_PREFETCH_DISTANCE = 2;
+
+	let listEl = $state<HTMLDivElement>();
+	let activeCellKey = $state<string | null>(null);
+	let activeHoverUrl: string | null = null;
+	let pendingLoadMore: Promise<void> | null = null;
+
+	function requestLoadMore() {
+		if (!hasMore || loading || !onLoadMore || pendingLoadMore !== null) return;
+		pendingLoadMore = Promise.resolve()
+			.then(() => onLoadMore())
+			.catch((error: unknown) => {
+				console.error('Load more failed:', error);
+			})
+			.finally(() => {
+				pendingLoadMore = null;
+			});
+	}
+
+	const navigableCells = $derived(renderedItems.filter((cell) => cell.kind !== 'placeholder'));
+
+	function clearActiveHover() {
+		if (activeHoverUrl !== null && viewState.hoveredArticleUrl === activeHoverUrl) {
+			viewState.hoveredArticleUrl = null;
+			viewState.hoveredPictureSrc = null;
+		}
+		activeHoverUrl = null;
+	}
+
+	function setActiveCell(cell: Exclude<RenderedCell, { kind: 'placeholder' }>) {
+		activeCellKey = cell.key;
+		if (cell.kind === 'article') {
+			const url = cell.article.url ?? null;
+			activeHoverUrl = url;
+			viewState.hoveredArticleUrl = url;
+			viewState.hoveredPictureSrc = cell.article.thumbnailSrc ?? null;
+		} else {
+			activeHoverUrl = null;
+			viewState.hoveredArticleUrl = null;
+			viewState.hoveredPictureSrc = null;
+		}
+	}
+
+	function moveSelection(delta: number) {
+		if (!isRowMode || navigableCells.length === 0) return;
+		const currentIndex =
+			activeCellKey === null ? -1 : navigableCells.findIndex((cell) => cell.key === activeCellKey);
+		const nextIndex =
+			currentIndex === -1
+				? 0
+				: Math.max(0, Math.min(currentIndex + delta, navigableCells.length - 1));
+		const next = navigableCells[nextIndex];
+		if (!next || next.key === activeCellKey) {
+			if (delta > 0 && nextIndex >= navigableCells.length - 1) requestLoadMore();
+			return;
+		}
+		setActiveCell(next);
+		if (delta > 0 && nextIndex >= navigableCells.length - 1 - LOAD_MORE_PREFETCH_DISTANCE) {
+			requestLoadMore();
+		}
+	}
+
+	function activateActiveCell() {
+		if (!isRowMode || activeCellKey === null) return;
+		const cell = navigableCells.find((candidate) => candidate.key === activeCellKey);
+		if (!cell) return;
+		if (cell.kind === 'article') {
+			handleArticleClick(cell.article);
+		} else {
+			handleStackClick(cell);
+		}
+	}
+
+	createHotkey(
+		'ArrowDown',
+		() => moveSelection(1),
+		() => ({
+			enabled: isRowMode && !viewState.overlayOpen,
+			ignoreInputs: true,
+			stopPropagation: true,
+			preventDefault: true
+		})
+	);
+
+	createHotkey(
+		'ArrowUp',
+		() => moveSelection(-1),
+		() => ({
+			enabled: isRowMode && !viewState.overlayOpen,
+			ignoreInputs: true,
+			stopPropagation: true,
+			preventDefault: true
+		})
+	);
+
+	createHotkey(
+		'PageDown',
+		() => moveSelection(PAGE_SELECTION_STEP),
+		() => ({
+			enabled: isRowMode && !viewState.overlayOpen,
+			ignoreInputs: true,
+			stopPropagation: true,
+			preventDefault: true
+		})
+	);
+
+	createHotkey(
+		'PageUp',
+		() => moveSelection(-PAGE_SELECTION_STEP),
+		() => ({
+			enabled: isRowMode && !viewState.overlayOpen,
+			ignoreInputs: true,
+			stopPropagation: true,
+			preventDefault: true
+		})
+	);
+
+	createHotkey(
+		'Enter',
+		() => activateActiveCell(),
+		() => ({
+			enabled: isRowMode && !viewState.overlayOpen && activeCellKey !== null,
+			ignoreInputs: true,
+			stopPropagation: true,
+			preventDefault: true
+		})
+	);
+
+	$effect(() => {
+		if (activeCellKey === null) return;
+		if (navigableCells.some((cell) => cell.key === activeCellKey)) return;
+		clearActiveHover();
+		activeCellKey = null;
+	});
+
+	$effect(() => {
+		const key = activeCellKey;
+		if (!key || !listEl) return;
+		const element = listEl.querySelector(`[data-cell-key="${CSS.escape(key)}"]`);
+		element?.scrollIntoView({ block: 'nearest' });
+	});
+
+	onDestroy(() => {
+		clearActiveHover();
+	});
+
 	// A grouping flip rewrites every cell key (url ↔ profile:<id>), so the keyed
 	// {#each} would replay the tab transition across the whole list at once.
 	// Suppress both halves of that one swap; mounts from load-more/search still
@@ -282,7 +429,7 @@
 	}
 </script>
 
-<div class="article-list">
+<div class="article-list" bind:this={listEl}>
 	<div class="article-list__rail">
 		{#if !presetOverride}
 			<Tabs
@@ -320,6 +467,7 @@
 			{#if isRowMode}
 				<ArticleListRow
 					cells={renderedItems}
+					{activeCellKey}
 					{cellTransition}
 					{matchOf}
 					onClick={handleArticleClick}
@@ -374,9 +522,10 @@
 		flex-direction: column;
 		align-items: center;
 		gap: 1rem;
-		padding-top: 1rem;
-
+		padding: 1rem 0.3rem;
+		border-radius: var(--radius-lg);
 		width: max-content;
+		background: var(--article-toolbar-gradient);
 	}
 
 	/* Centered reading column; the rail no longer offsets it because it

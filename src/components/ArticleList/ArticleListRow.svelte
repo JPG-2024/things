@@ -10,6 +10,7 @@
 
 	interface Props {
 		cells: RenderedCell[];
+		activeCellKey?: string | null;
 		cellTransition: ItemTransition;
 		matchOf?: (article: ArticleRecord) => RawSearchMatch | null;
 		onClick: (article: ArticleRecord) => void;
@@ -21,6 +22,7 @@
 
 	let {
 		cells,
+		activeCellKey = null,
 		cellTransition,
 		matchOf = undefined,
 		onClick,
@@ -37,17 +39,23 @@
 >
 	{#each cells as cell (cell.key)}
 		<div class="article-list__item" in:cellTransition out:cellTransition>
-			<ArticleListCell
-				{cell}
-				layoutKey="row"
-				contentMode="both"
-				{matchOf}
-				{onClick}
-				{onHoverEnter}
-				{onHoverLeave}
-				{onToggleFavorite}
-				{onStackClick}
-			/>
+			<div
+				class="article-list__cell"
+				class:active={cell.key === activeCellKey}
+				data-cell-key={cell.key}
+			>
+				<ArticleListCell
+					{cell}
+					layoutKey="row"
+					contentMode="both"
+					{matchOf}
+					{onClick}
+					{onHoverEnter}
+					{onHoverLeave}
+					{onToggleFavorite}
+					{onStackClick}
+				/>
+			</div>
 		</div>
 	{/each}
 </div>
@@ -63,5 +71,23 @@
 	.article-list__item {
 		min-width: 0;
 		height: var(--article-row-height);
+	}
+
+	.article-list__cell {
+		min-width: 0;
+		height: 100%;
+		transition: transform 60ms ease-out;
+	}
+
+	.article-list__cell.active {
+		background: var(--article-selected-gradient);
+		transform: skew(0deg, 2deg);
+		color: white;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.article-list__cell {
+			transition: none;
+		}
 	}
 </style>
