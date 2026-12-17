@@ -3,6 +3,9 @@
 	import { viewState } from '@/stores/viewStore.svelte';
 	import { markArticleAsViewed } from '@/stores/webStore';
 	import { createBackHotkey, navigateBack } from '@/stores/navigationHistory.svelte';
+	import { createHotkey } from '@tanstack/svelte-hotkeys';
+	import { playerStore } from '@/stores/playerStore.svelte';
+	import { youTubeVideoId } from '@/lib/utils/youtube/helpers';
 	import Icon from './Icon.svelte';
 	import type { Snippet } from 'svelte';
 
@@ -15,6 +18,30 @@
 
 	// ArrowLeft returns to the route this post was opened from.
 	createBackHotkey();
+
+	const articleUrl = $derived(articleState.currentArticle.url);
+	const hasVideo = $derived(youTubeVideoId(articleUrl) !== null);
+
+	function playArticleVideo(): void {
+		const url = articleUrl;
+		if (!url || !youTubeVideoId(url)) return;
+		if (playerStore.active?.url === url) {
+			if (playerStore.minimized) playerStore.restore();
+			return;
+		}
+		playerStore.openFromUrl(url, articleState.currentArticle.thumbnailSrc);
+	}
+
+	createHotkey(
+		'Enter',
+		() => playArticleVideo(),
+		() => ({
+			enabled: hasVideo && !viewState.overlayOpen,
+			ignoreInputs: true,
+			stopPropagation: true,
+			preventDefault: true
+		})
+	);
 
 	function handleBack(): void {
 		void navigateBack();
