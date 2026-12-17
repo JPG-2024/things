@@ -5,6 +5,9 @@
 	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
 	import { PendingCaptures } from '@/stores/pendingCaptures.svelte';
+	import { findMusicCategoryId } from '@/lib/utils/categoryIds';
+
+	const musicCategoryId = $derived(findMusicCategoryId(viewState.categories));
 
 	const searchResults = $derived(viewState.rawSearchResults);
 
@@ -87,6 +90,7 @@
 	});
 
 	$effect(() => {
+		const excludedMusicId = musicCategoryId;
 		// `onlyWithoutProfile` stays explicit: omitting it would hit the Rust
 		// default (profile-less rows only) instead of this tab's whole list.
 		void articleCacheStore.fetchArticlesWithoutProfile({
@@ -94,6 +98,7 @@
 			profileIds: articleFilters.ids('profiles'),
 			domainIds: articleFilters.ids('domains'),
 			categoryIds: articleFilters.ids('categories'),
+			excludeCategoryIds: excludedMusicId ? [excludedMusicId] : undefined,
 			// Read here (not inside the store) so the effect re-runs on toggle.
 			favorite: viewState.onlyFavorites ? true : undefined
 		});

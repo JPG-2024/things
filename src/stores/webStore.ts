@@ -1303,6 +1303,7 @@ export async function updateCategoryExemplarsModel(params: {
 
 export async function getArticlesWithoutProfile(options?: {
 	categoryIds?: string[];
+	excludeCategoryIds?: string[];
 	offset?: number;
 	limit?: number;
 	onlyWithoutProfile?: boolean;
@@ -1324,6 +1325,7 @@ export async function getArticlesWithoutProfile(options?: {
 			total: number;
 		}>('list_articles_without_profile', {
 			categoryIds: options?.categoryIds ?? null,
+			excludeCategoryIds: options?.excludeCategoryIds ?? null,
 			offset: options?.offset ?? null,
 			limit: options?.limit ?? null,
 			onlyWithoutProfile: options?.onlyWithoutProfile ?? null,

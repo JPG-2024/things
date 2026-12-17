@@ -36,6 +36,7 @@ type ProfilesParams = {
 
 type ArticlesParams = {
 	categoryIds?: string[];
+	excludeCategoryIds?: string[];
 	onlyWithoutProfile?: boolean;
 	profileId?: string;
 	profileIds?: string[];
@@ -61,6 +62,7 @@ type CategoryPageEntry = {
 function buildArticlesSignature(params: ArticlesParams): string {
 	return JSON.stringify({
 		categoryIds: sortedIds(params.categoryIds),
+		excludeCategoryIds: sortedIds(params.excludeCategoryIds),
 		onlyWithoutProfile: params.onlyWithoutProfile ?? null,
 		profileId: params.profileId ?? null,
 		profileIds: sortedIds(params.profileIds),
@@ -78,6 +80,7 @@ async function fetchArticlesPage(
 ): Promise<{ items: ArticleRecord[]; total: number }> {
 	const result = await getArticlesWithoutProfile({
 		categoryIds: params.categoryIds,
+		excludeCategoryIds: params.excludeCategoryIds,
 		offset,
 		limit,
 		onlyWithoutProfile: params.onlyWithoutProfile,
@@ -369,6 +372,7 @@ class ArticleCacheStore {
 		force?: boolean;
 		loadMore?: boolean;
 		categoryIds?: string[];
+		excludeCategoryIds?: string[];
 		onlyWithoutProfile?: boolean;
 		profileId?: string;
 		profileIds?: string[];
@@ -379,6 +383,7 @@ class ArticleCacheStore {
 		await this.articles.fetch(
 			{
 				categoryIds: options?.categoryIds,
+				excludeCategoryIds: options?.excludeCategoryIds,
 				onlyWithoutProfile: options?.onlyWithoutProfile,
 				profileId: options?.profileId,
 				profileIds: options?.profileIds,

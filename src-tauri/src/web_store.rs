@@ -4149,6 +4149,7 @@ fn query_articles_for_domain(
 #[derive(Default)]
 struct ArticlesWithoutProfileFilter {
     category_ids: Option<Vec<String>>,
+    exclude_category_ids: Option<Vec<String>>,
     profile_id: Option<String>,
     profile_ids: Option<Vec<String>>,
     domain_ids: Option<Vec<String>>,
@@ -4254,6 +4255,23 @@ fn query_articles_without_profile(
         }
     }
 
+    if let Some(ref cats) = filter.exclude_category_ids {
+        if !cats.is_empty() {
+            let placeholders = cats.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+            where_clauses.push(format!(
+                "a.url NOT IN (
+                    SELECT ac.article_url
+                    FROM article_category ac
+                    WHERE ac.category_id IN ({})
+                )",
+                placeholders
+            ));
+            for id in cats {
+                params.push(Box::new(id.clone()));
+            }
+        }
+    }
+
     if let Some(ref mode) = filter
         .mode
         .as_deref()
@@ -4325,6 +4343,7 @@ fn query_articles_without_profile(
 pub async fn list_articles_without_profile(
     app: AppHandle,
     category_ids: Option<Vec<String>>,
+    exclude_category_ids: Option<Vec<String>>,
     offset: Option<usize>,
     limit: Option<usize>,
     only_without_profile: Option<bool>,
@@ -4342,6 +4361,7 @@ pub async fn list_articles_without_profile(
         &conn,
         &ArticlesWithoutProfileFilter {
             category_ids,
+            exclude_category_ids,
             profile_id,
             profile_ids,
             domain_ids,
@@ -7428,6 +7448,41 @@ mod tests {
             },
         );
         assert_eq!(urls, vec!["a-1"]);
+    }
+
+    #[test]
+    fn query_articles_without_profile_excludes_categories() {
+        let conn = build_in_memory_db();
+        insert_category(&conn, "music", "Music");
+        insert_category(&conn, "tech", "Tech");
+        insert_article_with_domain(&conn, "a-music", Some("channel"), None, 1);
+        insert_article_with_domain(&conn, "a-tech", Some("channel"), None, 2);
+        insert_article_with_domain(&conn, "a-both", Some("channel"), None, 3);
+        insert_article_with_domain(&conn, "a-none", Some("channel"), None, 4);
+        link_article_to_category(&conn, "a-music", "music");
+        link_article_to_category(&conn, "a-tech", "tech");
+        link_article_to_category(&conn, "a-both", "music");
+        link_article_to_category(&conn, "a-both", "tech");
+
+        let response = query_articles_without_profile(
+            &conn,
+            &ArticlesWithoutProfileFilter {
+                exclude_category_ids: Some(vec!["music".into()]),
+                only_without_profile: Some(false),
+                ..Default::default()
+            },
+            None,
+            None,
+        )
+        .expect("query excluding category");
+
+        let urls: Vec<_> = response
+            .articles
+            .iter()
+            .map(|a| a.url.as_deref())
+            .collect();
+        assert_eq!(urls, vec![Some("a-none"), Some("a-tech")]);
+        assert_eq!(response.total, 2);
     }
 
     #[test]
