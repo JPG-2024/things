@@ -68,16 +68,7 @@
 			<span class="mini-picker__label">{label}</span>
 		{/if}
 		<div class="mini-picker__filter">
-			<Input
-				search={true}
-				bind:value={filter}
-				{placeholder}
-				autofocus={true}
-				onEnter={() => {
-					const first = filteredProfiles[0];
-					if (first) onPick(first);
-				}}
-			/>
+			<Input search={true} bind:value={filter} {placeholder} autofocus={true} />
 		</div>
 		{#if onSettings}
 			<button

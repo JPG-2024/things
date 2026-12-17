@@ -484,26 +484,6 @@
 	});
 
 	createHotkey(
-		'Escape',
-		() => {
-			// Only restore the normal size from an enlarged frame (hover-expanded
-			// or button-pinned). Escape never minimizes to the mini thumbnail.
-			if (!playerStore.minimized && (playerStore.maximized || playerStore.pinned)) {
-				playerStore.exitMaximized();
-			}
-		},
-		() => ({
-			// Escape is also "stop TTS" while playback owns the audio, and the
-			// hotkey manager fires every matching handler — stay out of its way
-			// so one press cannot both stop TTS and resize the player.
-			enabled: active !== null && !viewState.overlayOpen && !ttsActive,
-			ignoreInputs: true,
-			stopPropagation: true,
-			preventDefault: true
-		})
-	);
-
-	createHotkey(
 		'R',
 		() => {
 			void shuffle('category');

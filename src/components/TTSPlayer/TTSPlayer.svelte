@@ -140,13 +140,6 @@
 		openVoiceSettings();
 	}
 
-	function handlePlayerKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter') {
-			event.preventDefault();
-			openVoiceSettings();
-		}
-	}
-
 	function handleSelectProfile(profileId: string) {
 		void ttsState.handleLiveVoiceWheelChange({ ...wheelInitial, profileId });
 	}
@@ -187,18 +180,6 @@
 		// through the configSig effect.
 		ttsState.applyVoiceSelectionToPending(value.randomChunk, value.audioFile);
 	}
-
-	createHotkey(
-		'Escape',
-		() => {
-			handleStop();
-		},
-		() => ({
-			enabled: !voiceSettingsState.ttsOpen,
-			stopPropagation: true,
-			preventDefault: true
-		})
-	);
 
 	createHotkey('Space', handlePrimaryClick, {
 		stopPropagation: true,
@@ -308,6 +289,7 @@
 </script>
 
 {#if panelVisible}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="tts-player tts-player--mini"
 		role="button"
@@ -316,7 +298,6 @@
 		onmouseenter={handlePlayerMouseEnter}
 		onmouseleave={handlePlayerMouseLeave}
 		onclick={handlePlayerClick}
-		onkeydown={handlePlayerKeydown}
 	>
 		<TTSPlayerMini
 			analyser={engine.analyser}
