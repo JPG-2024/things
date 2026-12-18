@@ -2278,6 +2278,12 @@ pub async fn delete_web_store_articles_by_urls(
     // Best-effort: rows are already gone; embeddings cleanup must not fail the
     // operation (the client-side flow swallowed these errors too).
     let _ = crate::embedding_store::delete_article_embeddings_batch(&app, &urls).await;
+    let _ = crate::embedding_store::delete_category_exemplar_embeddings_by_article_urls(
+        &app,
+        "category_exemplars",
+        &urls,
+    )
+    .await;
 
     for url in &urls {
         delete_raw_content_file(&app, url);
@@ -2650,9 +2656,10 @@ fn delete_bucket_media(
     Ok(())
 }
 
-/// Deletes window rows and article rows for a whole bucket in one transaction
-/// and rebuilds the domains table exactly once. Returns the number of articles
-/// actually deleted (missing urls contribute zero, without failing).
+/// Deletes window rows, article rows and their category links/exemplars for a
+/// whole bucket in one transaction and rebuilds the domains table exactly once.
+/// Returns the number of articles actually deleted (missing urls contribute
+/// zero, without failing).
 fn delete_bucket_rows(
     conn: &Connection,
     window_urls: &[String],
@@ -2679,6 +2686,16 @@ fn delete_bucket_rows(
     for url in article_urls {
         tx.execute(
             "DELETE FROM article_keywords WHERE article_url = ?1 COLLATE NOCASE",
+            params![url],
+        )
+        .map_err(|error| error.to_string())?;
+        tx.execute(
+            "DELETE FROM article_category WHERE article_url = ?1 COLLATE NOCASE",
+            params![url],
+        )
+        .map_err(|error| error.to_string())?;
+        tx.execute(
+            "DELETE FROM category_exemplars WHERE article_url = ?1 COLLATE NOCASE",
             params![url],
         )
         .map_err(|error| error.to_string())?;
@@ -2735,6 +2752,16 @@ async fn delete_articles_for_bucket(
     // delete_web_store_article_by_url, each reopening a connection and running
     // rebuild_domains_from_articles (O(N) over all articles) per item.
     let deleted_count = delete_bucket_rows(&conn, &task_urls, &article_urls)?;
+
+    // Best-effort: rows are already gone; vector cleanup must not fail the
+    // operation (mirrors `delete_web_store_articles_by_urls`).
+    let _ = crate::embedding_store::delete_article_embeddings_batch(app, &article_urls).await;
+    let _ = crate::embedding_store::delete_category_exemplar_embeddings_by_article_urls(
+        app,
+        "category_exemplars",
+        &article_urls,
+    )
+    .await;
 
     // File cleanup after the commit: raw content per deleted url, then media.
     for url in &task_urls {
@@ -6255,6 +6282,47 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM web_domains", [], |row| row.get(0))
             .expect("count domains");
         assert_eq!(domain_count, 0, "no articles carry a domain");
+    }
+
+    #[test]
+    fn delete_bucket_rows_cleans_article_categories_and_exemplars_only_for_deleted_urls() {
+        let conn = build_in_memory_db();
+        insert_category(&conn, "music", "Music");
+        insert_article(&conn, "a1", "chan", 100, None);
+        insert_article(&conn, "a2", "chan", 200, None);
+        insert_article(&conn, "a3", "other", 300, None);
+
+        link_article_to_category(&conn, "A1", "music");
+        link_article_to_category(&conn, "a2", "music");
+        link_article_to_category(&conn, "a3", "music");
+        insert_exemplar(&conn, "e1", "music", "a1", "first", "bge-m3");
+        insert_exemplar(&conn, "e2", "music", "A2", "second", "bge-m3");
+        insert_exemplar(&conn, "e3", "music", "a3", "third", "bge-m3");
+
+        delete_bucket_rows(
+            &conn,
+            &["a1".to_string(), "a2".to_string(), "chan".to_string()],
+            &["a1".to_string(), "a2".to_string()],
+        )
+        .expect("delete bucket rows");
+
+        let linked_urls: Vec<String> = conn
+            .prepare("SELECT article_url FROM article_category ORDER BY article_url")
+            .expect("prepare links")
+            .query_map([], |row| row.get(0))
+            .expect("query links")
+            .collect::<Result<_, _>>()
+            .expect("map links");
+        assert_eq!(linked_urls, vec!["a3".to_string()]);
+
+        let exemplar_ids: Vec<String> = conn
+            .prepare("SELECT id FROM category_exemplars ORDER BY id")
+            .expect("prepare exemplars")
+            .query_map([], |row| row.get(0))
+            .expect("query exemplars")
+            .collect::<Result<_, _>>()
+            .expect("map exemplars");
+        assert_eq!(exemplar_ids, vec!["e3".to_string()]);
     }
 
     #[test]

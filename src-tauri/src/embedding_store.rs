@@ -924,6 +924,36 @@ pub async fn delete_category_exemplar_embeddings_by_category(
     Ok(true)
 }
 
+/// Hard-deletes the exemplar vectors whose source article url is in `urls`.
+///
+/// Missing table is treated as success (nothing to delete).
+pub async fn delete_category_exemplar_embeddings_by_article_urls(
+    app: &AppHandle,
+    table: &str,
+    urls: &[String],
+) -> Result<bool, String> {
+    if urls.is_empty() {
+        return Ok(true);
+    }
+
+    let path = embeddings_path(app)?;
+    let db = connect(&path)
+        .execute()
+        .await
+        .map_err(|e: lancedb::Error| e.to_string())?;
+
+    let tbl = match db.open_table(table).execute().await {
+        Ok(tbl) => tbl,
+        Err(_) => return Ok(true),
+    };
+
+    let escaped_urls: Vec<String> = urls.iter().map(|url| escape_sql_ident(url)).collect();
+    let predicate = format!("article_url IN ({})", escaped_urls.join(", "));
+    let _ = tbl.delete(&predicate).await;
+
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
