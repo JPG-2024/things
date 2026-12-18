@@ -57,6 +57,10 @@ export interface YoutubeVideoInfo {
 	id: string;
 	/** YouTube handle / channel identifier, e.g. `@syntaxfm` (extracted from `https://www.youtube.com/@syntaxfm`). Previously a full URL. */
 	profile: string;
+	title: string | null;
+	/** ISO date (`YYYY-MM-DD`). */
+	publishedAt: string | null;
+	viewCount: number | null;
 }
 
 /** Parallel thumbnail downloads: network-bound, so a small pool pays off. */
@@ -207,20 +211,20 @@ class ScrapState {
 	async getYoutubeVideoInfo(videoId: string): Promise<YoutubeVideoInfo | null> {
 		this.loading = true;
 		this.error = null;
-		loadingStore.start('scrape:video-owner', {
+		loadingStore.start('scrape:video-info', {
 			source: 'backend',
 			module: 'capture',
 			label: videoId,
-			message: 'resolving channel…'
+			message: 'reading video…'
 		});
 		try {
-			const data = await invoke<YoutubeVideoInfo>('get_youtube_video_owner', { videoId });
+			const data = await invoke<YoutubeVideoInfo>('get_youtube_video_info', { videoId });
 			this.videoInfo = data;
-			loadingStore.finish('scrape:video-owner');
+			loadingStore.finish('scrape:video-info');
 			return data;
 		} catch (err) {
 			this.error = err instanceof Error ? err.message : String(err);
-			loadingStore.fail('scrape:video-owner', this.error);
+			loadingStore.fail('scrape:video-info', this.error);
 			// `this.error` has no renderer; the error center is its surface.
 			errorStore.report(err, {
 				feature: 'capture',
@@ -234,22 +238,24 @@ class ScrapState {
 		}
 	}
 
-	async getProfileInfoFromVideo(videoId: string): Promise<YoutubeProfileForVideo | null> {
-		const videoInfo = await this.getYoutubeVideoInfo(videoId);
-		if (!videoInfo) {
+	async getProfileInfoFromVideo(
+		videoId: string,
+		videoInfo?: YoutubeVideoInfo | null
+	): Promise<YoutubeProfileForVideo | null> {
+		// `undefined` means the caller does not have the watch-page info yet;
+		// `null` means it was attempted and failed, so it is not retried here.
+		const info = videoInfo === undefined ? await this.getYoutubeVideoInfo(videoId) : videoInfo;
+		if (!info) {
 			return null;
 		}
-		const profileUrl = buildYouTubeProfileUrl(videoInfo.profile);
+		const profileUrl = buildYouTubeProfileUrl(info.profile);
 		const profile = await this.getYoutubeProfile(profileUrl);
 		if (!profile) {
 			return null;
 		}
-		// The channel page already carries the video titles: the first batch is
-		// enough for a freshly pasted video and costs no extra request, which
-		// is what gives a capture-only card its title (no analysis, no LLM).
-		const title =
+		const channelTitle =
 			profile.videos.find((video) => youTubeVideoId(video.url) === videoId)?.title.trim() || null;
-		return { ...profile, title };
+		return { ...profile, title: info.title?.trim() || channelTitle };
 	}
 
 	/**

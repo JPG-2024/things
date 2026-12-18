@@ -46,6 +46,8 @@ import {
 } from '@/runners/shared/taskFactories';
 import { isRunCancelled, throwIfRunCancelled } from '@/runners/shared/runCancellation';
 import { isAutoAnalysisExcluded, isMusicAnalysisSkipped } from '@/runners/shared/analysisExclusion';
+import { normalizeTitle, resolveArticleTitle } from '@/runners/shared/articleTitle';
+import { shouldScrapeVideoInfo } from '@/runners/shared/videoInfoScrape';
 import { findMusicCategoryId } from '@/lib/utils/categoryIds';
 import { embedAnalysis } from '@/lib/utils/embeddingAnalysis';
 import { errorStore } from '@/stores/errorStore.svelte';
@@ -194,6 +196,8 @@ async function collectSource(
 		existingThumbnail?: string | null;
 		profile?: KnownProfile;
 		title?: string;
+		/** Only fresh/forced runs without a stored title may scrape video info. */
+		scrapeInfo: boolean;
 		/** Forwarded to the web and YouTube sources: paints the thumbnail on
 		 * download. */
 		onThumbnail?: (thumbnail: string, thumbnailSrc: string) => void;
@@ -218,6 +222,7 @@ async function collectSource(
 			existingThumbnail: options.existingThumbnail,
 			profile: options.profile,
 			title: options.title,
+			scrapeInfo: options.scrapeInfo,
 			onThumbnail: options.onThumbnail
 		});
 	}
@@ -260,6 +265,14 @@ export async function runArticle(
 	const existing = await getArticleByUrl(url);
 	// A row that does not exist yet cannot have an analysis: skip the read.
 	const existingAnalysis = force || !existing ? null : await getArticleAnalysis(url);
+	const storedTitle = normalizeTitle(existing?.title);
+	const callerTitle = normalizeTitle(options.title);
+	const scrapeVideoInfo = shouldScrapeVideoInfo({
+		storedTitle,
+		callerTitle,
+		hasExisting: existing !== null,
+		force
+	});
 
 	// Music is never analysed. The mode is downgraded *before* the source step
 	// on purpose: `collectSource` only requests the transcript in `full` mode,
@@ -306,12 +319,14 @@ export async function runArticle(
 		current: null
 	};
 
-	const { source, decoration } = await collectSource(url, {
+	const { source, decoration, videoInfo } = await collectSource(url, {
 		mode,
 		force,
 		rawText: options.rawText,
 		existingThumbnail: prefetchedThumbnail?.thumbnail ?? existing?.thumbnail ?? null,
 		profile: options.profile,
+		title: options.title,
+		scrapeInfo: scrapeVideoInfo,
 		// The file exists as soon as it is downloaded: painting it here keeps
 		// the media column from waiting for the rest of the card (channel
 		// scrape), which is the slowest part.
@@ -350,7 +365,7 @@ export async function runArticle(
 				if (partial.thumbnail && partial.thumbnailSrc) {
 					articleState.setThumbnail(partial.thumbnail, partial.thumbnailSrc);
 				}
-				if (partial.title && !articleState.currentArticle.title) {
+				if (!storedTitle && partial.title && !articleState.currentArticle.title) {
 					articleState.setTitle(partial.title);
 				}
 				if (partial.profilePictureSrc) {
@@ -394,8 +409,34 @@ export async function runArticle(
 		options.profile?.profilePictureSrc ??
 		existing?.profilePictureSrc ??
 		null;
-	let title = options.title ?? source.title ?? existing?.title ?? null;
-	const date = source.date ?? existing?.date ?? null;
+	let title = resolveArticleTitle({
+		storedTitle,
+		fallbackTitle: callerTitle ?? source.title
+	});
+	let date = source.date ?? existing?.date ?? null;
+
+	// The watch-page scrape for title/date is never awaited in front of the
+	// analysis: metadata runs await it before saving the card, full runs at the
+	// TITLE step, and a failed run applies whatever landed by the `finally`.
+	let videoInfoApplied = false;
+	async function resolveVideoInfo(): Promise<void> {
+		if (!videoInfo || videoInfoApplied) return;
+		videoInfoApplied = true;
+		const info = await videoInfo.catch(() => null);
+		if (!info) return;
+		title = resolveArticleTitle({
+			storedTitle,
+			scrapedTitle: info.title,
+			fallbackTitle: title
+		});
+		const publishedAt = normalizeTitle(info.publishedAt);
+		if (publishedAt) date = publishedAt;
+	}
+
+	// Last title/date written to the row; the `finally` compares against this
+	// to avoid a second upsert when nothing new landed.
+	let persistedTitle: string | null = existing?.title ?? null;
+	let persistedDate: string | null = existing?.date ?? null;
 
 	// What the card already had is painted now; the pieces still being
 	// downloaded are painted by `decorationTask`. Guarded like every other
@@ -437,6 +478,15 @@ export async function runArticle(
 		const skipAutoAnalysis = mode === 'full' && !force && (await isAutoAnalysisExcluded(profile));
 		const effectiveMode: ArticleMode = skipAutoAnalysis ? 'metadata' : mode;
 
+		// A metadata capture has no LLM title step, so the watch-page scrape
+		// must land before the card is saved and the run returns.
+		if (effectiveMode === 'metadata') {
+			await resolveVideoInfo();
+		}
+		// The scrape above can take seconds: a delete that landed meanwhile
+		// must not be undone by the upsert below.
+		throwIfRunCancelled(url);
+
 		// The row was just read: hand it over so the upsert does not query it
 		// again.
 		await saveArticle(
@@ -452,6 +502,11 @@ export async function runArticle(
 			},
 			existing
 		);
+		persistedTitle = title;
+		persistedDate = date;
+		if (effectiveMode === 'metadata' && title && articleState.isCurrent(url)) {
+			articleState.setTitle(title);
+		}
 
 		// A `metadata` run stops here: the article is captured and pending.
 		if (effectiveMode === 'metadata') {
@@ -562,17 +617,39 @@ export async function runArticle(
 		if (articleState.isCurrent(url)) {
 			articleState.setStep('title');
 		}
-		// A title that already exists (the caller's, the source scrape's or
-		// the stored row's) is kept: regenerating it would spend an LLM call
-		// for nothing. Only a titleless article gets one, or a forced run
-		// (the refresh icon), which redoes everything on purpose.
+		// A stored title is final (the article was already processed). A fresh
+		// watch-page title is kept too; the LLM only fills a titleless article.
 		throwIfRunCancelled(url);
-		if (!title || force) {
+		await resolveVideoInfo();
+		if (!title && scrapeVideoInfo) {
+			// Watch-page info failed: the channel scrape title is still a real
+			// scraped title and, when present, keeps the LLM out of the picture.
+			const partial = await decorationTask;
+			title = normalizeTitle(partial.title);
+		}
+		throwIfRunCancelled(url);
+		if (title && (title !== persistedTitle || date !== persistedDate)) {
+			await saveArticle(url, {
+				title,
+				...(date !== persistedDate ? { date } : {})
+			});
+			persistedTitle = title;
+			persistedDate = date;
+		}
+		if (title && articleState.isCurrent(url)) {
+			articleState.setTitle(title);
+		}
+		if (!title) {
 			const generatedTitle = await buildArticleTitle(summary);
 			if (generatedTitle) {
 				title = generatedTitle;
 				throwIfRunCancelled(url);
-				await saveArticle(url, { title });
+				await saveArticle(url, {
+					title,
+					...(date !== persistedDate ? { date } : {})
+				});
+				persistedTitle = title;
+				persistedDate = date;
 				if (articleState.isCurrent(url)) {
 					articleState.setTitle(generatedTitle);
 				}
@@ -685,17 +762,20 @@ export async function runArticle(
 		// the run and re-inserting the row here is exactly what made a deleted
 		// card come back after its run ended.
 		if (!isRunCancelled(url)) {
+			// A source scrape may still be in flight when the run failed before
+			// the TITLE step: land whatever it produced on the card.
+			await resolveVideoInfo();
 			const partial = await decorationTask;
-			// A title resolved by the source (the caller's or the channel
-			// scrape's) must never win over an LLM title this run produced: the
-			// local `title` is authoritative, the decoration only fills a gap.
+			// A stored or scraped title is authoritative; the decoration only
+			// fills a gap when the run has none.
 			const decoratedTitle = title ?? partial.title ?? null;
-			// Only values the decoration actually improved are worth a second
+			// Only values that were not already persisted are worth a second
 			// write: a prefetched thumbnail or a channel resolved by the caller
 			// is already on the row, and rewriting it would cost an upsert (and
 			// its read) per article for nothing.
 			const decorated =
-				(decoratedTitle !== null && decoratedTitle !== title) ||
+				(decoratedTitle !== null && decoratedTitle !== persistedTitle) ||
+				date !== persistedDate ||
 				(partial.thumbnail !== undefined && partial.thumbnail !== thumbnail) ||
 				(partial.mediaDirectory !== undefined && partial.mediaDirectory !== mediaDirectory) ||
 				(partial.profile !== undefined && partial.profile !== profile);
@@ -742,10 +822,11 @@ async function assignForcedFilterCategory(url: string, forcedIds: string[]): Pro
 }
 
 /**
- * Re-runs only the analysis of an article: the windows and the title.
+ * Re-runs only the analysis of an article: the windows.
  *
- * The body is read from the raw file (no re-fetch) and the category is never
- * overwritten: a rerun of the analysis must not move the article to another
+ * The body is read from the raw file (no re-fetch), a stored title is kept
+ * (a titleless article gets one generated from the new summary), and the
+ * category is never overwritten: a rerun must not move the article to another
  * category.
  */
 export async function rerunArticleAnalysis(
@@ -800,18 +881,23 @@ export async function rerunArticleAnalysis(
 		articleState.setFinalStreaming(null);
 	}
 
-	// The title is regenerated from the new summary; the category is left
-	// untouched on purpose.
+	// A stored title is final: a rerun of the analysis never scrapes or
+	// replaces it, and the category is left untouched on purpose. Only a
+	// titleless article gets one generated from the new summary.
 	throwIfRunCancelled(url);
-	if (articleState.isCurrent(url)) {
-		articleState.setStep('title');
-	}
-	const generatedTitle = await buildArticleTitle(analysis.summary);
-	if (generatedTitle) {
-		throwIfRunCancelled(url);
-		await saveArticle(url, { title: generatedTitle });
+	const existing = await getArticleByUrl(url);
+	const storedTitle = normalizeTitle(existing?.title);
+	if (!storedTitle) {
 		if (articleState.isCurrent(url)) {
-			articleState.setTitle(generatedTitle);
+			articleState.setStep('title');
+		}
+		const generatedTitle = await buildArticleTitle(analysis.summary);
+		if (generatedTitle) {
+			throwIfRunCancelled(url);
+			await saveArticle(url, { title: generatedTitle });
+			if (articleState.isCurrent(url)) {
+				articleState.setTitle(generatedTitle);
+			}
 		}
 	}
 

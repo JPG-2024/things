@@ -58,7 +58,7 @@ Fetches what the source gives for free. The step returns in two parts:
 
 The **profile** of a YouTube video is resolved as decoration: the
 `web_profiles` row is read first (zero network) and the embedded Chromium
-scraper (`scrape_youtube_profile` / `get_youtube_video_owner` in
+scraper (`scrape_youtube_profile` / `get_youtube_video_info` in
 `src-tauri/src/youtube_scrape.rs`) is only asked when the row is missing.
 
 Every step asks _"do I already have this?"_ before spending it:
@@ -125,7 +125,10 @@ combined summary.
 
 ### 5. TITLE
 
-One LLM call seeded with the summary. The result is stored in
+A stored title is final: it means the article was already processed, so no
+scrape or LLM call replaces it. A fresh scrape (watch page title, fallback to
+the caller/channel scrape; Readability for web) also wins. Only a titleless
+article gets one LLM call seeded with the summary. The result is stored in
 `web_articles.title`.
 
 ### 6. CATEGORY
@@ -187,9 +190,10 @@ class ArticleManager {
 - `open()` paints the cached data immediately and only enqueues the missing
   analysis.
 - `refresh()` jumps the queue and redoes everything (body, thumbnail,
-  analysis).
-- `rerunAnalysis()` redoes only the windows and the title: the category is
-  never overwritten by a rerun.
+  analysis). It only scrapes the video title when no title is stored.
+- `rerunAnalysis()` redoes only the windows: the category is never overwritten
+  and a stored title is kept (a titleless article gets one from the new
+  summary).
 - `forget()` drops the article from the queue and aborts its in-flight run.
   It is called by **both** delete paths (article page and dashboard selection)
   before the rows go away, because a run always ends by writing its own row:
@@ -278,7 +282,7 @@ ids the capture was enqueued with (a paste made from the **music tab**), the
 article itself, or its channel. The music tab therefore only assigns the
 category: `articleManager.enqueue` adds the music id to `forcedCategoryIds` and
 pins the entry to `mode: 'metadata'`, and that capture also tags the channel so
-every later video of it inherits the rule. The card title comes from the
-channel scrape (the watch page's video list), because no analysis means no LLM
-title. An explicit refresh (`force`) still wins and runs the full pipeline —
-that is the per-article opt-in.
+every later video of it inherits the rule. The card title, date and views come
+from the watch-page scrape (`get_youtube_video_info`), because no analysis means
+no LLM title. An explicit refresh (`force`) still wins and runs the full
+pipeline — that is the per-article opt-in.

@@ -29,7 +29,7 @@ El research terminó. Aquí está la síntesis agrupada por dominio:
 |---|---|---|
 | `extract_web_article` (fetch estático + readabilityrs + SSRF guard) | `src-tauri/src/article_scrape.rs:448-463` | `articleExtractor.ts:22` |
 | `get_youtube_transcript_timed` (emite `flow-status`) | `src-tauri/src/youtube.rs:174-198` | `articleSources.ts:215` |
-| `scrape_youtube_profile` / `get_youtube_video_owner` / `youtube_browser_status` | `youtube_scrape.rs:457-494` | `scrapStore:126,143`, `externalServicesHealth.ts:63` |
+| `scrape_youtube_profile` / `get_youtube_video_info` / `youtube_browser_status` | `youtube_scrape.rs:685-746` | `scrapStore:126,143`, `externalServicesHealth.ts:63` |
 | Chromium único compartido (lazy, `spawn_blocking`) | `browser.rs:16-18,70-100` | ambos scrapers |
 | Perfil remoto Scrapy (`fetch_remote_profile`) | `web_store.rs:2512-2553` | **wrapper muerto** |
 

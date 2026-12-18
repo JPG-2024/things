@@ -81,11 +81,17 @@ pub struct ScrapedFeed {
     pub scroll: ScrollInfo,
 }
 
-/// Owner of a video: the channel handle without the leading `@`.
+/// Watch-page metadata: channel handle, title, publish date and view count.
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct VideoOwner {
+#[serde(rename_all = "camelCase")]
+pub struct VideoInfo {
     pub id: String,
+    /// Channel handle, e.g. `@syntaxfm`.
     pub profile: String,
+    pub title: Option<String>,
+    /// ISO date (`YYYY-MM-DD`).
+    pub published_at: Option<String>,
+    pub view_count: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,13 +165,70 @@ const HEADER_TEXT_JS: &str = r##"(() => {
     return el.innerText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 })()"##;
 
-/// First `@handle` linked from the watch page, which is the video owner.
-const VIDEO_OWNER_JS: &str = r##"(() => {
-    const handles = Array.from(document.querySelectorAll('a'))
-        .map((a) => (a.href.match(/\/@([^/?#&]+)/) ?? [])[1])
-        .filter(Boolean);
-    const unique = [...new Set(handles)];
-    return unique.length ? `@${unique[0]}` : null;
+/// First `@handle` linked from the watch page, plus the metadata shown in the
+/// watch header. Every field falls back to another place YouTube renders it.
+const VIDEO_INFO_JS: &str = r##"(() => {
+    const text = (value) => (typeof value === 'string' ? value.trim() : '');
+    const player = globalThis.ytInitialPlayerResponse ?? {};
+    const details = player.videoDetails ?? {};
+    const microformat = player.microformat?.playerMicroformatRenderer ?? {};
+    const meta = (name) => {
+        const el = document.querySelector(`meta[name="${name}"], meta[itemprop="${name}"]`);
+        return text(el?.content);
+    };
+
+    let profile = null;
+    for (const anchor of document.querySelectorAll('a[href*="/@"]')) {
+        const match = (anchor.href ?? '').match(/\/@([^/?#&]+)/);
+        if (match) {
+            profile = `@${match[1]}`;
+            break;
+        }
+    }
+
+    const title = [
+        document.querySelector('h1.ytd-watch-metadata h1')?.innerText,
+        document.querySelector('ytd-watch-metadata #title h1')?.innerText,
+        document.querySelector('h1.title yt-formatted-string')?.innerText,
+        document.querySelector('h1')?.innerText,
+        details.title,
+        document.title?.replace(/\s*-\s*YouTube\s*$/i, '')
+    ]
+        .map(text)
+        .find(Boolean) ?? null;
+
+    const rawDate = [
+        details.publishDate,
+        microformat.publishDate,
+        microformat.uploadDate,
+        meta('datePublished'),
+        meta('uploadDate')
+    ]
+        .map(text)
+        .find(Boolean) ?? '';
+    const dateMatch = rawDate.match(/\d{4}-\d{2}-\d{2}/);
+    const publishedAt = dateMatch ? dateMatch[0] : null;
+
+    // Exact counts come from the player state; the DOM fallback only accepts
+    // digit-group strings so localized compact labels ("1.2M views") never
+    // turn into a wrong exact number.
+    const parseViews = (value) => {
+        if (value === null || value === undefined) return null;
+        const raw = String(value).trim();
+        if (!raw) return null;
+        if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, Math.round(value));
+        if (!/^[\d.,\s]+$/.test(raw)) return null;
+        const digits = raw.replace(/[^\d]/g, '');
+        return digits ? Number(digits) : null;
+    };
+    const viewCount = parseViews(
+        details.viewCount ??
+            microformat.viewCount ??
+            meta('interactionCount') ??
+            document.querySelector('.view-count')?.innerText
+    );
+
+    return { profile, title, publishedAt, viewCount };
 })()"##;
 
 fn collect_videos(page: &Page) -> Result<Vec<ScrapedVideo>, String> {
@@ -532,11 +595,62 @@ fn feed_sync(
     result
 }
 
-fn video_owner_sync(state: &BrowserState, id: &str) -> Result<VideoOwner, String> {
+#[derive(Deserialize)]
+struct RawVideoInfo {
+    profile: Option<String>,
+    title: Option<String>,
+    #[serde(rename = "publishedAt")]
+    published_at: Option<String>,
+    #[serde(rename = "viewCount")]
+    view_count: Option<serde_json::Value>,
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn extract_iso_date(raw: &str) -> Option<String> {
+    raw.as_bytes().windows(10).find_map(|window| {
+        let candidate = std::str::from_utf8(window).ok()?;
+        let bytes = candidate.as_bytes();
+        let valid = bytes[4] == b'-'
+            && bytes[7] == b'-'
+            && bytes[..4].iter().all(u8::is_ascii_digit)
+            && bytes[5..7].iter().all(u8::is_ascii_digit)
+            && bytes[8..].iter().all(u8::is_ascii_digit);
+        valid.then(|| candidate.to_string())
+    })
+}
+
+fn parse_view_count(value: Option<serde_json::Value>) -> Option<u64> {
+    match value? {
+        serde_json::Value::Number(number) => number.as_u64(),
+        serde_json::Value::String(text) => text.trim().parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
+fn parse_video_info(id: &str, value: serde_json::Value) -> Result<VideoInfo, String> {
+    let raw: RawVideoInfo = serde_json::from_value(value)
+        .map_err(|error| format!("Unexpected video info shape: {error}"))?;
+    let profile = non_empty(raw.profile)
+        .ok_or_else(|| format!("Could not resolve the channel of video {id}"))?;
+    Ok(VideoInfo {
+        id: id.to_string(),
+        profile,
+        title: non_empty(raw.title),
+        published_at: raw.published_at.as_deref().and_then(extract_iso_date),
+        view_count: parse_view_count(raw.view_count),
+    })
+}
+
+fn video_info_sync(state: &BrowserState, id: &str) -> Result<VideoInfo, String> {
     let browser = state.browser()?;
     let page = open_page(&browser)?;
 
-    let result = (|| -> Result<VideoOwner, String> {
+    let result = (|| -> Result<VideoInfo, String> {
         let url = format!("https://{DOMAIN}/watch?v={id}");
         navigate(
             &page,
@@ -548,20 +662,15 @@ fn video_owner_sync(state: &BrowserState, id: &str) -> Result<VideoOwner, String
         // `#content` is a skeleton shell; the owner's @handle anchor renders
         // later, so waiting for it (not for the shell) is what matters.
         wait_for_selector(&page, "a[href*='/@']", SELECTOR_TIMEOUT)?;
+        // The watch metadata usually renders next to the owner; best effort,
+        // because the player state still carries the fields if the DOM lags.
+        let _ = wait_for_selector(&page, "ytd-watch-metadata, h1.title", HEADER_TIMEOUT);
 
         let value = page
-            .evaluate(VIDEO_OWNER_JS, None, ActionOptions::default())
-            .map_err(|error| format!("Owner read failed: {error}"))?;
+            .evaluate(VIDEO_INFO_JS, None, ActionOptions::default())
+            .map_err(|error| format!("Video info read failed: {error}"))?;
 
-        let profile = value
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| format!("Could not resolve the channel of video {id}"))?;
-
-        Ok(VideoOwner {
-            id: id.to_string(),
-            profile,
-        })
+        parse_video_info(id, value)
     })();
 
     let _ = page.close(Default::default());
@@ -609,17 +718,18 @@ pub async fn scrape_youtube_feed(
         .map_err(|error| format!("Feed scrape task failed: {error}"))?
 }
 
-/// Resolves the owner (`@handle`) of a video id.
+/// Resolves the watch-page info of a video id: owner handle, title, publish
+/// date and view count.
 #[tauri::command]
-pub async fn get_youtube_video_owner(
+pub async fn get_youtube_video_info(
     state: tauri::State<'_, BrowserState>,
     video_id: String,
-) -> Result<VideoOwner, String> {
+) -> Result<VideoInfo, String> {
     let state = state.inner().clone();
 
-    tauri::async_runtime::spawn_blocking(move || video_owner_sync(&state, &video_id))
+    tauri::async_runtime::spawn_blocking(move || video_info_sync(&state, &video_id))
         .await
-        .map_err(|error| format!("Video owner task failed: {error}"))?
+        .map_err(|error| format!("Video info task failed: {error}"))?
 }
 
 /// Whether a Chromium binary is available to the scrapers, so the UI can tell
@@ -861,13 +971,77 @@ mod tests {
     }
 
     #[test]
+    fn parse_video_info_reads_owner_title_date_and_views() {
+        let info = parse_video_info(
+            "abc123",
+            serde_json::json!({
+                "profile": " @syntaxfm ",
+                "title": "  Episode 1  ",
+                "publishedAt": "2026-12-17T10:00:00Z",
+                "viewCount": 1234567
+            }),
+        )
+        .expect("valid video info");
+
+        assert_eq!(info.id, "abc123");
+        assert_eq!(info.profile, "@syntaxfm");
+        assert_eq!(info.title.as_deref(), Some("Episode 1"));
+        assert_eq!(info.published_at.as_deref(), Some("2026-12-17"));
+        assert_eq!(info.view_count, Some(1234567));
+    }
+
+    #[test]
+    fn parse_video_info_accepts_missing_optional_fields() {
+        let info = parse_video_info(
+            "abc123",
+            serde_json::json!({
+                "profile": "@syntaxfm",
+                "title": "   ",
+                "publishedAt": null,
+                "viewCount": "42"
+            }),
+        )
+        .expect("valid video info");
+
+        assert_eq!(info.title, None);
+        assert_eq!(info.published_at, None);
+        assert_eq!(info.view_count, Some(42));
+    }
+
+    #[test]
+    fn parse_video_info_rejects_a_missing_owner() {
+        let error = parse_video_info(
+            "abc123",
+            serde_json::json!({ "profile": null, "title": "Episode" }),
+        )
+        .expect_err("owner is required");
+
+        assert!(error.contains("Could not resolve the channel of video abc123"));
+    }
+
+    #[test]
+    fn extract_iso_date_finds_the_embedded_date() {
+        assert_eq!(
+            extract_iso_date("2026-12-17T10:00:00Z"),
+            Some("2026-12-17".to_string())
+        );
+        assert_eq!(extract_iso_date("not a date"), None);
+    }
+
+    #[test]
     #[ignore = "needs Chromium and network access"]
-    fn live_video_owner_resolves_a_handle() {
+    fn live_video_info_reads_handle_title_date_and_views() {
         let state = BrowserState::default();
-        let owner = video_owner_sync(&state, "dQw4w9WgXcQ").expect("owner scrape failed");
+        let info = video_info_sync(&state, "dQw4w9WgXcQ").expect("video info scrape failed");
         state.close_browser();
 
-        assert!(owner.profile.starts_with('@'), "got {:?}", owner.profile);
+        assert!(info.profile.starts_with('@'), "got {:?}", info.profile);
+        assert!(info.title.as_deref().is_some_and(|title| !title.is_empty()));
+        assert!(info
+            .published_at
+            .as_deref()
+            .is_some_and(|date| date.len() == 10));
+        assert!(info.view_count.is_some());
     }
 
     // Authenticated feeds: these need the app profile to hold a live YouTube

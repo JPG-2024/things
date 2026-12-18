@@ -350,7 +350,7 @@ Use a reactive options function (getter) when the hotkey should only fire under 
 
 - Both scrapers run in-process through the `rustwright` crate (same CDP engine
   the old Node scraper used). There is no sidecar and no HTTP scraping service:
-  YouTube calls `scrape_youtube_profile` / `get_youtube_video_owner` and web
+  YouTube calls `scrape_youtube_profile` / `get_youtube_video_info` and web
   articles call `extract_web_article`, all with `invoke`.
 - `rustwright` is pinned (`=0.3.1`) because the crate is alpha.
 - `browser.rs` owns the single Chromium: one per process, launched lazily and

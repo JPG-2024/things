@@ -20,6 +20,7 @@ import { viewState } from '@/stores/viewStore.svelte';
 import type { ArticleSource } from '@/types/articleAnalysis.types';
 import type { KnownProfile } from '@/runners/articleRunner';
 import type { YouTubeChapter, YouTubeTranscriptPayload } from '@/types/youtube.types';
+import type { YoutubeVideoInfo } from '@/stores/scrapStore.svelte';
 
 /** What a source produced for one article. */
 export interface SourceResult {
@@ -72,6 +73,12 @@ export interface SourceFetch {
 	 * decoration never rejects.
 	 */
 	decoration: Promise<Partial<SourceResult>>;
+	/**
+	 * Watch-page info (title, date, views) scraped in parallel with the body.
+	 * Only present when the run is allowed to scrape: fresh capture or forced
+	 * refresh, with no stored title and no title supplied by the caller.
+	 */
+	videoInfo?: Promise<YoutubeVideoInfo | null>;
 }
 
 /** An empty source result: every field is filled by the caller. */
@@ -193,6 +200,11 @@ export async function fetchYouTubeSource(
 		/** Title the caller already knows (the channel scrape carries it). */
 		title?: string;
 		/**
+		 * Scrapes the watch-page info for title/date/views. The runner only
+		 * enables it for a fresh capture or a refresh without a stored title.
+		 */
+		scrapeInfo?: boolean;
+		/**
 		 * Called as soon as the thumbnail file exists, which can be while the
 		 * transcript is still being fetched. Lets the view paint it without
 		 * waiting for the rest of the card.
@@ -210,6 +222,18 @@ export async function fetchYouTubeSource(
 	// The channel scrape already knows the title: a metadata capture stores
 	// it instead of leaving the card without one until a `full` run.
 	source.title = options.title ?? null;
+
+	const videoInfoTask: Promise<YoutubeVideoInfo | null> | null = options.scrapeInfo
+		? (async () => {
+				try {
+					const { scrapStore } = await import('@/stores/scrapStore.svelte');
+					return await scrapStore.getYoutubeVideoInfo(videoId);
+				} catch (error) {
+					console.warn('[articleSources] youtube video info scrape failed', error);
+					return null;
+				}
+			})()
+		: null;
 
 	// Body: the stored text when there is one, the transcript otherwise. A
 	// missing transcript must not abort the run: the card is already being
@@ -260,7 +284,14 @@ export async function fetchYouTubeSource(
 
 	const profileTask = (async (): Promise<Partial<SourceResult>> => {
 		try {
-			return await resolveYouTubeProfile(url, videoId, options.profile);
+			const videoInfo = videoInfoTask ? await videoInfoTask : undefined;
+			return await resolveYouTubeProfile(
+				url,
+				videoId,
+				options.profile,
+				videoInfoTask ? (videoInfo ?? null) : undefined,
+				options.scrapeInfo === true
+			);
 		} catch (error) {
 			console.warn('[articleSources] youtube profile resolve failed', error);
 			return {};
@@ -277,7 +308,7 @@ export async function fetchYouTubeSource(
 		source.chapters = chapters;
 	}
 
-	return { source, decoration };
+	return { source, decoration, ...(videoInfoTask ? { videoInfo: videoInfoTask } : {}) };
 }
 
 /**
@@ -290,7 +321,9 @@ export async function fetchYouTubeSource(
 async function resolveYouTubeProfile(
 	url: string,
 	videoId: string,
-	knownProfile?: KnownProfile
+	knownProfile?: KnownProfile,
+	videoInfo?: YoutubeVideoInfo | null,
+	includeScrapedTitle = false
 ): Promise<Partial<SourceResult>> {
 	if (knownProfile) {
 		// The caller resolved the channel before queuing the run (a profile
@@ -315,7 +348,7 @@ async function resolveYouTubeProfile(
 		};
 	}
 
-	const scraped = await scrapStore.getProfileInfoFromVideo(videoId);
+	const scraped = await scrapStore.getProfileInfoFromVideo(videoId, videoInfo);
 	if (!scraped) return {};
 
 	const profileId = scraped.id.replace(/\./g, '');
@@ -342,7 +375,7 @@ async function resolveYouTubeProfile(
 		// The channel scrape also returned the title: a `metadata` capture
 		// (music, capture-only) would otherwise keep a titleless card until an
 		// analysis that will never run.
-		...(scraped.title ? { title: scraped.title } : {})
+		...(includeScrapedTitle && scraped.title ? { title: scraped.title } : {})
 	};
 }
 

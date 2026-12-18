@@ -9,7 +9,7 @@ pub use crate::browser_session::{web_login, web_session_status};
 
 mod youtube_scrape;
 pub use crate::youtube_scrape::{
-    get_youtube_video_owner, scrape_youtube_feed, scrape_youtube_profile, set_youtube_browser_path,
+    get_youtube_video_info, scrape_youtube_feed, scrape_youtube_profile, set_youtube_browser_path,
     youtube_browser_status,
 };
 
@@ -282,7 +282,7 @@ pub fn run() {
             get_youtube_transcript_timed_text,
             scrape_youtube_profile,
             scrape_youtube_feed,
-            get_youtube_video_owner,
+            get_youtube_video_info,
             youtube_browser_status,
             set_youtube_browser_path,
             web_login,
