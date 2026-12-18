@@ -319,7 +319,7 @@
 
 	.markdown-container :global(p) {
 		padding: 0.5rem 0;
-		line-height: 2;
+		line-height: 1.8;
 		margin:
 			0,
 			5rem 0;
@@ -455,7 +455,8 @@
 	.markdown-container :global(li) {
 		color: var(--gray-200);
 		list-style-type: square;
-		line-height: 2.1;
+		line-height: 1.8;
+		padding-block: 0.4em;
 	}
 
 	.markdown-container :global(li::marker) {
