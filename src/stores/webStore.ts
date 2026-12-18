@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getMediaSrc, isResolvedMediaSrc } from '@/lib/utils/files';
-import { pickRandomVideoCandidate } from '@/lib/utils/youtube/helpers';
+import { pickRandomVideoCandidate } from '@/lib/utils/youtube';
 import { parseAnalysisEntities } from '@/lib/utils/entities';
 import { errorStore } from '@/stores/errorStore.svelte';
 import type { AnalysisEntity, ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';

@@ -1,6 +1,5 @@
 import type { YouTubePlayerContext } from '@/types/youtube.types';
-import { youTubeVideoId } from '@/lib/utils/youtube/helpers';
-import { getYouTubeThumbnailUrl } from '@/lib/utils/youtube';
+import { getYouTubeThumbnailUrl, youTubeVideoId } from '@/lib/utils/youtube';
 
 /**
  * Global floating video player state. The player component itself is mounted

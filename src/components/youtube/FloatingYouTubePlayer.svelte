@@ -7,8 +7,7 @@
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { openProfile } from '@/lib/utils/url';
-	import { getYouTubeThumbnailUrl } from '@/lib/utils/youtube';
-	import { isYouTubeEndedEvent, youTubeVideoId } from '@/lib/utils/youtube/helpers';
+	import { getYouTubeThumbnailUrl, isYouTubeEndedEvent, youTubeVideoId } from '@/lib/utils/youtube';
 	import { playerStore } from '@/stores/playerStore.svelte';
 	import { viewState, voiceSettingsState } from '@/stores/viewStore.svelte';
 	import { ttsState } from '@/stores/ttsStore.svelte';

@@ -2,9 +2,8 @@
 	import { onMount, untrack } from 'svelte';
 	import { fade } from 'svelte/transition';
 	import { articleState } from '@/stores/articleStore.svelte';
-	import type { ArticleRecord } from '@/stores/webStore';
 	import { viewState } from '@/stores/viewStore.svelte';
-	import ArticleItem from '@/components/ArticleItem/ArticleItem.svelte';
+	import ArticleThumbnail from '@/components/ArticleItem/ArticleThumbnail.svelte';
 	import RevealText from '@/components/RevealText.svelte';
 	import ArticleCategoryEditor from '@/components/ArticleCategoryEditor.svelte';
 	import ArticleToolbar from '@/components/ArticleToolbar.svelte';
@@ -13,7 +12,7 @@
 	import MarkdownModal from './MarkdownModal.svelte';
 	import MarkdownRenderer from './MarkdownRenderer.svelte';
 	import { readRawContent } from '@/lib/utils/rawContent';
-	import { isYouTubeUrl } from '@/lib/utils/youtube/helpers';
+	import { isYouTubeUrl } from '@/lib/utils/youtube';
 	import { openProfile } from '@/lib/utils/url';
 	import { downloadFavicon, faviconSrcForDomain } from '@/lib/urlRouter/faviconDownloader';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
@@ -54,23 +53,6 @@
 	/** Resolved src (dev `/@fs`, prod asset src); `thumbnail` alone is a raw media filename. */
 	const thumbnailSrc = $derived(article.thumbnailSrc);
 
-	/** The open article mapped to the list card's shape, so the layout reuses
-	 *  the exact thumbnail (and YouTube play affordance) the list renders. */
-	const listArticle = $derived<ArticleRecord>({
-		id: article.url,
-		url: article.url || null,
-		title: article.title,
-		thumbnail: article.thumbnail,
-		thumbnailSrc,
-		profile: article.profile,
-		domain: article.domain,
-		profilePictureSrc: article.profilePictureSrc
-	});
-
-	// The card is inert here: the article is already open. The play icon keeps
-	// its own handler and opens the floating player.
-	const noop = () => {};
-
 	// Svelte only plays a *local* intro (`transition:`/`in:`) when the enclosing
 	// {#if} block effect has already executed at least once — `REACTION_RAN` is
 	// set after the block's fn returns, so a branch created during that first
@@ -85,8 +67,8 @@
 	});
 
 	/**
-	 * Whether the left cell has something to render. Without it the fixed
-	 * 300px track would sit empty, so the title column takes both columns.
+	 * Whether the left cell has something to render. Without it the media
+	 * track would sit empty, so the title column takes both columns.
 	 */
 	const hasMedia = $derived(mediaIntroReady && Boolean(thumbnailSrc));
 
@@ -179,16 +161,15 @@
 
 	{#if hasMedia}
 		<div class="media-col" transition:fade={{ duration: 200 }}>
-			<ArticleItem
-				article={listArticle}
-				layoutKey="grid"
-				contentMode="thumbnail"
-				thumbnailOnly
-				thumbnailSize="fill"
+			<ArticleThumbnail
+				src={thumbnailSrc}
+				url={article.url}
+				width={380}
+				height={210}
+				fallbackText={article.title?.slice(0, 80) ?? ''}
+				tooltip={article.title}
 				showPlayAlways
-				onClick={noop}
-				onHoverEnter={noop}
-				onHoverLeave={noop}
+				preferYouTubeQuality="high"
 			/>
 		</div>
 	{/if}
@@ -219,10 +200,10 @@
 				{/if}
 			</div>
 			<div class="toolbar-controls">
+				<ArticleToolbar onOpenFullContent={openFullContent} />
 				{#if article.url && article.status !== 'running'}
 					<ArticleCategoryEditor articleUrl={article.url} value={article.categories} />
 				{/if}
-				<ArticleToolbar onOpenFullContent={openFullContent} />
 			</div>
 		</div>
 	</div>
@@ -266,17 +247,18 @@
 		padding: 4rem;
 		padding-top: 0.1rem;
 		display: grid;
-		grid-template-columns: 220px minmax(0, 1fr);
+		grid-template-columns: auto minmax(0, 1fr);
 		column-gap: 1.5rem;
 		row-gap: 1rem;
 		align-items: start;
 	}
 
-	/* Fixed track holding the list-style article thumbnail (with its YouTube
-	 * play affordance). */
+	/* The track follows the thumbnail's explicit size (with its YouTube play
+	 * affordance) instead of pinning a width here. */
 	.media-col {
 		grid-column: 1;
-		width: 200px;
+		width: fit-content;
+		max-width: 100%;
 		min-width: 0;
 	}
 
@@ -284,7 +266,9 @@
 		grid-column: 2;
 		min-width: 0;
 		display: flex;
-		flex-direction: column;
+		align-items: center;
+		width: 100%;
+		height: 100%;
 	}
 
 	/* No thumbnail on this article: the title takes the whole row. */
@@ -368,8 +352,9 @@
 
 	.toolbar-controls {
 		display: flex;
-		align-items: center;
-		gap: 2rem;
+		flex-direction: column;
+		align-items: start;
+		gap: 1rem;
 	}
 
 	.title-row {
@@ -429,11 +414,8 @@
 
 		.media-col {
 			grid-column: 1;
-			width: min(300px, 100%);
-		}
-
-		.meta-col {
-			grid-column: 1;
+			width: fit-content;
+			max-width: 100%;
 		}
 	}
 </style>

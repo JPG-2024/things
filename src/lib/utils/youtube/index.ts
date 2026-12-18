@@ -1,55 +1,17 @@
-/**
- * Removes the 'pp' query parameter from a YouTube URL.
- * @param url The YouTube URL string.
- * @returns The URL without the 'pp' parameter.
- */
-export function removeYTPpParam(url: string): string {
-	try {
-		const urlObj = new URL(url);
-		urlObj.searchParams.delete('pp');
-		return urlObj.toString();
-	} catch {
-		return url;
-	}
+export const YOUTUBE_THUMBNAIL_QUALITIES = [
+	'default',
+	'medium',
+	'high',
+	'standard',
+	'maxres'
+] as const;
+
+export type YouTubeThumbnailQuality = (typeof YOUTUBE_THUMBNAIL_QUALITIES)[number];
+
+export function isYouTubeThumbnailQuality(value: string): value is YouTubeThumbnailQuality {
+	return (YOUTUBE_THUMBNAIL_QUALITIES as readonly string[]).includes(value);
 }
 
-export function removeYTTimeParam(url: string): string {
-	try {
-		const urlObj = new URL(url);
-		urlObj.searchParams.delete('t');
-		return urlObj.toString();
-	} catch {
-		return url;
-	}
-}
-
-/**
- * Returns a canonical YouTube video URL containing only the video id.
- * Strips tracking params (?si=, ?list=, ?t=, ?pp=, ...) that would otherwise
- * produce duplicate articles for the same video.
- */
-export function normalizeYouTubeUrl(url: string): string {
-	try {
-		const urlObj = new URL(url);
-		const isYouTubeHost =
-			urlObj.hostname === 'youtube.com' ||
-			urlObj.hostname === 'www.youtube.com' ||
-			urlObj.hostname === 'youtu.be' ||
-			urlObj.hostname === 'www.youtu.be' ||
-			urlObj.hostname === 'm.youtube.com';
-		if (!isYouTubeHost) return url;
-
-		let videoId = urlObj.searchParams.get('v');
-		if (!videoId && (urlObj.hostname === 'youtu.be' || urlObj.hostname === 'www.youtu.be')) {
-			videoId = urlObj.pathname.split('/').filter(Boolean)[0] ?? null;
-		}
-
-		if (!videoId) return url;
-		return `https://www.youtube.com/watch?v=${videoId}`;
-	} catch {
-		return url;
-	}
-}
 /**
  * Extracts the YouTube video id out of any of its URL shapes.
  */
@@ -80,6 +42,30 @@ export function youTubeVideoId(url: string): string | null {
 
 export function isYouTubeUrl(url: string | null | undefined): boolean {
 	return typeof url === 'string' && youTubeVideoId(url) !== null;
+}
+
+/**
+ * Returns a canonical YouTube video URL containing only the video id.
+ * Strips tracking params (?si=, ?list=, ?t=, ?pp=, ...) that would otherwise
+ * produce duplicate articles for the same video.
+ */
+export function normalizeYouTubeUrl(url: string): string {
+	const videoId = youTubeVideoId(url);
+	return videoId ? `https://www.youtube.com/watch?v=${videoId}` : url;
+}
+
+export function getYouTubeThumbnailUrl(
+	videoId: string,
+	quality: YouTubeThumbnailQuality = 'medium'
+): string {
+	const qualityMap: Record<YouTubeThumbnailQuality, string> = {
+		default: 'default.jpg',
+		medium: 'mqdefault.jpg',
+		high: 'hqdefault.jpg',
+		standard: 'sddefault.jpg',
+		maxres: 'maxresdefault.jpg'
+	};
+	return `https://i.ytimg.com/vi/${videoId}/${qualityMap[quality]}`;
 }
 
 /**
@@ -146,12 +132,6 @@ export function buildYouTubeProfileUrl(handleOrUrl: string): string {
 	}
 	// Bare handle without @ (legacy)
 	return `https://www.youtube.com/@${v.replace(/^@/, '')}`;
-}
-
-export function normalizeYouTubeHandle(handle: string): string {
-	const v = handle.trim();
-	if (!v) return v;
-	return v.startsWith('@') ? v : `@${v.replace(/^@/, '')}`;
 }
 
 /** Formats seconds as `M:SS` (or `H:MM:SS` past an hour). */

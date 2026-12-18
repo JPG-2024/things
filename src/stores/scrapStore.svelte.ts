@@ -1,10 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import {
 	buildYouTubeProfileUrl,
+	getYouTubeThumbnailUrl,
 	normalizeYouTubeUrl,
 	youTubeVideoId
-} from '@/lib/utils/youtube/helpers';
-import { getYouTubeThumbnailUrl } from '@/lib/utils/youtube';
+} from '@/lib/utils/youtube';
 import { downloadImageUrl, getMediaSrc } from '@/lib/utils/files';
 import { assignCategoriesToArticles, getProfileCategories, saveProfile } from '@/stores/webStore';
 import { viewState } from '@/stores/viewStore.svelte';

@@ -13,8 +13,12 @@ import { isRawArticleUrl } from '@/lib/utils/rawArticles';
 import { extractArticle } from '@/lib/utils/articleExtractor';
 import { downloadImageUrl, getMediaSrc } from '@/lib/utils/files';
 import { downloadFavicon } from '@/lib/urlRouter/faviconDownloader';
-import { getYouTubeThumbnailUrl } from '@/lib/utils/youtube';
-import { buildYouTubeProfileUrl, isYouTubeUrl, youTubeVideoId } from '@/lib/utils/youtube/helpers';
+import {
+	buildYouTubeProfileUrl,
+	getYouTubeThumbnailUrl,
+	isYouTubeUrl,
+	youTubeVideoId
+} from '@/lib/utils/youtube';
 import { getProfile, saveProfile } from '@/stores/webStore';
 import { viewState } from '@/stores/viewStore.svelte';
 import type { ArticleSource } from '@/types/articleAnalysis.types';

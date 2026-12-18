@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import {
 	formatYouTubeTimestamp,
+	getYouTubeThumbnailUrl,
 	isYouTubeEndedEvent,
+	isYouTubeThumbnailQuality,
 	isYouTubeUrl,
+	normalizeYouTubeUrl,
 	pickRandomVideoCandidate,
 	youTubeVideoId
-} from './helpers';
+} from './index';
 
 describe('youTubeVideoId', () => {
 	test('reads the id of every supported URL shape', () => {
@@ -40,6 +43,57 @@ describe('isYouTubeUrl', () => {
 		expect(isYouTubeUrl('')).toBe(false);
 		expect(isYouTubeUrl(null)).toBe(false);
 		expect(isYouTubeUrl(undefined)).toBe(false);
+	});
+});
+
+describe('normalizeYouTubeUrl', () => {
+	test('canonicalizes every video URL shape to watch?v=', () => {
+		expect(normalizeYouTubeUrl('https://www.youtube.com/watch?v=abc123&si=tracking')).toBe(
+			'https://www.youtube.com/watch?v=abc123'
+		);
+		expect(normalizeYouTubeUrl('https://youtu.be/abc123?t=42')).toBe(
+			'https://www.youtube.com/watch?v=abc123'
+		);
+		expect(normalizeYouTubeUrl('https://www.youtube.com/shorts/abc123')).toBe(
+			'https://www.youtube.com/watch?v=abc123'
+		);
+		expect(normalizeYouTubeUrl('https://www.youtube.com/live/abc123?feature=share')).toBe(
+			'https://www.youtube.com/watch?v=abc123'
+		);
+		expect(normalizeYouTubeUrl('https://www.youtube.com/embed/abc123')).toBe(
+			'https://www.youtube.com/watch?v=abc123'
+		);
+	});
+
+	test('leaves non-video urls untouched', () => {
+		expect(normalizeYouTubeUrl('https://example.com/post?v=abc123')).toBe(
+			'https://example.com/post?v=abc123'
+		);
+		expect(normalizeYouTubeUrl('https://www.youtube.com/@syntaxfm')).toBe(
+			'https://www.youtube.com/@syntaxfm'
+		);
+		expect(normalizeYouTubeUrl('raw-article')).toBe('raw-article');
+	});
+});
+
+describe('getYouTubeThumbnailUrl', () => {
+	test('uses i.ytimg.com and maps qualities to their filenames', () => {
+		expect(getYouTubeThumbnailUrl('abc123')).toBe('https://i.ytimg.com/vi/abc123/mqdefault.jpg');
+		expect(getYouTubeThumbnailUrl('abc123', 'high')).toBe(
+			'https://i.ytimg.com/vi/abc123/hqdefault.jpg'
+		);
+		expect(getYouTubeThumbnailUrl('abc123', 'maxres')).toBe(
+			'https://i.ytimg.com/vi/abc123/maxresdefault.jpg'
+		);
+	});
+});
+
+describe('isYouTubeThumbnailQuality', () => {
+	test('accepts supported qualities and rejects anything else', () => {
+		expect(isYouTubeThumbnailQuality('high')).toBe(true);
+		expect(isYouTubeThumbnailQuality('maxres')).toBe(true);
+		expect(isYouTubeThumbnailQuality('ultra')).toBe(false);
+		expect(isYouTubeThumbnailQuality('')).toBe(false);
 	});
 });
 

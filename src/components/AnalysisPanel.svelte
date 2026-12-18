@@ -12,7 +12,7 @@
 	import { articleManager } from '@/runners/articleManager.svelte';
 	import { readRawWindow } from '@/lib/utils/rawContent';
 	import { detectSource } from '@/runners/articleSources';
-	import { isYouTubeUrl } from '@/lib/utils/youtube/helpers';
+	import { isYouTubeUrl } from '@/lib/utils/youtube';
 	import {
 		clampWindowLevel,
 		WINDOW_DIVISOR_LADDER,

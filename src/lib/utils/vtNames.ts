@@ -1,4 +1,4 @@
-import { normalizeYouTubeUrl } from '@/lib/utils/youtube/helpers';
+import { normalizeYouTubeUrl } from '@/lib/utils/youtube';
 
 /**
  * View transitions are disabled on WebKitGTK (Tauri's Linux webview):

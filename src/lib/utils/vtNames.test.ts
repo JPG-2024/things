@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { toVTName, toThumbnailVTName } from './vtNames';
-import { normalizeYouTubeUrl } from '@/lib/utils/youtube/helpers';
+import { normalizeYouTubeUrl } from '@/lib/utils/youtube';
 
 describe('toVTName', () => {
 	test('produces a valid CSS ident starting with a letter', () => {

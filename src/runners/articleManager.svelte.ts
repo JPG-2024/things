@@ -18,7 +18,7 @@ import {
 	resolveArticleCategories
 } from '@/runners/shared/taskFactories';
 import { ensureAudioContext } from '@/lib/audioContextManager';
-import { normalizeYouTubeUrl } from '@/lib/utils/youtube/helpers';
+import { normalizeYouTubeUrl } from '@/lib/utils/youtube';
 import {
 	getArticleAnalysis,
 	getArticleByUrl,

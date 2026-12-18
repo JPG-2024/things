@@ -5,7 +5,7 @@
 	import { articleManager } from '@/runners/articleManager.svelte';
 	import { playerStore } from '@/stores/playerStore.svelte';
 	import { hasChapterText } from '@/lib/utils/chapterText';
-	import { formatYouTubeTimestamp, youTubeVideoId } from '@/lib/utils/youtube/helpers';
+	import { formatYouTubeTimestamp, youTubeVideoId } from '@/lib/utils/youtube';
 	import type { YouTubeChapter } from '@/types/youtube.types';
 
 	const article = $derived(articleState.currentArticle);

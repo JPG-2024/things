@@ -5,7 +5,7 @@
 	import { createBackHotkey, navigateBack } from '@/stores/navigationHistory.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import { playerStore } from '@/stores/playerStore.svelte';
-	import { isYouTubeUrl } from '@/lib/utils/youtube/helpers';
+	import { isYouTubeUrl } from '@/lib/utils/youtube';
 	import Icon from './Icon.svelte';
 	import type { Snippet } from 'svelte';
 

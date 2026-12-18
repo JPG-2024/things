@@ -7,7 +7,7 @@
 import { viewState } from '@/stores/viewStore.svelte';
 import { articleManager } from '@/runners/articleManager.svelte';
 import { deleteArticleByUrl } from '@/stores/webStore';
-import { normalizeYouTubeUrl } from '@/lib/utils/youtube/helpers';
+import { normalizeYouTubeUrl } from '@/lib/utils/youtube';
 import { detectSource } from '@/runners/articleSources';
 import type { ArticleMode } from '@/types/articleAnalysis.types';
 

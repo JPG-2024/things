@@ -1,6 +1,10 @@
 <script lang="ts">
 	import { tooltip as tooltipAction } from '@/lib/actions/tooltip';
-	import { youTubeVideoId } from '@/lib/utils/youtube/helpers';
+	import {
+		getYouTubeThumbnailUrl,
+		isYouTubeThumbnailQuality,
+		youTubeVideoId
+	} from '@/lib/utils/youtube';
 	import { playerStore } from '@/stores/playerStore.svelte';
 	import Icon from '@/components/Icon.svelte';
 	import ArticleTitle from './ArticleTitle.svelte';
@@ -18,6 +22,12 @@
 		tooltip?: string | null;
 		/** Keeps the YouTube play affordance visible without hover. */
 		showPlayAlways?: boolean;
+		/**
+		 * For YouTube video URLs, preloads the CDN thumbnail at this quality
+		 * (`default`, `medium`, `high`, `standard`, `maxres`) and swaps it in when
+		 * it loads. `src` stays as the fallback if the remote request fails.
+		 */
+		preferYouTubeQuality?: string;
 	}
 
 	let {
@@ -29,7 +39,8 @@
 		fallbackVariant = 'text',
 		unread = false,
 		tooltip = null,
-		showPlayAlways = false
+		showPlayAlways = false,
+		preferYouTubeQuality = undefined
 	}: Props = $props();
 
 	// A fixed box (explicit width + height) opts out of the fluid 16:9 ratio.
@@ -49,6 +60,42 @@
 	// Only YouTube videos can be played in the floating player.
 	const videoId = $derived(url ? youTubeVideoId(url) : null);
 
+	const preferredThumbnailSrc = $derived(
+		preferYouTubeQuality && videoId && isYouTubeThumbnailQuality(preferYouTubeQuality)
+			? getYouTubeThumbnailUrl(videoId, preferYouTubeQuality)
+			: null
+	);
+
+	let loadedPreferredSrc = $state<string | null>(null);
+
+	$effect(() => {
+		const remote = preferredThumbnailSrc;
+		loadedPreferredSrc = null;
+		if (!remote) return;
+
+		let active = true;
+		const preload = new Image();
+		preload.onload = () => {
+			if (active) loadedPreferredSrc = remote;
+		};
+		preload.onerror = () => {
+			if (active) loadedPreferredSrc = null;
+		};
+		preload.src = remote;
+
+		return () => {
+			active = false;
+			preload.onload = null;
+			preload.onerror = null;
+		};
+	});
+
+	const displaySrc = $derived(
+		preferredThumbnailSrc && loadedPreferredSrc === preferredThumbnailSrc
+			? preferredThumbnailSrc
+			: src
+	);
+
 	/** Play this video in the floating player. The thumbnail lives inside the
 	 *  card button, so stop the click from also opening the reading view. */
 	function handlePlay(event: MouseEvent): void {
@@ -67,7 +114,7 @@
 
 {#snippet thumbnailImage()}
 	<img
-		{src}
+		src={displaySrc}
 		alt="Article"
 		class="article-thumbnail"
 		loading="lazy"
@@ -81,11 +128,16 @@
 	ArticleItem layout without any JS measurement. The query container is only
 	needed for the placeholder: with an image there is no `cqi` to resolve, and
 	a wheel of entity cards mounts one container per thumbnail. -->
-<div class="article-thumbnail-container" class:sized class:placeholder={!src} style={boxStyle}>
+<div
+	class="article-thumbnail-container"
+	class:sized
+	class:placeholder={!displaySrc}
+	style={boxStyle}
+>
 	{#if unread}
 		<span class="unread-dot" aria-hidden="true"></span>
 	{/if}
-	{#if src}
+	{#if displaySrc}
 		{@render thumbnailImage()}
 	{:else}
 		<div class="article-thumbnail-placeholder" class:initial={fallbackVariant === 'initial'}>

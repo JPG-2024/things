@@ -7,7 +7,7 @@
  * and a category page to that category. Everywhere else the whole library is
  * searched.
  */
-import { normalizeYouTubeUrl } from '@/lib/utils/youtube/helpers';
+import { normalizeYouTubeUrl } from '@/lib/utils/youtube';
 
 export type ChatScopeKind = 'article' | 'profile' | 'category' | 'library' | 'text';
 
