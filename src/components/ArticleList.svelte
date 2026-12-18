@@ -407,17 +407,18 @@
 <style>
 	.article-list {
 		position: relative;
-		padding-inline: 1rem;
-		width: min(var(--article-list-max-width, 80rem), 100%);
+		padding-inline: 3rem;
+		width: 100%;
+		min-width: 0;
 	}
 
 	/* Controls rail sized to its content, fixed near the top-right of the
 	 * viewport so switching presets stays possible while the list scrolls
-	 * under it. Fixed takes it out of the centering math, so `__content`
-	 * keeps its full width. */
+	 * under it. Fixed takes it out of the layout math, so `__content` keeps
+	 * the full column width. */
 	.article-list__rail {
-		position: absolute;
-		right: 4rem;
+		position: fixed;
+		right: 1rem;
 		background: transparent;
 		z-index: 5;
 		display: flex;
@@ -429,8 +430,7 @@
 		width: max-content;
 	}
 
-	/* Centered reading column; the rail no longer offsets it because it
-	 * floats. The cap keeps row items from stretching edge to edge. */
+	/* Fills the capped page column; rows and grids wrap inside it. */
 	.article-list__content {
 		min-width: 0;
 	}

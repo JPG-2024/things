@@ -8,7 +8,7 @@
 	import ProfileFavoriteButton from '@/components/ProfileFavoriteButton.svelte';
 	import ProfileTopbar from '@/components/ProfileTopbar.svelte';
 	import ArticleList from '@/components/ArticleList.svelte';
-	import { slideRight } from '@/lib/utils/itemTransitions';
+	import { scaleIn } from '@/lib/utils/itemTransitions';
 	import {
 		assignCategoriesToProfile,
 		deleteProfileById,
@@ -209,7 +209,7 @@
 			<div class="loading-indicator"></div>
 		</div>
 	{:else if profile}
-		<div class="profile-page__header">
+		<div class="profile-page__header page-content">
 			<ProfileTopbar
 				name={profile?.name}
 				thumbSrc={profile?.profilePictureSrc}
@@ -218,7 +218,7 @@
 				onBack={handleBack}
 			/>
 			{#if summaryText || summaryLoading || summaryError}
-				<div class="summary-row">
+				<div class="summary-row page-content">
 					{#if summaryLoading}
 						<div class="summary-loading">
 							<div class="loading-indicator small"></div>
@@ -268,14 +268,14 @@
 			</div>
 		</div>
 
-		<div class="articles-container">
+		<div class="articles-container page-content">
 			<ArticleList
 				items={articleCacheStore.profileArticles(profileId)}
 				loading={articleCacheStore.loadingProfileArticles(profileId)}
 				hasMore={articleCacheStore.hasMoreProfileArticles(profileId)}
 				onLoadMore={() => articleCacheStore.loadMoreProfileArticles(profileId)}
 				onArticleClick={handleNavigateToArticle}
-				itemTransition={slideRight}
+				itemTransition={scaleIn}
 			/>
 		</div>
 	{:else}

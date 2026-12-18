@@ -403,7 +403,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-		font-size: 1rem;
+		font-size: 0.9rem;
 	}
 
 	.chunk-title-list li {

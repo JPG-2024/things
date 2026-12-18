@@ -324,10 +324,6 @@
 		opacity: 1;
 	}
 
-	.article-star:hover {
-		transform: scale(1.15);
-	}
-
 	.article-star :global(svg) {
 		fill: transparent;
 	}

@@ -123,88 +123,90 @@
 		onscroll={handleMessagesScroll}
 		style:padding-bottom={`calc(${inputBarHeight || 100}px + 5rem)`}
 	>
-		{#if slot.messages.length === 0 && !slot.streaming}
-			<div class="chat-view__empty">
-				<p>Start a conversation...</p>
-				<span class="chat-view__hint">[Shift+Enter] to send · [Esc] to close</span>
-			</div>
-		{/if}
-
-		{#each slot.messages as msg (msg.id)}
-			<div
-				class="chat-view__message"
-				class:chat-view__message--user={msg.role === 'user'}
-				class:chat-view__message--assistant={msg.role === 'assistant'}
-				class:chat-view__message--reasoning={msg.role === 'reasoning'}
-				in:messageEnter
-			>
-				{#if msg.role === 'user'}
-					{#if msg.id === firstUserMessageId && showContext}
-						<ChatContext
-							icon="ClipboardList"
-							label={scope.label ?? 'context'}
-							detail={contextDetail}
-							title="Clipboard context — click to view"
-							onClick={() => (contextModalOpen = true)}
-						/>
-					{/if}
-					<p class="chat-view__user-text">{msg.content}</p>
-				{:else if msg.role === 'reasoning'}
-					{#if msg.segments && msg.segments.length > 0}
-						<div class="chat-view__reasoning-panels" in:messageEnter>
-							{#each msg.segments as seg (seg.id)}
-								<ReasoningPanel
-									reasoning={seg.text}
-									streaming={seg.streaming}
-									label={seg.label}
-									title={seg.title}
-								/>
-							{/each}
-						</div>
-					{/if}
-				{:else if msg.id === slot.activeAssistantId}
-					<div class="chat-view__assistant-content">
-						{#if slot.streamedSteps.length > 0}
-							<ChatAgentSteps steps={slot.streamedSteps} />
-						{/if}
-						{#if slot.streamedArticles.length > 0}
-							<ChatArticleBriefs articles={slot.streamedArticles} />
-						{/if}
-						{#if statusLine}
-							<span class="chat-view__thinking" role="status" aria-live="polite">
-								{statusLine}
-							</span>
-						{/if}
-						{#if slot.streamedText}
-							<MarkdownRenderer content={slot.streamedText} />
-						{/if}
-					</div>
-				{:else}
-					{@render assistantMessage(msg)}
-				{/if}
-			</div>
-
-			{#if msg.role === 'assistant' && msg.sources && msg.sources.length > 0}
-				<div class="chat-view__sources" in:messageEnter>
-					<SimilarEmbeddingsComponent
-						id="analysis"
-						results={msg.sources}
-						label="Sources"
-						enabled={false}
-						articleUrl={null}
-					/>
+		<div class="chat-view__column page-content">
+			{#if slot.messages.length === 0 && !slot.streaming}
+				<div class="chat-view__empty">
+					<p>Start a conversation...</p>
+					<span class="chat-view__hint">[Shift+Enter] to send · [Esc] to close</span>
 				</div>
-			{:else if msg.role === 'assistant' && msg.scopeMiss}
-				<p class="chat-view__scope-miss" in:messageEnter>No indexed chunks in {msg.scopeMiss}.</p>
 			{/if}
-		{/each}
 
-		{#if slot.error}
-			<div class="chat-view__error" transition:fade={{ duration: 180 }}>
-				<p>Error: {slot.error}</p>
-				<button type="button" onclick={() => (slot.error = null)}>×</button>
-			</div>
-		{/if}
+			{#each slot.messages as msg (msg.id)}
+				<div
+					class="chat-view__message"
+					class:chat-view__message--user={msg.role === 'user'}
+					class:chat-view__message--assistant={msg.role === 'assistant'}
+					class:chat-view__message--reasoning={msg.role === 'reasoning'}
+					in:messageEnter
+				>
+					{#if msg.role === 'user'}
+						{#if msg.id === firstUserMessageId && showContext}
+							<ChatContext
+								icon="ClipboardList"
+								label={scope.label ?? 'context'}
+								detail={contextDetail}
+								title="Clipboard context — click to view"
+								onClick={() => (contextModalOpen = true)}
+							/>
+						{/if}
+						<p class="chat-view__user-text">{msg.content}</p>
+					{:else if msg.role === 'reasoning'}
+						{#if msg.segments && msg.segments.length > 0}
+							<div class="chat-view__reasoning-panels" in:messageEnter>
+								{#each msg.segments as seg (seg.id)}
+									<ReasoningPanel
+										reasoning={seg.text}
+										streaming={seg.streaming}
+										label={seg.label}
+										title={seg.title}
+									/>
+								{/each}
+							</div>
+						{/if}
+					{:else if msg.id === slot.activeAssistantId}
+						<div class="chat-view__assistant-content">
+							{#if slot.streamedSteps.length > 0}
+								<ChatAgentSteps steps={slot.streamedSteps} />
+							{/if}
+							{#if slot.streamedArticles.length > 0}
+								<ChatArticleBriefs articles={slot.streamedArticles} />
+							{/if}
+							{#if statusLine}
+								<span class="chat-view__thinking" role="status" aria-live="polite">
+									{statusLine}
+								</span>
+							{/if}
+							{#if slot.streamedText}
+								<MarkdownRenderer content={slot.streamedText} />
+							{/if}
+						</div>
+					{:else}
+						{@render assistantMessage(msg)}
+					{/if}
+				</div>
+
+				{#if msg.role === 'assistant' && msg.sources && msg.sources.length > 0}
+					<div class="chat-view__sources" in:messageEnter>
+						<SimilarEmbeddingsComponent
+							id="analysis"
+							results={msg.sources}
+							label="Sources"
+							enabled={false}
+							articleUrl={null}
+						/>
+					</div>
+				{:else if msg.role === 'assistant' && msg.scopeMiss}
+					<p class="chat-view__scope-miss" in:messageEnter>No indexed chunks in {msg.scopeMiss}.</p>
+				{/if}
+			{/each}
+
+			{#if slot.error}
+				<div class="chat-view__error" transition:fade={{ duration: 180 }}>
+					<p>Error: {slot.error}</p>
+					<button type="button" onclick={() => (slot.error = null)}>×</button>
+				</div>
+			{/if}
+		</div>
 	</div>
 
 	<div class="chat-view__input-bar-container">
@@ -273,15 +275,23 @@
 	.chat-view__messages {
 		display: flex;
 		flex-direction: column;
-		gap: 3rem;
 		flex: 1;
 		min-height: 0;
 		padding: 4rem 8rem;
 		overflow-y: scroll;
 	}
 
+	.chat-view__column {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 3rem;
+		min-width: 0;
+	}
+
 	.chat-view__empty {
 		display: flex;
+		flex: 1;
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
@@ -375,7 +385,8 @@
 	.chat-view__input-bar-container {
 		position: absolute;
 		inset: auto 0 0 0;
-		margin: 0 2rem 4rem;
+		width: min(var(--max-content-width, 70rem), calc(100% - 4rem));
+		margin: 0 auto 4rem;
 		background: transparent;
 		pointer-events: none;
 	}

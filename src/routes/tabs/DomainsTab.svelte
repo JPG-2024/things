@@ -71,7 +71,5 @@
 <style>
 	.entity-tab__row-content {
 		min-width: 0;
-		max-width: min(var(--article-list-max-width, 80rem), 100%);
-		margin-inline: auto;
 	}
 </style>

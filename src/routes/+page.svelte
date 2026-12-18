@@ -362,7 +362,7 @@
 	   import and add:
 	   use:autoHide={{ scrollContainerId: 'dashboard-content' }} */
 >
-	<div class="page-topbar">
+	<div class="page-topbar page-content">
 		<Toolbar layout="grid" iconSize={20}>
 			<div class="toolbar-leading">
 				<div class="toolbar-left">
@@ -497,19 +497,21 @@
 		</div>
 	{/if}
 	<div id="dashboard-content" class="dashboard-content" class:snap-on={viewState.gridSnapEnabled}>
-		{#if viewState.activeProfileArticleTab === 'profiles'}
-			<ProfilesTab />
-		{:else if viewState.activeProfileArticleTab === 'domains'}
-			<DomainsTab />
-		{:else if viewState.activeProfileArticleTab === 'music'}
-			<MusicTab />
-		{:else if viewState.activeProfileArticleTab === 'categories'}
-			<CategoriesTab />
-		{:else if viewState.activeProfileArticleTab === 'raw'}
-			<RawTab />
-		{:else}
-			<ArticlesTab />
-		{/if}
+		<div class="dashboard-content__inner page-content">
+			{#if viewState.activeProfileArticleTab === 'profiles'}
+				<ProfilesTab />
+			{:else if viewState.activeProfileArticleTab === 'domains'}
+				<DomainsTab />
+			{:else if viewState.activeProfileArticleTab === 'music'}
+				<MusicTab />
+			{:else if viewState.activeProfileArticleTab === 'categories'}
+				<CategoriesTab />
+			{:else if viewState.activeProfileArticleTab === 'raw'}
+				<RawTab />
+			{:else}
+				<ArticlesTab />
+			{/if}
+		</div>
 	</div>
 </div>
 
@@ -522,6 +524,7 @@
 		--search-width: clamp(120px, 14vw, 200px);
 		--toolbar-grid-columns: 1fr auto 1fr;
 		--toolbar-grid-areas: 'leading tabs actions';
+		padding-inline: 1rem;
 	}
 
 	/* Groups title + search on the left in the single-row layout. When the tabs
@@ -587,7 +590,7 @@
 		   article grid. */
 		max-width: 100%;
 		align-self: stretch;
-		margin-inline: calc(var(--page-gutter-x) * -1);
+		/* margin-inline: calc(var(--page-gutter-x) * -1); */
 		/* In flow under the header: main is a 100vh flex column, so this fills
 		   the height left by the toolbar. */
 		flex: 1 1 0%;
@@ -598,7 +601,6 @@
 			rgba(0, 0, 0) 50%,
 			color-mix(in srgb, var(--primary-color) 9%, black)
 		); */
-		background-blend-mode: overlay;
 	}
 
 	.dashboard-container.filters-open {
@@ -618,6 +620,10 @@
 		overflow-y: auto;
 
 		padding-inline: var(--page-gutter-x);
+	}
+
+	.dashboard-content__inner {
+		min-width: 0;
 	}
 
 	/* Opt-in row snapping of the entity grid (Settings → Cards → Grid). The
@@ -642,7 +648,7 @@
 		   misaligned the toolbar against the article grid). */
 		padding: var(--toolbar-padding) 4rem;
 		opacity: 1;
-		background-image: var(--toolbar-gradient, none);
+		background: var(--toolbar-gradient);
 		border-bottom: 1px solid rgba(255, 255, 255, 0.103);
 	}
 

@@ -26,6 +26,7 @@
 		removeCategoryExemplarEmbeddings
 	} from '@/lib/utils/categoryEmbeddings';
 	import { navigateBack, createBackHotkey } from '@/stores/navigationHistory.svelte';
+	import { scaleIn } from '@/lib/utils/itemTransitions';
 
 	let categoryId = $derived(page.params.categoryId);
 	let categoryName = $derived(page.url.searchParams.get('name') ?? categoryId);
@@ -198,12 +199,14 @@
 </script>
 
 <div class="category-page">
-	<ProfileTopbar
-		iconName="Tags"
-		name={categoryName}
-		nameDetail={`id: ${categoryId}`}
-		onBack={handleBack}
-	/>
+	<div class="category-page__header page-content">
+		<ProfileTopbar
+			iconName="Tags"
+			name={categoryName}
+			nameDetail={`id: ${categoryId}`}
+			onBack={handleBack}
+		/>
+	</div>
 
 	<div class="category-row">
 		<CategoryFavoriteButton {categoryId} />
@@ -237,7 +240,7 @@
 	{/if}
 
 	{#if displayedSummary || summaryLoading || summaryError}
-		<div class="summary-row">
+		<div class="summary-row page-content">
 			{#if summaryLoading}
 				<div class="summary-loading">
 					<div class="loading-indicator small"></div>
@@ -252,9 +255,10 @@
 		</div>
 	{/if}
 
-	<div class="articles-container">
+	<div class="articles-container page-content">
 		<ArticleList
 			groupable
+			itemTransition={scaleIn}
 			items={articleCacheStore.categoryArticles}
 			loading={articleCacheStore.loadingCategoryArticles}
 			hasMore={articleCacheStore.hasMoreCategoryArticles}

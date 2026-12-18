@@ -737,14 +737,11 @@
 		--radius-md: 10px;
 		--radius-lg: 14px;
 
-		/* Extra horizontal breathing room on ultra-wide displays; 0 elsewhere
-		 * so normal windows keep the current edge-to-edge layout. The fixed
-		 * dashboard toolbar reuses it to stay aligned with the padded grid. */
+		/* Minimum horizontal gutter for page shells on narrow viewports. */
 		--page-gutter-x: 10px;
 
-		/* Width cap of the centered article list column (ArticleList). Rows
-		 * stretch to this column; grid presets wrap inside it. */
-		--article-list-max-width: 70rem;
+		/* Width cap shared by every page content column. */
+		--max-content-width: 70rem;
 
 		/* Floating corner widget: the minimized YouTube thumbnail and the TTS
 		 * strip share this geometry so they stay stacked as one piece. */
@@ -773,10 +770,7 @@
 		--article-selected-gradient: linear-gradient(
 			45deg,
 			rgba(0, 0, 0) 0%,
-			color-mix(in srgb, var(--primary-color) 20%, rgb(12, 12, 12)) 20%,
-			rgba(0, 0, 0) 50%,
-			color-mix(in srgb, var(--primary-color) 2%, rgb(13, 13, 13)) 30%,
-			var(--gray-900) 90%,
+			color-mix(in srgb, var(--bg-color) 10%, rgb(12, 12, 12)) 20%,
 			transparent 100%
 		);
 
@@ -887,14 +881,11 @@
 		background: transparent;
 	}
 
-	/* Ultra-wide gutter: the 2200px breakpoint covers 21:9 (2560x1080,
-	 * 3440x1440) and 32:9 displays. Content is inset with padding rather than
-	 * a max-width so the masonry grid keeps scaling its columns while the
-	 * line length stays reasonable. */
-	@media (min-width: 2200px) {
-		:root {
-			--page-gutter-x: clamp(10rem, 20vw, 50rem);
-		}
+	:global(.page-content) {
+		width: 100%;
+		max-width: var(--max-content-width, 70rem);
+		margin-inline: auto;
+		box-sizing: border-box;
 	}
 
 	main {

@@ -100,7 +100,7 @@
 	.back-button {
 		all: unset;
 		position: fixed;
-		top: 2rem;
+		top: 1rem;
 		left: 1rem;
 		z-index: 10;
 		cursor: pointer;
@@ -122,6 +122,11 @@
 		width: 100%;
 		margin: 0 auto;
 		margin-bottom: 30px;
+		background-image: linear-gradient(
+			-30deg,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--primary-color) 9%, black)
+		);
 	}
 
 	.header {

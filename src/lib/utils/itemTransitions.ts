@@ -32,7 +32,7 @@ export const TRANSITION_PRESETS = {
 	scale: { preset: 'scale' },
 	none: { preset: 'none' },
 	/** Grid default when a caller passes no `itemTransition`. */
-	gridEnterLeave: { preset: 'scale', duration: 200 }
+	gridEnterLeave: { preset: 'scale', duration: 150 }
 } satisfies Record<string, ItemTransitionConfig>;
 
 export type TransitionPresetName = keyof typeof TRANSITION_PRESETS;
@@ -103,3 +103,6 @@ export const slideRight = presetTransition('slideRight');
  * same animation when the caller has none of its own.
  */
 export const enterLeave = presetTransition('gridEnterLeave');
+
+/** Explicit scale enter/leave for routed detail lists (profile, domain, category). */
+export const scaleIn = presetTransition('gridEnterLeave');

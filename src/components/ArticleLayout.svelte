@@ -164,7 +164,7 @@
 	}
 </script>
 
-<div class="article-layout">
+<div class="article-layout page-content">
 	<!-- Always mounted: until the title is ready the thumb box and RevealText
 	 * render empty, but the row keeps its reserved height so grid row 1 (and
 	 * everything in rows below it) never shifts when the title lands. -->
@@ -270,11 +270,6 @@
 		column-gap: 1.5rem;
 		row-gap: 1rem;
 		align-items: start;
-		background-image: linear-gradient(
-			-30deg,
-			rgba(0, 0, 0) 50%,
-			color-mix(in srgb, var(--primary-color) 9%, black)
-		);
 	}
 
 	/* Fixed track holding the list-style article thumbnail (with its YouTube
