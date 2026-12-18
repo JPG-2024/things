@@ -303,7 +303,6 @@
 	}
 
 	.profile-page__header {
-		padding-inline: 1rem;
 		width: 100%;
 	}
 
@@ -382,6 +381,8 @@
 	.articles-container {
 		width: 100%;
 		padding-top: 1.5rem;
+		display: flex;
+		justify-content: center;
 	}
 
 	.category-row {

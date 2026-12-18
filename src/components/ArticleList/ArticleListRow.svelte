@@ -65,7 +65,7 @@
 		display: flex;
 		flex-direction: column;
 		row-gap: 1rem;
-		padding: 2rem 4rem;
+		padding-block: 1rem;
 	}
 
 	.article-list__item {

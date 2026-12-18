@@ -519,5 +519,7 @@
 	.articles-container {
 		width: 100%;
 		padding-top: 4.5rem;
+		display: flex;
+		justify-content: center;
 	}
 </style>
