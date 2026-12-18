@@ -9,7 +9,7 @@
 	import { viewState } from '@/stores/viewStore.svelte';
 
 	const ROW_HEIGHT = 60;
-	const STACK_THUMB_WIDTH = 180;
+	const STACK_THUMB_WIDTH = 220;
 
 	interface Props {
 		items: CategoryWithArticles[];

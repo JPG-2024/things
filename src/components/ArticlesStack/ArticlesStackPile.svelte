@@ -20,12 +20,13 @@
 	});
 
 	// Row fan was tuned for three thumbs. Spreading the same scale/fan budget
-	// across more layers keeps the last thumb inside the fixed thumb box.
+	// across more layers keeps the last thumb inside the fixed thumb box
+	// (180px for article rows, 220px for the five-layer category rows).
 	const rowGeometry = $derived.by(() => {
 		const count = Math.max(1, preview.length);
 		return {
 			scaleStep: Math.min(0.2, 0.6 / Math.max(1, count - 1)),
-			fanRatio: Math.min(0.26, 0.52 / Math.max(1, count - 1))
+			fanRatio: Math.min(0.26, 0.66 / Math.max(1, count - 1))
 		};
 	});
 
