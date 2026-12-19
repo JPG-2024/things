@@ -166,7 +166,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.35rem;
-		padding-bottom: 0.5rem;
 	}
 
 	.chapter-item:last-child {
@@ -187,7 +186,6 @@
 		gap: 0.75rem;
 		min-width: 0;
 		box-sizing: border-box;
-		padding: 0.35rem 0.5rem;
 		border-radius: var(--radius-sm);
 		cursor: pointer;
 	}
