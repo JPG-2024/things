@@ -1,17 +1,25 @@
-import type { LlamaChatCompletionsRequest } from "@/lib/utils/llama-completions";
-import { chatCompletions } from "@/lib/utils/llama-completions";
+import {
+	chatCompletions,
+	LlamaChatCompletionError,
+	type LlamaChatCompletionsRequest
+} from '@/lib/utils/inference/chat-completions-provider';
+
 import type {
 	IaTask,
 	Task,
 	TaskGlobalState,
 	TaskMapBase,
+	TaskRerunOptions,
+	TaskRerunPatch,
 	TaskRunOptions,
-	TaskRuntime,
 	TaskRunSummary,
+	TaskRuntime,
 	TaskStateUpdate,
 	TaskStatus,
-	TaskStatusUpdater,
-} from "@/types/taskRunner.types";
+	TaskStatusUpdater
+} from '@/types/taskRunner.types';
+import { DependencyGraph } from '@/runners/DependencyGraph';
+import { extractDependencyText } from '@/lib/utils/helpers/tasks';
 
 /**
  * Convert various error shapes into a readable message string.
@@ -20,12 +28,35 @@ import type {
  */
 function toErrorMessage(error: unknown): string {
 	if (error instanceof Error) return error.message;
-	if (typeof error === "string") return error;
+	if (typeof error === 'string') return error;
 	try {
 		return JSON.stringify(error);
 	} catch {
-		return "Unknown error";
+		return 'Unknown error';
 	}
+}
+
+function formatTaskExecutionError(error: unknown): {
+	message: string;
+	debug?: string;
+} {
+	const rawMessage = toErrorMessage(error);
+
+	if (error instanceof LlamaChatCompletionError) {
+		if (error.status === undefined || rawMessage.includes('not running or not reachable')) {
+			return {
+				message: 'Local AI service unavailable. Start llama-server and retry.',
+				debug: rawMessage
+			};
+		}
+
+		return {
+			message: rawMessage.replace(/^llama-server \/v1\/chat\/completions failed:\s*/u, ''),
+			debug: rawMessage
+		};
+	}
+
+	return { message: rawMessage };
 }
 
 /**
@@ -33,21 +64,21 @@ function toErrorMessage(error: unknown): string {
  * @param content - Task data which may be text, array chunks, or other.
  * @returns Concatenated assistant text or empty string.
  */
-function collectAssistantText(content: Task["data"]): string {
-	if (typeof content === "string") return content;
-	if (!Array.isArray(content)) return "";
+function collectAssistantText(content: Task['data']): string {
+	if (typeof content === 'string') return content;
+	if (!Array.isArray(content)) return '';
 
-	let text = "";
+	let text = '';
 	for (const part of content) {
 		if (
 			part &&
-			typeof part === "object" &&
-			"type" in part &&
-			part.type === "text" &&
-			"text" in part
+			typeof part === 'object' &&
+			'type' in part &&
+			part.type === 'text' &&
+			'text' in part
 		) {
 			const chunk = part.text;
-			if (typeof chunk === "string") text += chunk;
+			if (typeof chunk === 'string') text += chunk;
 		}
 	}
 
@@ -55,10 +86,7 @@ function collectAssistantText(content: Task["data"]): string {
 }
 
 function createRunId() {
-	if (
-		typeof crypto !== "undefined" &&
-		typeof crypto.randomUUID === "function"
-	) {
+	if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
 		return crypto.randomUUID();
 	}
 
@@ -72,9 +100,23 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	lastRun = $state<TaskRunSummary<TMap> | undefined>(undefined);
 	private pendingTasksQueue: Task<TMap>[] = [];
 	private restartRequested = false;
+	readonly graph = new DependencyGraph();
 
 	constructor(id = createRunId()) {
 		this.id = id;
+	}
+
+	/**
+	 * Limpia completamente el state del TaskRunnerStore.
+	 * Elimina todas las tareas, reinicia la cola de pendientes, flags y resultados previos.
+	 */
+	clear() {
+		this.tasks = [];
+		this.pendingTasksQueue = [];
+		this.running = false;
+		this.lastRun = undefined;
+		this.restartRequested = false;
+		this.graph.syncFromTasks([]);
 	}
 
 	/**
@@ -85,12 +127,13 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 		this.tasks = tasks.map((task) => ({
 			...task,
 			dependencies: [...(task.dependencies ?? [])],
-			status: task.status ?? "pending",
+			status: task.status ?? 'pending',
 			error: task.error,
-			debug: task.debug,
+			debug: task.debug
 		})) as Task<TMap>[];
 		this.pendingTasksQueue = [];
 		this.restartRequested = false;
+		this.graph.syncFromTasks(this.tasks);
 	}
 
 	/**
@@ -104,7 +147,7 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 		const safeTasks = tasks.map((task) => ({
 			...task,
 			dependencies: [...(task.dependencies ?? [])],
-			status: task.status ?? "pending",
+			status: task.status ?? 'pending'
 		}));
 
 		this.pendingTasksQueue.push(...safeTasks);
@@ -120,7 +163,7 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	private snapshotTasks(): Task<TMap>[] {
 		return this.tasks.map((task) => ({
 			...task,
-			dependencies: [...(task.dependencies ?? [])],
+			dependencies: [...(task.dependencies ?? [])]
 		})) as Task<TMap>[];
 	}
 
@@ -136,17 +179,19 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 				{
 					...task,
 					dependencies: [...(task.dependencies ?? [])],
-					status: task.status ?? "pending",
-				},
+					status: task.status ?? 'pending'
+				}
 			];
+			this.graph.addTask(task.id, task.dependencies ?? []);
 			return;
 		}
 
 		this.tasks[index] = {
 			...task,
 			dependencies: [...(task.dependencies ?? [])],
-			status: task.status ?? this.tasks[index].status ?? "pending",
+			status: task.status ?? this.tasks[index].status ?? 'pending'
 		};
+		this.graph.setDependencies(task.id, task.dependencies ?? []);
 	}
 
 	/**
@@ -160,6 +205,7 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 		}
 
 		this.pendingTasksQueue = [];
+		this.graph.syncFromTasks(this.tasks);
 		this.validateTasks();
 	}
 
@@ -169,6 +215,10 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	 */
 	removeTask(taskId: string) {
 		this.tasks = this.tasks.filter((task) => task.id !== taskId);
+		for (const task of this.tasks) {
+			task.dependencies = task.dependencies.filter((dep) => dep !== taskId);
+		}
+		this.graph.syncFromTasks(this.tasks);
 	}
 
 	/**
@@ -179,17 +229,35 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 		const shouldRebuild = options?.Rebuild ?? false;
 
 		for (const task of this.tasks) {
-			if (!shouldRebuild && task.status === "done") {
+			if (!shouldRebuild && task.status === 'done') {
 				task.error = undefined;
 				continue;
 			}
 
-			task.status = "pending";
+			task.status = 'pending';
 			task.error = undefined;
 			task.startedAt = undefined;
 			task.endedAt = undefined;
 			task.debug = undefined;
 			task.data = undefined; // Clear previous data to avoid stale results when re-running tasks
+		}
+	}
+
+	/**
+	 * Reset runtime fields for a specific set of tasks.
+	 * @param taskIds - Task ids to reset.
+	 */
+	private resetTaskIds(taskIds: Iterable<string>) {
+		for (const taskId of taskIds) {
+			const task = this.getTaskById(taskId);
+			if (!task) continue;
+
+			task.status = 'pending';
+			task.error = undefined;
+			task.startedAt = undefined;
+			task.endedAt = undefined;
+			task.debug = undefined;
+			task.data = undefined;
 		}
 	}
 
@@ -205,12 +273,30 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	}
 
 	/**
+	 * Store data for a task without re-running it.
+	 * @param taskId - Task id to update.
+	 * @param data - New task data.
+	 */
+	setTaskData<TId extends keyof TMap & string>(taskId: TId, data: TMap[TId]): void {
+		this.setTaskFields(taskId, { data } as Partial<Task<TMap>>);
+	}
+
+	/**
 	 * Find a task by id.
 	 * @param taskId - Id of the task.
 	 * @returns The Task or undefined.
 	 */
 	private getTaskById(taskId: string): Task<TMap> | undefined {
 		return this.tasks.find((task) => task.id === taskId);
+	}
+
+	/**
+	 * Get all descendant task ids that depend on the provided task.
+	 * @param taskId - Root task id.
+	 * @returns Descendant task ids.
+	 */
+	private getDescendantTaskIds(taskId: string): string[] {
+		return this.graph.getDescendants(taskId);
 	}
 
 	/**
@@ -237,6 +323,16 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	}
 
 	/**
+	 * Apply editable overrides to a task before re-running it.
+	 * @param taskId - Task id to patch.
+	 * @param patch - Editable task fields.
+	 */
+	private patchTask(taskId: string, patch?: TaskRerunPatch<TMap>) {
+		if (!patch) return;
+		this.setTaskFields(taskId, patch as Partial<Task<TMap>>);
+	}
+
+	/**
 	 * Create a TaskStatusUpdater used by script tasks to report progress.
 	 * @param taskId - Task id to update.
 	 * @returns A status updater callback.
@@ -244,24 +340,20 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	private statusUpdaterFor(taskId: string): TaskStatusUpdater {
 		return (update: TaskStateUpdate) => {
 			this.setTaskFields(taskId, {
-				...(update.data !== undefined
-					? { data: update.data as TMap[keyof TMap & string] }
-					: {}),
-				...(update.debug !== undefined ? { debug: update.debug } : {}),
+				...(update.data !== undefined ? { data: update.data as TMap[keyof TMap & string] } : {}),
+				...(update.debug !== undefined ? { debug: update.debug } : {})
 			});
 		};
 	}
 
-	private runtimeFor<TId extends keyof TMap & string>(
-		taskId: TId
-	): TaskRuntime<TMap, TId> {
+	private runtimeFor<TId extends keyof TMap & string>(taskId: TId): TaskRuntime<TMap, TId> {
 		return {
 			runId: this.id,
 			taskId,
 			state: this.getGlobalData(),
 			update: this.statusUpdaterFor(taskId),
 			enqueueTasks: (tasks, options) => this.enqueueTasks(tasks, options),
-			getTaskData: (dependencyTaskId) => this.getTaskData(dependencyTaskId),
+			getTaskData: (dependencyTaskId) => this.getTaskData(dependencyTaskId)
 		};
 	}
 
@@ -270,50 +362,10 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	 * @throws Error when validation fails.
 	 */
 	private validateTasks() {
-		const idSet = new Set<string>();
-		for (const task of this.tasks) {
-			if (!task.id?.trim()) {
-				throw new Error("Task id is required.");
-			}
-			if (idSet.has(task.id)) {
-				throw new Error(`Duplicated task id: ${task.id}`);
-			}
-			idSet.add(task.id);
-		}
-
-		for (const task of this.tasks) {
-			for (const dependencyId of task.dependencies) {
-				if (!idSet.has(dependencyId)) {
-					throw new Error(
-						`Task ${task.id} has unknown dependency: ${dependencyId}`
-					);
-				}
-				if (dependencyId === task.id) {
-					throw new Error(`Task ${task.id} cannot depend on itself.`);
-				}
-			}
-		}
-
-		const visiting = new Set<string>();
-		const visited = new Set<string>();
-
-		const dfs = (taskId: string) => {
-			if (visiting.has(taskId)) {
-				throw new Error(`Cycle detected involving task: ${taskId}`);
-			}
-			if (visited.has(taskId)) return;
-
-			visiting.add(taskId);
-			const task = this.getTaskById(taskId);
-			for (const dependencyId of task?.dependencies ?? []) {
-				dfs(dependencyId);
-			}
-			visiting.delete(taskId);
-			visited.add(taskId);
-		};
-
-		for (const task of this.tasks) {
-			dfs(task.id);
+		const doneIds = new Set(this.tasks.filter((t) => t.status === 'done').map((t) => t.id));
+		const result = this.graph.validate(doneIds);
+		if (!result.valid) {
+			throw new Error(result.errors[0]);
 		}
 	}
 
@@ -322,28 +374,34 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	 * @param failedTaskId - Id of the task that failed.
 	 */
 	private markDescendantsBlocked(failedTaskId: string) {
-		const blocked = new Set<string>();
-		const queue = [failedTaskId];
-
-		while (queue.length > 0) {
-			const current = queue.shift();
-			if (!current) continue;
-
-			for (const task of this.tasks) {
-				if (task.dependencies.includes(current) && !blocked.has(task.id)) {
-					blocked.add(task.id);
-					queue.push(task.id);
-				}
-			}
-		}
-
+		const blocked = new Set(this.graph.getDescendants(failedTaskId));
 		for (const taskId of blocked) {
 			const task = this.getTaskById(taskId);
-			if (!task || task.status !== "pending") continue;
-			task.status = "blocked";
+			if (!task || (task.status !== 'pending' && task.status !== 'editing')) continue;
+			task.status = 'blocked';
 			task.error = `Blocked by failed dependency: ${failedTaskId}`;
 			task.endedAt = Date.now();
 		}
+	}
+
+	/**
+	 * Select one task per concurrency group; tasks without a group are all included.
+	 * @param tasks - Candidate tasks.
+	 * @returns Filtered list respecting concurrency constraints.
+	 */
+	private selectTasksRespectingConcurrency(tasks: Task<TMap>[]): Task<TMap>[] {
+		const grouped = new Map<string, Task<TMap>>();
+		const ungrouped: Task<TMap>[] = [];
+		for (const task of tasks) {
+			if (task.concurrencyGroup) {
+				if (!grouped.has(task.concurrencyGroup)) {
+					grouped.set(task.concurrencyGroup, task);
+				}
+			} else {
+				ungrouped.push(task);
+			}
+		}
+		return [...ungrouped, ...grouped.values()];
 	}
 
 	/**
@@ -352,9 +410,9 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	 */
 	private getReadyTasks(): Task<TMap>[] {
 		return this.tasks.filter((task) => {
-			if (task.status !== "pending") return false;
+			if (task.status !== 'pending') return false;
 			return task.dependencies.every(
-				(dependencyId) => this.getTaskById(dependencyId)?.status === "done"
+				(dependencyId) => this.getTaskById(dependencyId)?.status === 'done'
 			);
 		});
 	}
@@ -363,27 +421,65 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	 * Execute an IA task using chat completions and optionally stream tokens.
 	 * @param task - The IaTask to run.
 	 */
-	private async runIaTask(
-		task: IaTask<TMap>,
-		options?: TaskRunOptions
-	): Promise<void> {
+	private async runIaTask(task: IaTask<TMap>, options?: TaskRunOptions): Promise<void> {
 		const runtime = this.runtimeFor(task.id);
-		const runResultRaw = task.run ? await task.run(runtime) : "";
-		const runResult = String(runResultRaw ?? "").trim();
-		const userContent = runResult
-			? `context: ${runResult} ${task.userMessage}`
-			: task.userMessage;
+
+		if (task.directResult) {
+			const direct = await task.directResult(runtime);
+			if (direct !== null && direct !== undefined) {
+				this.setTaskFields(task.id, { data: direct as TMap[keyof TMap & string] });
+				if (task.onComplete) {
+					await task.onComplete?.({ result: direct, runResult: '', state: runtime.state });
+				}
+				return;
+			}
+		}
+
+		let runResult: string;
+		if (task.run) {
+			const raw = await task.run(runtime);
+			runResult = String(raw ?? '').trim();
+		} else if (task.dependencies.length > 0) {
+			const parts: string[] = [];
+			for (const depId of task.dependencies) {
+				const depData = runtime.getTaskData(depId);
+				const text = extractDependencyText(depData);
+				if (text) parts.push(`## ${depId}\n${text}`);
+			}
+			runResult = parts.join('\n\n').trim();
+		} else {
+			runResult = '';
+		}
+
+		if (!runResult) {
+			throw new Error(`No context available for task "${task.id}". Cannot run.`);
+		}
+
+		const resolveCtx = { context: undefined, state: runtime.state };
+		const resolvedSystem =
+			typeof task.systemMessage === 'function'
+				? task.systemMessage(resolveCtx)
+				: task.systemMessage;
+		const resolvedUser =
+			typeof task.userMessage === 'function' ? task.userMessage(resolveCtx) : task.userMessage;
+		const resolvedCompletion =
+			typeof task.completionOptions === 'function'
+				? task.completionOptions(resolveCtx)
+				: task.completionOptions;
+
+		const userContent = `context: ${runResult} ${resolvedUser}`;
 		const useStream =
-			options?.stream !== undefined
-				? options.stream === true
-				: task.completionOptions.stream === true;
+			options?.stream !== undefined ? options.stream === true : resolvedCompletion.stream === true;
 		const request: LlamaChatCompletionsRequest = {
-			...task.completionOptions,
+			...resolvedCompletion,
 			stream: useStream,
+			think: false,
+			enable_thinking: false,
+			cache_prompt: false,
 			messages: [
-				{ role: "system", content: task.systemMessage },
-				{ role: "user", content: userContent },
-			],
+				{ role: 'system', content: resolvedSystem },
+				{ role: 'user', content: userContent }
+			]
 		};
 
 		const response = await chatCompletions(
@@ -391,18 +487,28 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 			useStream
 				? {
 						onToken: (chunk: string) => {
-							const currentData = this.getTaskData(task.id) || "";
+							const currentData = this.getTaskData(task.id) || '';
 							this.setTaskFields(task.id, {
-								data: (currentData + chunk) as TMap[keyof TMap & string],
+								data: (currentData + chunk) as TMap[keyof TMap & string]
 							});
-						},
+						}
 					}
 				: undefined
 		);
 
 		const message = response.choices?.[0]?.message;
 		const text = collectAssistantText(message?.content ?? null);
-		this.setTaskFields(task.id, { data: text as TMap[keyof TMap & string] });
+		const finalData = task.resultParser
+			? await task.resultParser(text, { state: runtime.state })
+			: text;
+		this.setTaskFields(task.id, { data: finalData as TMap[keyof TMap & string] });
+		if (task.onComplete) {
+			await (task as IaTask<TMap, keyof TMap & string, unknown>).onComplete?.({
+				result: finalData,
+				runResult,
+				state: runtime.state
+			});
+		}
 	}
 
 	/**
@@ -410,9 +516,7 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	 * @param task - Script task to execute.
 	 * @returns The task result (assigned to task.data).
 	 */
-	private async runScriptTask(
-		task: Extract<Task<TMap>, { type: "script" }>
-	): Promise<void> {
+	private async runScriptTask(task: Extract<Task<TMap>, { type: 'script' }>): Promise<void> {
 		const result = await task.run(this.runtimeFor(task.id));
 		this.setTaskFields(task.id, { data: result });
 	}
@@ -422,32 +526,31 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	 * @param task - Task to execute.
 	 * @throws Will rethrow errors from task execution.
 	 */
-	private async executeTask(
-		task: Task<TMap>,
-		options?: TaskRunOptions
-	): Promise<void> {
+	private async executeTask(task: Task<TMap>, options?: TaskRunOptions): Promise<void> {
 		this.setTaskFields(task.id, {
-			status: "running",
+			status: 'running',
 			startedAt: Date.now(),
-			error: undefined,
+			error: undefined
 		});
 
 		try {
-			if (task.type === "ia") {
+			if (task.type === 'ia') {
 				await this.runIaTask(task, options);
 			} else {
 				await this.runScriptTask(task);
 			}
 
 			this.setTaskFields(task.id, {
-				status: "done",
-				endedAt: Date.now(),
+				status: 'done',
+				endedAt: Date.now()
 			});
 		} catch (error) {
+			const formattedError = formatTaskExecutionError(error);
 			this.setTaskFields(task.id, {
-				status: "failed",
-				error: toErrorMessage(error),
-				endedAt: Date.now(),
+				status: 'failed',
+				error: formattedError.message,
+				debug: formattedError.debug,
+				endedAt: Date.now()
 			});
 			throw error;
 		}
@@ -463,19 +566,11 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 	}
 
 	/**
-	 * Run the task runner: validate tasks, run ready tasks in correct order and update lastRun.
-	 * @param options - Execution controls such as rebuilding completed tasks.
+	 * Execute the scheduler loop and update lastRun.
+	 * @param options - Execution controls.
 	 * @returns Summary of the run.
 	 */
-	async run(options?: TaskRunOptions): Promise<TaskRunSummary<TMap>> {
-		if (this.running) {
-			throw new Error("Task runner is already running.");
-		}
-
-		const runOptions = { Rebuild: false, ...options };
-
-		this.validateTasks();
-		this.resetStatuses(runOptions);
+	private async executeRunLoop(options?: TaskRunOptions): Promise<TaskRunSummary<TMap>> {
 		this.running = true;
 		this.pendingTasksQueue = [];
 		this.restartRequested = false;
@@ -496,34 +591,41 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 				const ready = this.getReadyTasks();
 				if (ready.length === 0) break;
 
-				const readyScripts = ready.filter((task) => task.type === "script");
+				const readyScripts = this.selectTasksRespectingConcurrency(
+					ready.filter((task) => task.type === 'script')
+				);
 				if (readyScripts.length > 0) {
 					const results = await Promise.allSettled(
-						readyScripts.map((task) => this.executeTask(task, runOptions))
+						readyScripts.map((task) => this.executeTask(task, options))
 					);
-					const failedIndex = results.findIndex(
-						(result) => result.status === "rejected"
-					);
+					const failedIndexes = results
+						.map((result, index) => (result.status === 'rejected' ? index : -1))
+						.filter((index) => index !== -1);
 
-					if (failedIndex !== -1) {
-						failedTaskId = readyScripts[failedIndex]?.id;
-						if (failedTaskId) {
-							this.markDescendantsBlocked(failedTaskId);
+					if (failedIndexes.length > 0) {
+						for (const failedIndex of failedIndexes) {
+							const id = readyScripts[failedIndex]?.id;
+							if (id) {
+								this.markDescendantsBlocked(id);
+								if (!failedTaskId) failedTaskId = id;
+							}
 						}
-						break;
+						// Keep scheduling tasks that do not depend on the failed ones.
+						continue;
 					}
 					continue;
 				}
 
-				const nextIa = ready.find((task) => task.type === "ia");
+				const nextIa = ready.find((task) => task.type === 'ia');
 				if (!nextIa) break;
 
 				try {
-					await this.executeTask(nextIa, runOptions);
+					await this.executeTask(nextIa, options);
 				} catch {
-					failedTaskId = nextIa.id;
+					failedTaskId = failedTaskId ?? nextIa.id;
 					this.markDescendantsBlocked(nextIa.id);
-					break;
+					// Keep scheduling tasks that do not depend on the failed one.
+					continue;
 				}
 			}
 		} finally {
@@ -535,20 +637,76 @@ export class TaskRunnerStore<TMap extends TaskMapBase = TaskMapBase> {
 				endedAt,
 				tasks: this.snapshotTasks(),
 				total: this.tasks.length,
-				done: this.countStatus("done"),
-				failed: this.countStatus("failed"),
-				blocked: this.countStatus("blocked"),
-				pending: this.countStatus("pending"),
-				...(failedTaskId ? { failedTaskId } : {}),
+				done: this.countStatus('done'),
+				failed: this.countStatus('failed'),
+				blocked: this.countStatus('blocked'),
+				pending: this.countStatus('pending'),
+				...(failedTaskId ? { failedTaskId } : {})
 			};
 		}
 
 		return this.lastRun;
 	}
+
+	/**
+	 * Run the task runner: validate tasks, run ready tasks in correct order and update lastRun.
+	 * @param options - Execution controls such as rebuilding completed tasks.
+	 * @returns Summary of the run.
+	 */
+	async run(options?: TaskRunOptions): Promise<TaskRunSummary<TMap>> {
+		if (this.running) {
+			throw new Error('Task runner is already running.');
+		}
+
+		const runOptions = { Rebuild: false, ...options };
+
+		this.validateTasks();
+		this.resetStatuses(runOptions);
+
+		return this.executeRunLoop(runOptions);
+	}
+
+	/**
+	 * Re-run a task after patching its parameters, invalidating its descendants.
+	 * @param taskId - Task id to re-run.
+	 * @param patch - Editable task fields to override before the run.
+	 * @param options - Execution controls.
+	 * @returns Summary of the run.
+	 */
+	async rerunTask(
+		taskId: keyof TMap & string,
+		patch?: TaskRerunPatch<TMap>,
+		options?: TaskRerunOptions
+	): Promise<TaskRunSummary<TMap>> {
+		if (this.running) {
+			throw new Error('Task runner is already running.');
+		}
+
+		this.validateTasks();
+
+		const task = this.getTaskById(taskId);
+		if (!task) {
+			throw new Error(`Task not found: ${taskId}`);
+		}
+
+		this.patchTask(taskId, patch);
+
+		const effectiveTaskId = (patch as Task<TMap>)?.id ?? taskId;
+
+		if (effectiveTaskId !== taskId) {
+			this.graph.renameId(taskId, effectiveTaskId);
+			for (const t of this.tasks) {
+				t.dependencies = this.graph.getDependencies(t.id);
+			}
+		}
+
+		const affectedTaskIds = [effectiveTaskId, ...this.graph.getDescendants(effectiveTaskId)];
+		this.resetTaskIds(affectedTaskIds);
+
+		return this.executeRunLoop({ Rebuild: false, ...options });
+	}
 }
 
-export function createTaskRunner<TMap extends TaskMapBase = TaskMapBase>(
-	id?: string
-) {
+export function createTaskRunner<TMap extends TaskMapBase = TaskMapBase>(id?: string) {
 	return new TaskRunnerStore<TMap>(id);
 }

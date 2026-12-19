@@ -1,25 +1,5 @@
-mod browser;
-pub use crate::browser::init_browser;
-
-/* mod inference_openrouter;
-pub use crate::inference_openrouter::inference; */
-
-/* mod inference_hugging;
-pub use crate::inference_hugging::inference; */
-
 mod youtube;
-pub use crate::youtube::{
-    get_page_elements,
-    get_youtube_transcript_timed,
-    get_youtube_transcript_timed_text,
-    search_youtube,
-};
-
-mod youtube_info;
-pub use crate::youtube_info::{extract_chapters, get_youtube_info};
-
-mod splitter;
-pub use crate::splitter::{split_text, split_text_command, SplitMode};
+pub use crate::youtube::{get_youtube_transcript_timed, get_youtube_transcript_timed_text};
 
 mod markdown;
 pub use crate::markdown::{extract_blog, extract_markdown, extract_metadata};
@@ -30,68 +10,151 @@ pub use crate::download_media::download_and_save_image;
 mod url;
 pub use crate::url::url_to_folder_name;
 
+mod web_store;
+pub use crate::web_store::{
+    assign_categories_to_article, delete_web_profile_template, delete_web_store_article_by_url,
+    delete_web_store_category, delete_web_store_domain, delete_web_store_profile,
+    delete_web_store_tasks_by_url, delete_web_store_template, fetch_remote_profile,
+    filter_existing_article_urls, get_web_profile_template, get_web_store_article_by_url,
+    get_web_store_domain, get_web_store_profile, get_web_store_task_chunks,
+    get_web_store_tasks_by_url, get_web_store_template, list_articles_by_categories,
+    list_articles_without_profile, list_categories_with_articles, list_web_store_articles,
+    list_web_store_categories, list_web_store_domains, list_web_store_profiles,
+    list_web_store_tasks, list_web_store_templates, read_raw_content, read_raw_content_by_url,
+    search_raw_content, update_web_store_article_viewed, upsert_web_profile_template,
+    upsert_web_store_article, upsert_web_store_category, upsert_web_store_domain,
+    upsert_web_store_profile, upsert_web_store_tasks, upsert_web_store_template, write_raw_content,
+};
+
+mod audio_capture;
+pub use crate::audio_capture::{
+    start_system_audio_recording, stop_system_audio_recording, AudioRecorderState,
+};
+
+mod embedding_store;
 mod llama_server;
-pub use crate::llama_server::launch_llama_server;
-use crate::llama_server::{stop_llama_server, LlamaServerState};
-
-
-mod tts_helpers;
-
-mod tts;
-pub use crate::tts::{synthesize_speech, synthesize_speech_batch, cleanup_tts_file, play_tts_file, stop_tts_playback};
-
-mod migrations;
-pub use crate::migrations::get_migrations;
-use tauri::RunEvent;
+mod track_download;
+pub use crate::embedding_store::{
+    delete_article_embeddings, delete_category_embedding, delete_chunk, delete_chunks_by_article,
+    index_chunks, rebuild_category_embeddings, search_similar_categories, search_similar_chunks,
+    upsert_category_embeddings,
+};
+pub use crate::llama_server::{
+    ensure_llama_servers, llama_defaults, llama_servers_runtime, list_llama_models, stop_llama_servers,
+};
+use crate::llama_server::{kill_spawned_servers, LlamaServersState};
+pub use crate::track_download::download_track;
+mod global_shortcut;
 use tauri::Manager;
+use tauri::RunEvent;
+use tauri_plugin_clipboard_manager::ClipboardExt;
+
+#[tauri::command]
+async fn read_clipboard_text(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.clipboard()
+            .read_text()
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Load environment variables from .env file
+    #[cfg(target_os = "linux")]
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     dotenv::dotenv().ok();
 
-    let migrations = get_migrations();
-
     let app = tauri::Builder::default()
-        .manage(LlamaServerState::default())
-        .plugin(
-            // Build the SQL plugin
-            tauri_plugin_sql::Builder::default()
-                // Add migrations to the 'notian.db' database
-                .add_migrations("sqlite:notian.db", migrations)
-                .build(),
-        )
+        .plugin(tauri_plugin_store::Builder::new().build())
+        .manage(LlamaServersState::default())
+        .manage(AudioRecorderState::default())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_http::init())
-        // Register the command wrapper here
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            global_shortcut::spawn(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            list_web_store_articles,
+            list_web_store_domains,
+            get_web_store_domain,
+            list_web_store_profiles,
+            get_web_store_profile,
+            list_articles_without_profile,
+            list_articles_by_categories,
+            list_categories_with_articles,
+            get_web_store_article_by_url,
+            filter_existing_article_urls,
+            upsert_web_store_article,
+            upsert_web_store_domain,
+            upsert_web_store_profile,
+            fetch_remote_profile,
+            delete_web_store_article_by_url,
+            update_web_store_article_viewed,
+            delete_web_store_domain,
+            delete_web_store_profile,
+            list_web_store_tasks,
+            get_web_store_tasks_by_url,
+            get_web_store_task_chunks,
+            upsert_web_store_tasks,
+            delete_web_store_tasks_by_url,
+            write_raw_content,
+            read_raw_content,
+            search_raw_content,
+            list_web_store_categories,
+            upsert_web_store_category,
+            delete_web_store_category,
+            assign_categories_to_article,
+            list_web_store_templates,
+            get_web_store_template,
+            upsert_web_store_template,
+            delete_web_store_template,
+            get_web_profile_template,
+            upsert_web_profile_template,
+            delete_web_profile_template,
             extract_markdown,
             extract_metadata,
             extract_blog,
-            get_page_elements,
-            get_youtube_info,
-            extract_chapters,
             get_youtube_transcript_timed,
             get_youtube_transcript_timed_text,
-            search_youtube,
             download_and_save_image,
             url_to_folder_name,
-            launch_llama_server,
-            split_text_command,
-            synthesize_speech,
-            synthesize_speech_batch,
-            cleanup_tts_file,
-            play_tts_file,
-            stop_tts_playback
+            ensure_llama_servers,
+            stop_llama_servers,
+            llama_servers_runtime,
+            list_llama_models,
+            llama_defaults,
+            read_clipboard_text,
+            index_chunks,
+            search_similar_chunks,
+            delete_chunks_by_article,
+            delete_article_embeddings,
+            delete_chunk,
+            upsert_category_embeddings,
+            search_similar_categories,
+            delete_category_embedding,
+            rebuild_category_embeddings,
+            download_track,
+            start_system_audio_recording,
+            stop_system_audio_recording,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
+    let _app_handle = app.handle().clone();
+
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
-            let _ = tauri::async_runtime::block_on(crate::browser::shutdown_browser());
-            let state = app_handle.state::<LlamaServerState>();
-            stop_llama_server(&state);
+            let state = app_handle.state::<LlamaServersState>();
+            kill_spawned_servers(&state);
         }
     });
 }

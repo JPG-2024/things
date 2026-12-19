@@ -1,206 +1,188 @@
 <script lang="ts">
-import { urlRouter } from "@/lib/urlRouter";
-import { navigate } from "@/lib/utils/url";
-import { viewState } from "@/stores/viewStore.svelte";
-import Icon from "./Icon.svelte";
-import LinkIcon from "./LinkIcon.svelte";
-import Modal from "@/components/Modal.svelte";
-import Topbar from "./layout/Topbar.svelte";
-import StringReveal from "./StringReveal.svelte";
-import ToggleIcon from "./ToggleIcon.svelte";
-import { deleteArticleByUrl } from "@/stores/tasksStore";
-import Dropdown from "@/components/inputs/Dropdown.component.svelte";
-import { AVAILABLE_VOICES, ttsStore } from "@/stores/ttsStore";
-import Input from "./inputs/Input.component.svelte";
+	import { urlRouter } from '@/lib/urlRouter/urlRouter';
+	import { viewState, drawersState } from '@/stores/viewStore.svelte';
+	import Icon from './Icon.svelte';
+	import LinkIcon from './LinkIcon.svelte';
+	import Topbar from './layout/Topbar.svelte';
+	import Toolbar from './Toolbar.svelte';
+	import StringReveal from './StringReveal.svelte';
+	import ToggleIcon from './ToggleIcon.svelte';
+	import { deleteArticleByUrl, markArticleAsViewed } from '@/stores/webStore';
+	import { goto } from '$app/navigation';
+	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
+	import { workflowManager } from '@/runners/workflowManager.svelte';
+	import { workflowStore } from '@/stores/workflowStore.svelte';
+	import {
+		generateEmbeddingsFromTasks,
+		extractCategoryFromTasks
+	} from '@/lib/utils/embeddingTasks';
+	import { EMBEDDING_MODEL } from '@/lib/utils/inference/constants';
+	import TemplateManager from './TemplateManager.svelte';
+	import ToolbarDivider from './ToolbarDivider.svelte';
 
-interface Props {
-	headerContent?: any;
-	summaryContent?: any;
-}
+	interface Props {
+		headerContent?: any;
+		contentSnippet?: any;
+	}
 
-const { headerContent, summaryContent } = $props();
-// reactive state for deletion flag (Svelte runes)
-let isDeleting = $state(false);
-let showSettingsModal = $state(false);
+	const { headerContent, contentSnippet } = $props();
+	let isDeleting = $state(false);
+	let showTemplateManager = $state(false);
 
-// Add window scroll event listener on mount, remove on unload, using $effect.pre
-$effect.pre(() => {
-	function handleScroll() {
-		if (window.scrollX === -2 || window.scrollY === -2) {
-			navigate("/");
+	$effect.pre(() => {
+		function handleScroll() {
+			if (window.scrollX === -2 || window.scrollY === -2) {
+				window.removeEventListener('scroll', handleScroll);
+				void goto('/');
+			}
+		}
+		window.addEventListener('scroll', handleScroll);
+		return () => {
+			window.removeEventListener('scroll', handleScroll);
+			workflowManager.clearStack();
+		};
+	});
+
+	$effect(() => {
+		return () => {
+			if (viewState.url) {
+				void markArticleAsViewed(viewState.url);
+			}
+		};
+	});
+
+	async function handleGenerateEmbeddings() {
+		const tasks = workflowStore.focusedRunTasks;
+		if (!viewState.url || !tasks.length) return;
+		await generateEmbeddingsFromTasks(tasks, viewState.url, {
+			model: EMBEDDING_MODEL,
+			profileId: viewState.currentProfileId ?? undefined,
+			category: extractCategoryFromTasks(tasks)
+		});
+		viewState.embeddingsProcessed = true;
+		setTimeout(() => {
+			viewState.embeddingsProcessed = false;
+		}, 1200);
+	}
+
+	async function handleDelete() {
+		if (!viewState.url || isDeleting) return;
+		try {
+			isDeleting = true;
+			const res = await deleteArticleByUrl(viewState.url);
+			if (res?.success) {
+				articleCacheStore.invalidate();
+				goto(`/`);
+			} else {
+				console.error('Failed to delete article');
+			}
+		} catch (err) {
+			console.error('Error deleting article', err);
+		} finally {
+			isDeleting = false;
 		}
 	}
-	window.addEventListener("scroll", handleScroll);
-	// Cleanup on component unload
-	return () => {
-		window.removeEventListener("scroll", handleScroll);
-	};
-});
-
-async function handleDelete() {
-	if (!viewState.url || isDeleting) return;
-	try {
-		isDeleting = true;
-		const res = await deleteArticleByUrl(viewState.url);
-		if (res?.success) {
-			viewState.cleanAllState();
-			navigate("/");
-		} else {
-			console.error("Failed to delete article");
-		}
-	} catch (err) {
-		console.error("Error deleting article", err);
-	} finally {
-		isDeleting = false;
-	}
-}
 </script>
 
 <article>
-  <Topbar>
-    <ToggleIcon
-      name="ListChecks"
-      checked={viewState.showAllTasks}
-      onToggle={() => (viewState.showAllTasks = !viewState.showAllTasks)}
-    />
-    <Icon
-      name="RefreshCcw"
-      onClick={() => urlRouter(viewState.url!, { forceRunTasks: true })}
-    />
+	<Topbar loading={viewState.embeddingsLoading}>
+		<Toolbar justify="end" iconSize={20}>
+			<ToggleIcon
+				name="ListChecks"
+				bind:checked={viewState.showAllTasks}
+				tooltipProps={{ content: 'show all tasks' }}
+			/>
+			<Icon
+				name="RefreshCcw"
+				onClick={() => urlRouter(viewState.url!, { forceRunTasks: true })}
+				tooltipProps={{ content: 'refresh article' }}
+			/>
 
-    <Icon
-      name="Settings"
-      title="Settings"
-      onClick={() => (showSettingsModal = true)}
-    />
+			<Icon
+				name="Save"
+				tooltipProps={{ content: 'template manager' }}
+				onClick={() => (showTemplateManager = true)}
+			/>
 
-    <LinkIcon url={viewState.url!} />
+			<Icon
+				name="FileDigit"
+				onClick={handleGenerateEmbeddings}
+				tooltipProps={{ content: 'generate embeddings' }}
+			/>
 
-    {#if viewState.url && !viewState.loading}
-      <button
-        class="delete-btn"
-        onclick={handleDelete}
-        disabled={isDeleting}
-        title="Delete article"
-      >
-        <Icon name="Trash" />
-      </button>
-    {/if}
-  </Topbar>
+			{#if viewState.url && !viewState.loading}
+				<button
+					class="delete-btn"
+					onclick={handleDelete}
+					disabled={isDeleting}
+					title="Delete article"
+				>
+					<Icon name="Trash" tooltipProps={{ content: 'delete article' }} />
+				</button>
+			{/if}
 
-  
+			<ToolbarDivider />
 
-  <div class="header-container">
-    <div class="title">
-      <StringReveal message={viewState.title} />
-    </div>
+			<LinkIcon url={viewState.url!} />
+			<Icon
+				name="Settings"
+				title="Settings"
+				onClick={() => drawersState.open('settings')}
+				tooltipProps={{ content: 'settings' }}
+			/>
+		</Toolbar>
+	</Topbar>
 
-    <div class="header">
-      {#if headerContent}
-        {@render headerContent()}
-      {/if}
-    </div>
-  </div>
+	<div class="header">
+		{#if headerContent}
+			{@render headerContent()}
+		{/if}
+	</div>
 
-  {@render summaryContent()}
-
-  <Modal show={showSettingsModal} onClose={() => (showSettingsModal = false)}>
-    <div class="modal-inner">
-      <h2>Settings</h2>
-      
-      <Dropdown
-        options={[
-          { label: 'Spanish', value: 'es' },
-          { label: 'English', value: 'en' },
-        ]}
-        bind:value={viewState.language}
-       />
-
-         <Dropdown
-          options={AVAILABLE_VOICES.map((voice) => ({ label: voice, value: voice }))}
-          onChange={(voice) => (ttsStore.state.update((prev) => ({ ...prev, selectedVoice: voice })))}
-          value={ttsStore.state.selectedVoice}
-        />
-
-        <Input placeholder="speed.." onChange={(speed) => (ttsStore.state.update((prev) => ({ ...prev, speed: Number(speed) })))} value={String(ttsStore.state.speed)}/>
-
-        <Input placeholder="total steps.." onChange={(totalStep) => (ttsStore.state.update((prev) => ({ ...prev, totalStep: Number(totalStep) })))} value={String(ttsStore.state.totalStep)}/>
-    </div>
-  </Modal>
+	{@render contentSnippet()}
 </article>
 
+<TemplateManager show={showTemplateManager} onClose={() => (showTemplateManager = false)} />
+
 <style>
-  article {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: flex-start;
-    gap: 1.5rem;
-    box-sizing: border-box;
-    padding-top: 20px;
-    width: 100%;
-    max-width: 800px;
-    margin: 0 auto;
-  }
+	article {
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		align-items: flex-start;
+		gap: 0.2em;
+		padding-top: 33px;
+		box-sizing: border-box;
+		width: 100%;
+		margin: 0 auto;
+		margin-bottom: 30px;
+	}
 
-  .header-container {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 0.8rem;
-  }
+	.header {
+		display: flex;
+		flex-direction: column;
+		gap: 15px;
+		width: 100%;
+	}
 
-  .title {
-    font-weight: bold;
-    font-size: 1.8rem;
-    line-height: 1.8rem;
-    font-family: 'Raleway', Times, serif;
-    text-decoration: underline;
-    text-decoration-color: var(--primary-color);
-    text-underline-offset: -2px;
-  }
+	.delete-btn {
+		all: unset;
+		cursor: pointer;
+		border-radius: var(--radius-md);
+		padding: 6px 10px;
+		color: white;
+		line-height: 1;
+	}
 
-  .title :global(.revealer) {
-    font-weight: bold;
-    font-size: 1.5rem;
-  }
+	.delete-btn[disabled] {
+		opacity: 0.6;
+		cursor: not-allowed;
+	}
 
-  .header {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    gap: 15px;
-    width: 100%;
-  }
-
-  .delete-btn {
-    all: unset;
-    cursor: pointer;
-    border-radius: 8px;
-    padding: 6px 10px;
-    color: white;
-    font-size: 18px;
-    line-height: 1;
-  }
-
-  .delete-btn[disabled] {
-    opacity: 0.6;
-    cursor: not-allowed;
-  }
-
-  .url-link {
-    color: var(--primary-color);
-    font-size: 0.9rem;
-    text-decoration: none;
-    text-align: center;
-    word-break: break-all;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :root {
-      background-color: #2f2f2f;
-      color: #f6f6f6;
-    }
-  }
+	@media (prefers-color-scheme: dark) {
+		:root {
+			background-color: #2f2f2f;
+			color: #f6f6f6;
+		}
+	}
 </style>

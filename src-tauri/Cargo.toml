@@ -1,5 +1,5 @@
 [package]
-name = "notian"
+name = "things"
 version = "0.1.0"
 description = "A Tauri App"
 authors = ["you"]
@@ -11,8 +11,16 @@ edition = "2021"
 # The `_lib` suffix may seem redundant but it is necessary
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
-name = "notian_lib"
+name = "things_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[profile.dev]
+# Backtraces con líneas para tu código, sin debuginfo pesado.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+# Los deps no necesitan debuginfo: reduce el target drásticamente.
+debug = false
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -20,9 +28,10 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-fs = "2.0.0"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-chromiumoxide = { git = "https://github.com/mattsse/chromiumoxide", features = ["tokio-runtime"], default-features = false, branch = "main" }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1"
 lazy_static = "1.4"
@@ -35,36 +44,30 @@ urlencoding = "2.1"
 dotenv = "0.15"
 dirs = "6.0.0"
 tauri-plugin-http = "2"
-tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+tauri-plugin-opener = "2"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10.9"
-text-splitter = { version = "0.28", features = ["markdown", "code"] }
-tree-sitter-typescript = "0.23"
+hex = "0.4"
 reqwest = { version = "0.11", features = ["json", "stream"] }
 quick-xml = "0.31"
-base64 = "0.21"  # Para decodificar si es necesario
-futures-util = "0.3"
+base64 = "0.21"
+rusqlite = { version = "0.33", features = ["bundled"] }
+lancedb = "0.31"
+arrow = "58"
+futures = "0.3"
 
+image = { version = "0.24", default-features = false, features = ["jpeg", "webp", "png"] }
+webp = "0.2"
 
-# ONNX Runtime
-ort = "2.0.0-rc.7"
-
-# Array processing (like NumPy)
-ndarray = { version = "0.16", features = ["rayon"] }
 rand = "0.8"
 rand_distr = "0.4"
 
-
-# Audio processing
-hound = "3.5"
-rodio = "0.17"
-
-# CLI argument parsing
-clap = { version = "4.5", features = ["derive"] }
-
-# Unicode normalization
 unicode-normalization = "0.1"
 
-# System calls
 libc = "0.2"
+
+tauri-plugin-store = "2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", features = ["global_shortcuts"] }
 

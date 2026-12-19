@@ -1,0 +1,1222 @@
+import { invoke } from '@tauri-apps/api/core';
+import { deleteMediaFile, getMediaSrc } from '@/lib/utils/files';
+import { deleteArticleEmbeddings } from '@/lib/utils/embeddingStore';
+import type { RecursiveChunk } from '@/runners/shared/recursiveTask';
+import { isRealTemplateId } from '@/runners/templateConstants';
+import type { Task, TaskMapBase } from '@/types/taskRunner.types';
+
+export type PersistedTaskState = {
+	id: string;
+	name?: string;
+	data?: unknown;
+	status?: Task['status'];
+	renderOrder?: number;
+};
+
+export interface ArticleWithTasks {
+	id: string;
+	url: string | null;
+	title: string | null;
+	thumbnail: string | null;
+	thumbnailSrc?: string | null;
+	content?: string | null;
+	mediaDirectory?: string | null;
+	profileId?: string | null;
+	profilePicture?: string | null;
+	profilePictureSrc?: string | null;
+	primaryColor?: string | null;
+	mainColor?: string | null;
+	date?: string | null;
+	persistedTasks?: PersistedTaskState[];
+	viewed?: boolean | null;
+	templateId?: string | null;
+	[key: string]: unknown;
+}
+
+export interface ArticlesWithoutProfileResponse {
+	articles: ArticleWithTasks[];
+	total: number;
+}
+
+export interface CategoryWithArticles {
+	categoryId: string;
+	categoryName: string;
+	articles: ArticleWithTasks[];
+}
+export const WEB_STORE_UNKNOWN_PROFILE_ID = '__unknown_profile__';
+export const WEB_STORE_UNKNOWN_PROFILE_LABEL = 'Unknown profile';
+//div[contains(concat(" ", normalize-space(@class), " "), " hp-hero-title_wrapper ")]/div[contains(concat(" ", normalize-space(@class), " "), " t-body-large ")]
+export interface ArticleProfile {
+	id: string;
+	name: string;
+	count?: number;
+	domainId?: string | null;
+	profilePicture?: string | null;
+	profilePictureSrc?: string | null;
+	url?: string | null;
+	mostRecentCreatedAt?: number | null;
+	articles?: ArticleWithTasks[];
+}
+
+export interface WebStoreDomainRecord {
+	id: string;
+	name: string;
+	count: number;
+	profilePicture: string | null;
+	url: string | null;
+	mostRecentCreatedAt: number | null;
+	articles?: WebStoreArticleRecord[] | null;
+}
+
+export interface WebStoreProfileRecord {
+	id: string;
+	name: string;
+	domainId: string;
+	count: number;
+	profilePicture: string | null;
+	url: string | null;
+	mostRecentCreatedAt: number | null;
+	articles?: WebStoreArticleRecord[] | null;
+}
+
+export type WebStoreArticleRecord = {
+	id: string;
+	url: string | null;
+	createdAt: number;
+	title: string | null;
+	thumbnail: string | null;
+	content: string | null;
+	directory: string | null;
+	mediaDirectory: string | null;
+	profile: string | null;
+	domain: string | null;
+	mainColor: string | null;
+	primaryColor: string | null;
+	updatedAt: number;
+	embeddingSourceText: string | null;
+	profilePicture: string | null;
+	viewed: boolean;
+	date: string | null;
+	templateId: string | null;
+};
+
+export type WebStoreTaskRecord = {
+	url: string;
+	tasksJson: string;
+	updatedAt: number;
+};
+
+export type WebStoreProfileDeletion = {
+	success: boolean;
+	deletedCount: number;
+};
+
+export type WebStoreCategoryRecord = {
+	id: string;
+	name: string;
+	description?: string | null;
+	lastModified: number;
+	deletedAt: number | null;
+};
+
+export type UpsertWebStoreCategoryInput = {
+	id: string;
+	name: string;
+	description?: string | null;
+};
+
+export type AssignCategoriesToArticleInput = {
+	articleUrl: string;
+	categoryIds: string[];
+};
+
+type UpsertWebStoreArticleInput = {
+	url: string;
+	title: string | null;
+	thumbnail: string | null;
+	directory: string | null;
+	mainColor: string | null;
+	profile: string | null;
+	embeddingSourceText: string | null;
+	date: string | null;
+	templateId: string | null;
+};
+
+type LegacyPageElementItem = {
+	name?: unknown;
+	textContent?: unknown;
+};
+
+let _cachedTasksByUrl: Map<string, string> | null = null;
+let _cachedTasksTimestamp = 0;
+let _pendingTasksPromise: Promise<Map<string, string>> | null = null;
+const TASKS_CACHE_TTL = 30_000;
+
+let _cachedProfiles: ArticleProfile[] | null = null;
+let _pendingProfilesPromise: Promise<ArticleProfile[]> | null = null;
+
+async function getTasksByUrlMap(): Promise<Map<string, string>> {
+	if (_cachedTasksByUrl && Date.now() - _cachedTasksTimestamp < TASKS_CACHE_TTL) {
+		return _cachedTasksByUrl;
+	}
+
+	if (!_pendingTasksPromise) {
+		_pendingTasksPromise = (async () => {
+			const tasks = await invoke<WebStoreTaskRecord[]>('list_web_store_tasks');
+			const map = new Map<string, string>();
+			for (const task of tasks) {
+				map.set(task.url, task.tasksJson);
+			}
+			_cachedTasksByUrl = map;
+			_cachedTasksTimestamp = Date.now();
+			_pendingTasksPromise = null;
+			return map;
+		})();
+	}
+
+	return _pendingTasksPromise;
+}
+
+export const RAW_CONTENT_REF = '__rawContentRef__';
+
+type RawContentRef = { [RAW_CONTENT_REF]: string };
+
+function isRawContentRef(value: unknown): value is RawContentRef {
+	return (
+		typeof value === 'object' &&
+		value !== null &&
+		typeof (value as RawContentRef)[RAW_CONTENT_REF] === 'string'
+	);
+}
+
+export async function parsePersistedTaskStates(raw: string | null): Promise<PersistedTaskState[]> {
+	if (!raw) {
+		return [];
+	}
+
+	try {
+		const parsed = JSON.parse(raw) as PersistedTaskState[];
+		if (Array.isArray(parsed)) {
+			const tasks = parsed.map((task, index) => ({
+				id: typeof task?.id === 'string' && task.id.trim() ? task.id : `cached-${index}`,
+				name: task?.name,
+				data: task?.data,
+				status: task?.status ?? 'done',
+				renderOrder: task?.renderOrder
+			}));
+
+			for (const task of tasks) {
+				if (task.id === 'content' && isRawContentRef(task.data)) {
+					const text = await invoke<string | null>('read_raw_content', {
+						key: task.data[RAW_CONTENT_REF]
+					});
+					task.data = typeof text === 'string' ? text : '';
+				}
+			}
+
+			return tasks;
+		}
+	} catch (error) {
+		console.warn('Unable to parse stored tasks JSON', error);
+	}
+
+	return [];
+}
+
+export function shouldPersistTask<TMap extends TaskMapBase>(task: Task<TMap>): boolean {
+	return task.persist === true;
+}
+
+export function toStoredTask<TMap extends TaskMapBase>(task: Task<TMap>): PersistedTaskState {
+	return {
+		id: task.id,
+		name: task.name,
+		data: task.data,
+		status: task.status,
+		renderOrder: task.renderOrder
+	};
+}
+
+export function mergeStoredTasks<TMap extends TaskMapBase>(
+	existingTasks: PersistedTaskState[] | undefined,
+	nextTasks: Task<TMap>[]
+): PersistedTaskState[] {
+	const mergedTasks = new Map<string, PersistedTaskState>();
+
+	for (const task of existingTasks ?? []) {
+		mergedTasks.set(task.id, {
+			id: task.id,
+			name: task.name,
+			data: task.data,
+			status: task.status,
+			renderOrder: task.renderOrder
+		});
+	}
+
+	for (const task of nextTasks) {
+		if (!shouldPersistTask(task)) {
+			continue;
+		}
+
+		mergedTasks.set(task.id, toStoredTask(task));
+	}
+
+	return Array.from(mergedTasks.values());
+}
+
+export function getStoredTaskData<T>(
+	tasks: Array<{ id?: string; data?: unknown }>,
+	taskId: string
+): T | undefined {
+	return tasks.find((task) => task.id === taskId)?.data as T | undefined;
+}
+
+async function wrapRawContentRef(url: string, task: PersistedTaskState): Promise<void> {
+	if (task.id !== 'content' || typeof task.data !== 'string' || task.data.length === 0) {
+		return;
+	}
+
+	const key = await invoke<string>('write_raw_content', { url, text: task.data });
+	task.data = { [RAW_CONTENT_REF]: key };
+}
+
+export function getArticleStringField(article: ArticleWithTasks | null, fieldName: string): string {
+	const fieldValue = article?.[fieldName];
+	return typeof fieldValue === 'string' ? fieldValue : '';
+}
+
+export async function deleteArticleMedia(
+	article: { thumbnail?: string | null } | null
+): Promise<void> {
+	const thumbnail = article?.thumbnail;
+	if (typeof thumbnail === 'string' && thumbnail.trim()) {
+		await deleteMediaFile(thumbnail);
+	}
+}
+
+export function normalizeNullableString(value: string | null | undefined): string | null {
+	if (typeof value !== 'string') {
+		return null;
+	}
+
+	const normalized = value.trim();
+	return normalized.length > 0 ? normalized : null;
+}
+
+export function firstNormalizedString(...values: Array<string | null | undefined>): string | null {
+	for (const value of values) {
+		const normalized = normalizeNullableString(value);
+		if (normalized) {
+			return normalized;
+		}
+	}
+
+	return null;
+}
+
+export function parseKeywords(data: unknown): string[] {
+	if (typeof data === 'string') {
+		try {
+			return parseKeywords(JSON.parse(data) as unknown);
+		} catch {
+			return [];
+		}
+	}
+
+	if (Array.isArray(data)) {
+		return data.map((keyword) => String(keyword).trim()).filter(Boolean);
+	}
+
+	if (typeof data === 'object' && data !== null) {
+		const record = data as Record<string, unknown>;
+
+		if (Array.isArray(record.keywords)) {
+			return record.keywords.map((keyword) => String(keyword).trim()).filter(Boolean);
+		}
+
+		if (Array.isArray(record.finalResponse)) {
+			return record.finalResponse.map((keyword) => String(keyword).trim()).filter(Boolean);
+		}
+
+		return Object.values(record)
+			.filter((value): value is string => typeof value === 'string')
+			.map((value) => value.trim())
+			.filter(Boolean);
+	}
+
+	return [];
+}
+
+export function getFirstStringValue(value: unknown): string | null {
+	if (typeof value === 'string') {
+		return value;
+	}
+
+	if (Array.isArray(value)) {
+		for (const item of value) {
+			if (typeof item === 'string') {
+				return item;
+			}
+		}
+	}
+
+	return null;
+}
+
+export function getPageElementField(
+	tasks: Array<{ id?: string; data?: unknown }>,
+	taskId: string,
+	fieldName: string
+): string | null {
+	const data = getStoredTaskData<unknown>(tasks, taskId);
+
+	if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
+		const value = (data as Record<string, unknown>)[fieldName];
+		return getFirstStringValue(value);
+	}
+
+	if (Array.isArray(data)) {
+		const item = data.find((entry) => {
+			if (typeof entry !== 'object' || entry === null) {
+				return false;
+			}
+
+			const candidate = entry as LegacyPageElementItem;
+			return candidate.name === fieldName;
+		});
+
+		if (typeof item === 'object' && item !== null) {
+			return getFirstStringValue((item as LegacyPageElementItem).textContent);
+		}
+	}
+
+	return null;
+}
+
+export function buildEmbeddingSourceText(input: {
+	title: string | null;
+	keywords: string[];
+}): string | null {
+	const parts = [
+		normalizeNullableString(input.title),
+		input.keywords.length > 0 ? `Keywords:\n${input.keywords.join('\n')}` : null
+	].filter((value): value is string => Boolean(value));
+
+	return parts.length > 0 ? parts.join('\n\n') : null;
+}
+
+export type ArticleFieldOverrides = {
+	title?: string;
+	thumbnail?: string;
+	directory?: string;
+	mainColor?: string;
+	profile?: string;
+	date?: string;
+	templateId?: string;
+};
+
+export async function buildUpsertInput(params: {
+	url: string;
+	tasksToSave: Array<{ id?: string; data?: unknown }>;
+	existingArticle: ArticleWithTasks | null;
+	valuesToOverride?: ArticleFieldOverrides | undefined;
+}): Promise<UpsertWebStoreArticleInput> {
+	const title = firstNormalizedString(
+		params.valuesToOverride?.title,
+		getStoredTaskData<string>(params.tasksToSave, 'title'),
+		params.existingArticle?.title
+	);
+
+	const thumbnailTaskData =
+		getStoredTaskData<{
+			thumbnailImage?: string;
+			mediaDirectory?: string;
+		}>(params.tasksToSave, 'thumbnail') ?? {};
+
+	const thumbnail = firstNormalizedString(
+		params.valuesToOverride?.thumbnail,
+		thumbnailTaskData.thumbnailImage,
+		params.existingArticle?.thumbnail
+	);
+	const directory = firstNormalizedString(
+		params.valuesToOverride?.directory,
+		thumbnailTaskData.mediaDirectory,
+		getArticleStringField(params.existingArticle, 'mediaDirectory'),
+		getArticleStringField(params.existingArticle, 'directory')
+	);
+	const mainColor = firstNormalizedString(
+		params.valuesToOverride?.mainColor,
+		getStoredTaskData<string>(params.tasksToSave, 'main-color'),
+		params.existingArticle?.mainColor ?? null,
+		params.existingArticle?.primaryColor ?? null
+	);
+	const keywords = parseKeywords(getStoredTaskData<unknown>(params.tasksToSave, 'analysis'));
+	const profile = firstNormalizedString(
+		params.valuesToOverride?.profile,
+		getArticleStringField(params.existingArticle, 'profile')
+	);
+
+	const videoInfoData = getStoredTaskData<{ uploadDate?: string }>(
+		params.tasksToSave,
+		'video-info'
+	);
+	const date = firstNormalizedString(
+		params.valuesToOverride?.date,
+		videoInfoData?.uploadDate,
+		params.existingArticle?.date as string | undefined
+	);
+
+	const requestedTemplateId = normalizeNullableString(params.valuesToOverride?.templateId);
+	const existingTemplateId = normalizeNullableString(
+		getArticleStringField(params.existingArticle, 'templateId')
+	);
+	const templateId = isRealTemplateId(requestedTemplateId)
+		? requestedTemplateId
+		: isRealTemplateId(existingTemplateId)
+			? existingTemplateId
+			: (requestedTemplateId ?? existingTemplateId);
+
+	const embeddingSourceText = buildEmbeddingSourceText({
+		title,
+		keywords
+	});
+
+	return {
+		url: params.url,
+		title,
+		thumbnail,
+		directory,
+		mainColor,
+		profile,
+		embeddingSourceText,
+		date,
+		templateId
+	};
+}
+
+export async function mapStoredArticle(
+	row: WebStoreArticleRecord,
+	tasksJson?: string | null
+): Promise<ArticleWithTasks> {
+	const resolvedTasksJson = tasksJson ?? '[]';
+
+	return {
+		...row,
+		profilePicture: row.profilePicture,
+		profileId: row.profile,
+		persistedTasks: await parsePersistedTaskStates(resolvedTasksJson)
+	};
+}
+
+async function resolveMediaSrc<T extends object, K extends string>(
+	item: T,
+	field: keyof T & string,
+	srcField: K,
+	setWhenUnresolved: boolean
+): Promise<T & { [P in K]?: string | null }> {
+	const raw = (item as Record<string, unknown>)[field];
+
+	if (typeof raw === 'string' && raw.length > 0 && !raw.includes('://')) {
+		const resolved = await getMediaSrc(raw);
+		return { ...item, [srcField]: resolved } as T & { [P in K]?: string | null };
+	}
+
+	if (setWhenUnresolved) {
+		return { ...item, [srcField]: typeof raw === 'string' ? raw : null } as T & {
+			[P in K]?: string | null;
+		};
+	}
+
+	return item as T & { [P in K]?: string | null };
+}
+
+async function resolveMediaSrcBatch<T extends object, K extends string>(
+	items: T[],
+	field: keyof T & string,
+	srcField: K,
+	setWhenUnresolved: boolean
+): Promise<(T & { [P in K]?: string | null })[]> {
+	return Promise.all(
+		items.map((item) => resolveMediaSrc(item, field, srcField, setWhenUnresolved))
+	);
+}
+
+async function resolveArticleThumbnail(article: ArticleWithTasks): Promise<ArticleWithTasks> {
+	return resolveMediaSrc(article, 'thumbnail', 'thumbnailSrc', false);
+}
+
+async function resolveArticleThumbnailBatch(
+	articles: ArticleWithTasks[]
+): Promise<ArticleWithTasks[]> {
+	return resolveMediaSrcBatch(articles, 'thumbnail', 'thumbnailSrc', false);
+}
+
+async function resolveArticleProfilePictureBatch(
+	articles: ArticleWithTasks[]
+): Promise<ArticleWithTasks[]> {
+	return resolveMediaSrcBatch(articles, 'profilePicture', 'profilePictureSrc', true);
+}
+
+async function resolveProfilePictureField<T extends { profilePicture?: string | null }>(
+	profile: T
+): Promise<T & { profilePictureSrc?: string | null }> {
+	return resolveMediaSrc(profile, 'profilePicture', 'profilePictureSrc', true);
+}
+
+async function resolveProfilePictureBatch<T extends { profilePicture?: string | null }>(
+	profiles: T[]
+): Promise<(T & { profilePictureSrc?: string | null })[]> {
+	return Promise.all(profiles.map(resolveProfilePictureField));
+}
+
+async function mapAndResolveArticles(
+	rows: WebStoreArticleRecord[],
+	tasksByUrl: Map<string, string>
+): Promise<ArticleWithTasks[]> {
+	const mappedArticles = await Promise.all(
+		rows.map((row) => mapStoredArticle(row, tasksByUrl.get(row.url ?? '') ?? null))
+	);
+
+	return resolveArticleProfilePictureBatch(await resolveArticleThumbnailBatch(mappedArticles));
+}
+
+export async function mapArticlesFromRecords(
+	rows: WebStoreArticleRecord[]
+): Promise<ArticleWithTasks[]> {
+	if (rows.length === 0) {
+		return [];
+	}
+
+	const tasksByUrl = await getTasksByUrlMap();
+	return mapAndResolveArticles(rows, tasksByUrl);
+}
+
+export async function getArticles(): Promise<ArticleWithTasks[]> {
+	try {
+		const [articles, tasksByUrl] = await Promise.all([
+			invoke<WebStoreArticleRecord[]>('list_web_store_articles'),
+			getTasksByUrlMap()
+		]);
+
+		return mapAndResolveArticles(articles, tasksByUrl);
+	} catch (error) {
+		console.error('Error querying DB articles', error);
+		return [];
+	}
+}
+
+export function isDomainId(id: string): boolean {
+	return !id.includes('@') && /^[\w-]+(\.[\w-]+)+$/.test(id);
+}
+
+export function normalizeDomainId(value: string): string {
+	return value.toLowerCase().replace(/\s+/g, '-');
+}
+
+function domainRecordToArticleProfile(record: WebStoreDomainRecord): ArticleProfile {
+	return {
+		id: record.id,
+		name: record.name,
+		count: record.count,
+		domainId: record.id,
+		profilePicture: record.profilePicture,
+		url: record.url,
+		mostRecentCreatedAt: record.mostRecentCreatedAt,
+		articles: record.articles ?? undefined
+	};
+}
+
+function profileRecordToArticleProfile(record: WebStoreProfileRecord): ArticleProfile {
+	return {
+		id: record.id,
+		name: record.name,
+		count: record.count,
+		domainId: record.domainId,
+		profilePicture: record.profilePicture,
+		url: record.url,
+		mostRecentCreatedAt: record.mostRecentCreatedAt,
+		articles: record.articles ?? undefined
+	};
+}
+
+export async function getProfiles(options?: {
+	categoryIds?: string[];
+	createdAtFrom?: number;
+	includeArticles?: boolean;
+	articleCount?: number;
+	offset?: number;
+	limit?: number;
+	kind?: 'domain' | 'profile';
+}): Promise<ArticleProfile[]> {
+	if (!options && _cachedProfiles) return _cachedProfiles;
+	if (!options && _pendingProfilesPromise) return _pendingProfilesPromise;
+
+	const fetchProfiles = async (): Promise<ArticleProfile[]> => {
+		type RawProfileCard = WebStoreDomainRecord | WebStoreProfileRecord;
+		type ResolvedProfileCard = RawProfileCard & { profilePictureSrc?: string | null };
+		try {
+			const kind = options?.kind;
+			const [domains, profiles] = await Promise.all([
+				kind === 'profile'
+					? Promise.resolve([])
+					: invoke<WebStoreDomainRecord[]>('list_web_store_domains', {
+							categoryIds: options?.categoryIds ?? null,
+							createdAtFrom: options?.createdAtFrom ?? null,
+							includeArticles: options?.includeArticles ?? null,
+							articleCount: options?.articleCount ?? null,
+							offset: options?.offset ?? null,
+							limit: options?.limit ?? null
+						}),
+				kind === 'domain'
+					? Promise.resolve([])
+					: invoke<WebStoreProfileRecord[]>('list_web_store_profiles', {
+							domainId: null,
+							includeArticles: options?.includeArticles ?? null,
+							articleCount: options?.articleCount ?? null,
+							offset: options?.offset ?? null,
+							limit: options?.limit ?? null
+						})
+			]);
+
+			const resolvedCards = await resolveProfilePictureBatch<RawProfileCard>([
+				...domains,
+				...profiles
+			]);
+
+			const cardToArticleProfile = (card: ResolvedProfileCard): ArticleProfile => ({
+				...('domainId' in card
+					? profileRecordToArticleProfile(card)
+					: domainRecordToArticleProfile(card)),
+				profilePictureSrc: card.profilePictureSrc ?? null
+			});
+
+			if (!options?.includeArticles) {
+				return resolvedCards.map(cardToArticleProfile);
+			}
+
+			const tasksByUrl = await getTasksByUrlMap();
+			const profilesWithArticles: ArticleProfile[] = [];
+			for (const card of resolvedCards) {
+				let articles: ArticleWithTasks[] | undefined;
+				if (card.articles) {
+					articles = await mapAndResolveArticles(card.articles, tasksByUrl);
+				}
+				profilesWithArticles.push({ ...cardToArticleProfile(card), articles });
+			}
+
+			return profilesWithArticles;
+		} catch (error) {
+			console.error('Error querying article profiles', error);
+			return [];
+		}
+	};
+
+	if (!options) {
+		_pendingProfilesPromise = fetchProfiles();
+		try {
+			const result = await _pendingProfilesPromise;
+			_cachedProfiles = result;
+			return result;
+		} finally {
+			_pendingProfilesPromise = null;
+		}
+	}
+
+	return fetchProfiles();
+}
+
+export function invalidateProfilesCache(): void {
+	_cachedProfiles = null;
+	_pendingProfilesPromise = null;
+}
+
+export async function getProfile(profileId: string): Promise<ArticleProfile | null> {
+	try {
+		const domain = await invoke<WebStoreDomainRecord | null>('get_web_store_domain', {
+			domainId: profileId
+		});
+		if (domain) {
+			return resolveProfilePictureField(domainRecordToArticleProfile(domain));
+		}
+
+		const profile = await invoke<WebStoreProfileRecord | null>('get_web_store_profile', {
+			profileId
+		});
+		if (!profile) {
+			return null;
+		}
+
+		return resolveProfilePictureField(profileRecordToArticleProfile(profile));
+	} catch (error) {
+		console.error('Error querying profile', error);
+		return null;
+	}
+}
+
+export async function getTasksByUrl(url: string): Promise<PersistedTaskState[] | null> {
+	try {
+		const taskRecord = await invoke<WebStoreTaskRecord | null>('get_web_store_tasks_by_url', {
+			url
+		});
+
+		if (!taskRecord) {
+			return null;
+		}
+
+		return parsePersistedTaskStates(taskRecord.tasksJson);
+	} catch (error) {
+		console.error('Error querying tasks', error);
+		return null;
+	}
+}
+
+export async function getTaskChunks(url: string, taskId: string): Promise<RecursiveChunk[] | null> {
+	try {
+		const chunks = await invoke<unknown>('get_web_store_task_chunks', { url, taskId });
+		if (!Array.isArray(chunks)) {
+			return null;
+		}
+		return chunks as RecursiveChunk[];
+	} catch (error) {
+		console.error('Error fetching task chunks', error);
+		return null;
+	}
+}
+
+export async function getArticleWithTasksByUrl(url: string): Promise<ArticleWithTasks | null> {
+	try {
+		const [row, taskRecord] = await Promise.all([
+			invoke<WebStoreArticleRecord | null>('get_web_store_article_by_url', { url }),
+			invoke<WebStoreTaskRecord | null>('get_web_store_tasks_by_url', { url })
+		]);
+
+		if (!row) {
+			return null;
+		}
+
+		const article = await mapStoredArticle(row, taskRecord?.tasksJson ?? null);
+		return resolveArticleThumbnail(article);
+	} catch (error) {
+		console.error('Error querying article', error);
+		return null;
+	}
+}
+
+/**
+ * Resolved thumbnail URL by article URL, memoized per session.
+ *
+ * Caches the in-flight promise so concurrent callers (e.g. one
+ * PillWithEmbeddings instance per topic in the same render) share a single
+ * article fetch per URL. Failures resolve to `null` rather than rejecting.
+ * The cache does not expire; thumbnails are assumed stable within a session.
+ */
+const thumbnailByUrl = new Map<string, Promise<string | null>>();
+
+export function getArticleThumbnailByUrl(url: string): Promise<string | null> {
+	let promise = thumbnailByUrl.get(url);
+	if (!promise) {
+		promise = getArticleWithTasksByUrl(url).then((article) => article?.thumbnailSrc ?? null);
+		thumbnailByUrl.set(url, promise);
+	}
+	return promise;
+}
+
+export async function saveArticle(
+	url: string,
+	tasksToSave: Array<{ id?: string; data?: unknown }>,
+	valuesToOverride?: ArticleFieldOverrides | undefined,
+	existingArticle?: ArticleWithTasks | null
+): Promise<void> {
+	let input: Awaited<ReturnType<typeof buildUpsertInput>> | undefined;
+	try {
+		const resolvedExisting =
+			existingArticle !== undefined ? existingArticle : await getArticleWithTasksByUrl(url);
+		input = await buildUpsertInput({
+			url,
+			tasksToSave,
+			existingArticle: resolvedExisting,
+			valuesToOverride
+		});
+
+		await invoke('upsert_web_store_article', { input });
+	} catch (error) {
+		console.error(
+			`Error upserting article (url='${url}', domain from url, profile='${input?.profile ?? 'none'}'):`,
+			error
+		);
+		return;
+	}
+
+	try {
+		const categoryNames = getStoredTaskData<string[]>(tasksToSave, 'category');
+		if (categoryNames && Array.isArray(categoryNames) && categoryNames.length > 0) {
+			const categoryIds = categoryNames
+				.map((name) => name.trim().toLowerCase().replace(/\s+/g, '-'))
+				.filter(Boolean);
+			if (categoryIds.length > 0) {
+				await assignCategoriesToArticle({ articleUrl: url, categoryIds });
+			}
+		}
+	} catch (error) {
+		console.error(`Error assigning categories to article (url='${url}'):`, error);
+	}
+}
+
+export async function saveTasks<TMap extends TaskMapBase>(
+	url: string,
+	tasks: Task<TMap>[],
+	existingArticle?: ArticleWithTasks | null
+): Promise<void> {
+	try {
+		const resolvedExisting =
+			existingArticle !== undefined ? existingArticle : await getArticleWithTasksByUrl(url);
+		const tasksToSave = mergeStoredTasks(resolvedExisting?.persistedTasks, tasks);
+
+		for (const task of tasksToSave) {
+			await wrapRawContentRef(url, task);
+		}
+
+		await invoke('upsert_web_store_tasks', {
+			url,
+			tasksJson: JSON.stringify(tasksToSave)
+		});
+	} catch (error) {
+		console.error('Error saving tasks:', error);
+	}
+}
+
+export async function updateTaskDataById(
+	url: string,
+	taskId: string,
+	data: unknown
+): Promise<void> {
+	try {
+		const taskRecord = await invoke<WebStoreTaskRecord | null>('get_web_store_tasks_by_url', {
+			url
+		});
+
+		if (!taskRecord) return;
+
+		const tasks = JSON.parse(taskRecord.tasksJson) as PersistedTaskState[];
+		const task = tasks.find((t) => t.id === taskId);
+
+		if (!task) return;
+
+		task.data = data;
+		await wrapRawContentRef(url, task);
+
+		await invoke('upsert_web_store_tasks', {
+			url,
+			tasksJson: JSON.stringify(tasks)
+		});
+	} catch (error) {
+		console.error('Error updating task data:', error);
+	}
+}
+
+export async function deleteArticleByUrl(url: string): Promise<{ success: boolean }> {
+	try {
+		const existingArticle = await getArticleWithTasksByUrl(url);
+		await deleteArticleMedia(existingArticle);
+
+		await Promise.all([
+			invoke('delete_web_store_article_by_url', { url }),
+			invoke('delete_web_store_tasks_by_url', { url }),
+			deleteArticleEmbeddings(url).catch(() => false)
+		]);
+
+		return { success: true };
+	} catch (error) {
+		console.error('Error deleting article from database:', error);
+		return { success: false };
+	}
+}
+
+export async function markArticleAsViewed(url: string): Promise<boolean> {
+	try {
+		return await invoke<boolean>('update_web_store_article_viewed', {
+			url,
+			viewed: true
+		});
+	} catch (error) {
+		console.error('Error marking article as viewed:', error);
+		return false;
+	}
+}
+
+export async function deleteProfileById(profileId: string): Promise<WebStoreProfileDeletion> {
+	try {
+		const [profile, articles] = await Promise.all([
+			getProfile(profileId),
+			invoke<WebStoreArticleRecord[]>('list_web_store_articles', {
+				fields: ['thumbnail', 'url', 'profile']
+			})
+		]);
+
+		const isDomain = profile ? profile.domainId === profile.id : isDomainId(profileId);
+		const result = isDomain
+			? await invoke<WebStoreProfileDeletion>('delete_web_store_domain', { domainId: profileId })
+			: await invoke<WebStoreProfileDeletion>('delete_web_store_profile', { profileId });
+
+		if (result.success) {
+			const profileArticles = articles.filter((article) => article.profile === profileId);
+			await Promise.all(profileArticles.map(deleteArticleMedia));
+			if (profile?.profilePicture) {
+				await deleteMediaFile(profile.profilePicture);
+			}
+			invalidateProfilesCache();
+		}
+
+		return result;
+	} catch (error) {
+		console.error('Error deleting article profile:', error);
+		return { success: false, deletedCount: 0 };
+	}
+}
+
+export async function saveDomain(
+	domainId: string,
+	profilePicture: string | null,
+	url: string | null = null
+): Promise<unknown> {
+	try {
+		const normalizedId = normalizeDomainId(domainId);
+		return await invoke('upsert_web_store_domain', {
+			input: {
+				id: normalizedId,
+				name: normalizedId,
+				profilePicture,
+				url
+			}
+		});
+	} catch (error) {
+		console.error('Error saving domain:', error);
+	}
+}
+
+export async function saveProfile(
+	profileId: string,
+	profilePicture: string | null,
+	url: string | null = null,
+	domainId: string | null = null
+): Promise<unknown> {
+	const normalizedId = normalizeDomainId(profileId);
+	const normalizedDomainId = normalizeDomainId(domainId ?? 'youtube.com');
+
+	try {
+		let result: unknown;
+		if (normalizedId === normalizedDomainId) {
+			result = await saveDomain(normalizedId, profilePicture, url);
+		} else {
+			result = await invoke('upsert_web_store_profile', {
+				input: {
+					id: normalizedId,
+					name: normalizedId,
+					domainId: normalizedDomainId,
+					profilePicture,
+					url
+				}
+			});
+		}
+		invalidateProfilesCache();
+		return result;
+	} catch (error) {
+		console.error(
+			`Error saving profile (id='${normalizedId}', domainId='${normalizedDomainId}'):`,
+			error
+		);
+	}
+}
+
+export type RemoteVideo = {
+	url: string;
+	title: string;
+};
+
+export type RemoteProfile = {
+	id: string;
+	videos: RemoteVideo[];
+	profileImage: string;
+};
+
+export const SCRAPY_BASE_URL = import.meta.env.VITE_SCRAPY;
+
+export async function fetchRemoteProfile(profileName: string): Promise<RemoteProfile | null> {
+	try {
+		return await invoke<RemoteProfile>('fetch_remote_profile', {
+			baseUrl: SCRAPY_BASE_URL,
+			profileName
+		});
+	} catch (error) {
+		console.error('Error fetching remote profile:', error);
+		return null;
+	}
+}
+
+export async function getCategories(): Promise<WebStoreCategoryRecord[]> {
+	try {
+		return await invoke<WebStoreCategoryRecord[]>('list_web_store_categories');
+	} catch (error) {
+		console.error('Error fetching categories:', error);
+		return [];
+	}
+}
+
+export async function saveCategory(input: UpsertWebStoreCategoryInput): Promise<void> {
+	try {
+		await invoke('upsert_web_store_category', { input });
+	} catch (error) {
+		console.error('Error saving category:', error);
+	}
+}
+
+export async function deleteCategory(categoryId: string): Promise<boolean> {
+	try {
+		return await invoke<boolean>('delete_web_store_category', { categoryId });
+	} catch (error) {
+		console.error('Error deleting category:', error);
+		return false;
+	}
+}
+
+export async function assignCategoriesToArticle(
+	input: AssignCategoriesToArticleInput
+): Promise<void> {
+	try {
+		await invoke('assign_categories_to_article', { input });
+	} catch (error) {
+		console.error('Error assigning categories to article:', error);
+	}
+}
+
+export async function getArticlesWithoutProfile(options?: {
+	categoryIds?: string[];
+	offset?: number;
+	limit?: number;
+	onlyWithoutProfile?: boolean;
+	profileId?: string;
+	dateFrom?: string;
+	templateId?: string;
+	includeInitial?: boolean;
+}): Promise<ArticlesWithoutProfileResponse> {
+	try {
+		const result = await invoke<{
+			articles: WebStoreArticleRecord[];
+			total: number;
+		}>('list_articles_without_profile', {
+			categoryIds: options?.categoryIds ?? null,
+			offset: options?.offset ?? null,
+			limit: options?.limit ?? null,
+			onlyWithoutProfile: options?.onlyWithoutProfile ?? null,
+			profileId: options?.profileId ?? null,
+			dateFrom: options?.dateFrom ?? null,
+			templateId: options?.templateId ?? null,
+			includeInitial: options?.includeInitial ?? null
+		});
+
+		const tasksByUrl = await getTasksByUrlMap();
+		const resolvedArticles = await mapAndResolveArticles(result.articles, tasksByUrl);
+
+		return { articles: resolvedArticles, total: result.total };
+	} catch (error) {
+		console.error('Error fetching articles without profile:', error);
+		return { articles: [], total: 0 };
+	}
+}
+
+export interface CategoryArticlesQuery {
+	/** null resolves every non-deleted category (initial full fetch). */
+	categoryId: string | null;
+	offset: number;
+	articleCount: number;
+}
+
+export interface CategoryArticlesPage {
+	categoryId: string;
+	categoryName: string;
+	articles: ArticleWithTasks[];
+	hasMore: boolean;
+}
+
+export async function getArticlesByCategories(options: {
+	queries: CategoryArticlesQuery[];
+	createdAtFrom?: number | null;
+}): Promise<CategoryArticlesPage[]> {
+	try {
+		const result = await invoke<
+			Array<{
+				categoryId: string;
+				categoryName: string;
+				articles: WebStoreArticleRecord[];
+				hasMore: boolean;
+			}>
+		>('list_articles_by_categories', {
+			queries: options.queries,
+			createdAtFrom: options.createdAtFrom ?? null
+		});
+
+		const pages: CategoryArticlesPage[] = [];
+		for (const page of result) {
+			const resolvedArticles = await mapAndResolveArticles(page.articles, new Map());
+
+			pages.push({
+				categoryId: page.categoryId,
+				categoryName: page.categoryName,
+				articles: resolvedArticles,
+				hasMore: page.hasMore
+			});
+		}
+
+		return pages;
+	} catch (error) {
+		console.error('Error fetching articles by categories:', error);
+		return [];
+	}
+}
+
+export interface CategoriesWithArticlesPage {
+	categories: CategoryWithArticles[];
+	hasMore: boolean;
+}
+
+/**
+ * Paginated category catalog for the categories wheel. Ordering (most recent
+ * article first) and the "has articles" filter are applied server-side so the
+ * offset stays consistent across pages.
+ */
+export async function getCategoriesWithArticlesPage(options?: {
+	offset?: number;
+	limit?: number;
+	articleCount?: number;
+	createdAtFrom?: number | null;
+}): Promise<CategoriesWithArticlesPage> {
+	// Propagates errors: callers must distinguish "no more pages" from a
+	// failed fetch, otherwise loadMoreCategories would flip hasMore to false
+	// on a transient failure and silently truncate pagination.
+	const result = await invoke<{
+		categories: Array<{
+			categoryId: string;
+			categoryName: string;
+			articles: WebStoreArticleRecord[];
+			hasMore: boolean;
+		}>;
+		hasMore: boolean;
+	}>('list_categories_with_articles', {
+		offset: options?.offset ?? null,
+		limit: options?.limit ?? null,
+		articleCount: options?.articleCount ?? null,
+		createdAtFrom: options?.createdAtFrom ?? null
+	});
+
+	const categories: CategoryWithArticles[] = [];
+	for (const page of result.categories) {
+		const resolvedArticles = await mapAndResolveArticles(page.articles, new Map());
+		categories.push({
+			categoryId: page.categoryId,
+			categoryName: page.categoryName,
+			articles: resolvedArticles
+		});
+	}
+
+	return { categories, hasMore: result.hasMore };
+}

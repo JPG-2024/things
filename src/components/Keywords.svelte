@@ -1,59 +1,36 @@
 <script lang="ts">
-import type { Task } from "@/types/taskRunner.types";
-import Pill from "./Pill.svelte";
+	import type { Task, TaskComponentProps } from '@/types/taskRunner.types';
+	import Pill from './Pill.svelte';
 
-interface Props {
-	task?: Task;
-	keywords?: string[];
-}
-
-let { task = undefined, keywords = [] }: Props = $props();
-
-const parsedKeywords = $derived.by(() => {
-	if (keywords.length > 0) {
-		return keywords;
+	interface Props {
+		task?: Task;
+		keywords?: string[];
+		componentProps?: TaskComponentProps;
 	}
 
-	const data = task?.data;
+	let { task = undefined, keywords = [], componentProps = {} }: Props = $props();
 
-	if (Array.isArray(data)) {
-		return data.map((keyword) => String(keyword).trim()).filter(Boolean);
-	}
+	void componentProps;
 
-	if (typeof data === "object" && data !== null && "keywords" in data) {
-		const value = data.keywords;
-		return Array.isArray(value)
-			? value.map((keyword) => String(keyword).trim()).filter(Boolean)
-			: [];
-	}
-
-	if (typeof data === "string") {
-		try {
-			const parsed = JSON.parse(data) as { keywords?: unknown };
-			return Array.isArray(parsed.keywords)
-				? parsed.keywords
-						.map((keyword) => String(keyword).trim())
-						.filter(Boolean)
-				: [];
-		} catch {
-			return [];
-		}
-	}
-
-	return [];
-});
+	const parsedKeywords = $derived.by(() => {
+		const raw =
+			keywords.length > 0 ? keywords : Array.isArray(task?.data) ? task.data.map(String) : [];
+		return [...new Set(raw.map((k) => String(k).trim()))].filter(Boolean);
+	});
 </script>
 
 <div class="keywords">
-	{#each parsedKeywords as keyword}
-		<Pill status="idle" text={keyword} tag />
+	{#each parsedKeywords as keyword (keyword)}
+		<Pill status="idle" text={keyword} showPoint {...componentProps} />
 	{/each}
 </div>
 
 <style>
 	.keywords {
+		font-size: var(--keywords-font-size, 1rem);
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
+		gap: 0.8rem;
+		padding: 0rem 0;
 	}
 </style>

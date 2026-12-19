@@ -1,27 +1,25 @@
 <script lang="ts">
-import PostView from "@/components/PostView.svelte";
-import TasksRender from "@/components/Tasks/TasksRender.svelte";
-import { toVTName } from "@/lib/utils/url";
+	import PostView from '@/components/PostView.svelte';
+	import TasksRender from '@/components/Tasks/TasksRender.svelte';
+	import { toVTName } from '@/lib/utils/url';
 
-import { page } from "$app/state";
+	import { page } from '$app/state';
 
-const articleUrl = page.params.url;
-let showIframe = false;
+	const articleUrl = page.params.url;
+	let showIframe = false;
 </script>
 
-<PostView headerContent={null} summaryContent={summaryContentSnippet} />
+<PostView headerContent={null} {contentSnippet} />
 
-
-{#snippet summaryContentSnippet()}
-  <TasksRender />
+{#snippet contentSnippet()}
+	<TasksRender />
 {/snippet}
 
 <style>
-  @media (prefers-col
-  -scheme: dark) {
-    :root {
-      background-color: #2f2f2f;
-      color: #f6f6f6;
-    }
-  }
+	@media (prefers-col-scheme: dark) {
+		:root {
+			background-color: #2f2f2f;
+			color: #f6f6f6;
+		}
+	}
 </style>

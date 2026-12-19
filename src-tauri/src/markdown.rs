@@ -1,25 +1,75 @@
 use anyhow::Result;
 use htmd::HtmlToMarkdown;
+use reqwest::Client;
 use scraper::{Html, Selector};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::HashMap;
+use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-/// Función que extrae metadatos del documento HTML
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn build_http_client() -> Result<Client, String> {
+    Client::builder()
+		.timeout(REQUEST_TIMEOUT)
+		.user_agent(
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+		)
+		.default_headers({
+			let mut headers = reqwest::header::HeaderMap::new();
+			headers.insert(
+				reqwest::header::ACCEPT,
+				"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+					.parse()
+					.unwrap(),
+			);
+			headers.insert(
+				reqwest::header::ACCEPT_LANGUAGE,
+				"es-ES,es;q=0.9,en;q=0.8".parse().unwrap(),
+			);
+			headers
+		})
+		.build()
+		.map_err(|e| format!("Failed to build HTTP client: {}", e))
+}
+
+async fn fetch_html(url: &str) -> Result<String, String> {
+    let client = build_http_client()?;
+    client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch page: {}", e))?
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read page content: {}", e))
+}
+
 #[tauri::command]
 pub async fn extract_metadata(
     app: AppHandle,
     url: String,
 ) -> Result<HashMap<String, String>, String> {
-    let app_clone = app.clone();
-    let (_html, document) = crate::browser::get_document(app_clone, url).await?;
+    app.emit(
+        "flow-status",
+        json!({"key": "page", "status": "Loading Page", "data": null}),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let html = fetch_html(&url).await?;
+    let document = Html::parse_document(&html);
     let metadata = extract_metadata_from_document(&app, &document)?;
+
+    app.emit(
+        "flow-status",
+        json!({"key": "page", "status": "done", "data": null}),
+    )
+    .map_err(|e| e.to_string())?;
 
     Ok(metadata)
 }
 
-/// Función interna que extrae metadatos de un documento HTML parseado
 fn extract_metadata_from_document(
     app: &AppHandle,
     document: &Html,
@@ -32,7 +82,6 @@ fn extract_metadata_from_document(
 
     let mut metadata: HashMap<String, String> = HashMap::new();
 
-    // Extraer metadatos de etiquetas <meta>
     if let Ok(meta_selector) = Selector::parse("meta") {
         for element in document.select(&meta_selector) {
             let name = element
@@ -48,7 +97,6 @@ fn extract_metadata_from_document(
         }
     }
 
-    // Extraer título
     if let Ok(title_selector) = Selector::parse("title") {
         if let Some(title_el) = document.select(&title_selector).next() {
             if let Some(text) = title_el.text().next() {
@@ -68,20 +116,31 @@ fn extract_metadata_from_document(
     Ok(metadata)
 }
 
-/// Función genérica que extrae contenido con selectores personalizados
 #[tauri::command]
 pub async fn extract_markdown(
     app: AppHandle,
     url: String,
     selectors: Vec<String>,
 ) -> Result<String, String> {
-    let (html, document) = crate::browser::get_document(app.clone(), url).await?;
+    app.emit(
+        "flow-status",
+        json!({"key": "page", "status": "Loading Page", "data": null}),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let html = fetch_html(&url).await?;
+    let document = Html::parse_document(&html);
     let markdown = extract_markdown_from_html(&app, &html, &document, selectors)?;
+
+    app.emit(
+        "flow-status",
+        json!({"key": "page", "status": "done", "data": null}),
+    )
+    .map_err(|e| e.to_string())?;
 
     Ok(markdown)
 }
 
-/// Función interna que convierte HTML a markdown usando selectores personalizados
 fn extract_markdown_from_html(
     app: &AppHandle,
     html: &str,
@@ -129,37 +188,45 @@ fn extract_markdown_from_html(
     Ok(markdown)
 }
 
-/// Estructura que contiene metadatos y contenido markdown de un blog
 #[derive(Serialize)]
 pub struct BlogContent {
     pub metadata: HashMap<String, String>,
     pub markdown: String,
 }
 
-/// Comando que extrae metadatos y markdown de un blog en una sola operación
 #[tauri::command]
 pub async fn extract_blog(
     app: AppHandle,
     url: String,
     selectors: Vec<String>,
 ) -> Result<BlogContent, String> {
-    // Obtener documento una sola vez
-    let (html, document) = crate::browser::get_document(app.clone(), url).await?;
+    app.emit(
+        "flow-status",
+        json!({"key": "page", "status": "Loading Page", "data": null}),
+    )
+    .map_err(|e| e.to_string())?;
 
-    // Extraer metadatos
+    let html = fetch_html(&url).await?;
+
+    println!("✅ Página cargada: {}", url);
+
+    app.emit(
+        "flow-status",
+        json!({"key": "page", "status": "done", "data": null}),
+    )
+    .map_err(|e| e.to_string())?;
+
+    let document = Html::parse_document(&html);
+
     let metadata = extract_metadata_from_document(&app, &document)?;
 
-    // Emitir evento de progreso
     app.emit(
         "flow-status",
         json!({"key": "metadata", "status": "done", "data": metadata.clone()}),
     )
     .map_err(|e| format!("Failed to emit flow-status event: {}", e))?;
 
-    // Extraer markdown
     let markdown = extract_markdown_from_html(&app, &html, &document, selectors)?;
-
-    println!("<< ✅ Blog extraído completamente >>");
 
     Ok(BlogContent { metadata, markdown })
 }

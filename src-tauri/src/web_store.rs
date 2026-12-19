@@ -1,0 +1,3837 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use tauri::{AppHandle, Manager};
+
+const DB_FILE: &str = "things.db";
+pub const WEB_STORE_UNKNOWN_PROFILE_ID: &str = "__unknown_profile__";
+pub const WEB_STORE_UNKNOWN_PROFILE_LABEL: &str = "Unknown profile";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebStoreArticleRecord {
+    pub id: String,
+    pub url: Option<String>,
+    pub created_at: i64,
+    pub title: Option<String>,
+    pub thumbnail: Option<String>,
+    pub content: Option<String>,
+    pub directory: Option<String>,
+    pub media_directory: Option<String>,
+    pub main_color: Option<String>,
+    pub profile: Option<String>,
+    pub domain: Option<String>,
+    pub primary_color: Option<String>,
+    pub updated_at: i64,
+    pub embedding_source_text: Option<String>,
+    pub viewed: bool,
+    pub date: Option<String>,
+    pub profile_picture: Option<String>,
+    pub template_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebStoreDomainRecord {
+    pub id: String,
+    pub name: String,
+    pub count: i64,
+    pub profile_picture: Option<String>,
+    pub url: Option<String>,
+    pub most_recent_created_at: Option<i64>,
+    pub articles: Option<Vec<WebStoreArticleRecord>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebStoreProfileRecord {
+    pub id: String,
+    pub name: String,
+    pub domain_id: String,
+    pub count: i64,
+    pub profile_picture: Option<String>,
+    pub url: Option<String>,
+    pub most_recent_created_at: Option<i64>,
+    pub articles: Option<Vec<WebStoreArticleRecord>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebStoreProfileDeletion {
+    pub success: bool,
+    pub deleted_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteVideo {
+    pub url: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteProfile {
+    pub id: String,
+    pub videos: Vec<RemoteVideo>,
+    pub profile_image: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArticlesWithoutProfileResponse {
+    pub articles: Vec<WebStoreArticleRecord>,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryWithArticles {
+    pub category_id: String,
+    pub category_name: String,
+    pub articles: Vec<WebStoreArticleRecord>,
+    pub has_more: bool,
+}
+
+/// One page of the category catalog for the categories wheel. `has_more`
+/// signals whether another page of categories exists after this one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoriesWithArticlesPage {
+    pub categories: Vec<CategoryWithArticles>,
+    pub has_more: bool,
+}
+
+/// One page request for a single category, or all categories when
+/// `category_id` is None (initial fetch).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CategoryArticlesQuery {
+    pub category_id: Option<String>,
+    pub offset: usize,
+    pub article_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebStoreCategoryRecord {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub last_modified: i64,
+    pub deleted_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertWebStoreCategoryInput {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignCategoriesToArticleInput {
+    pub article_url: String,
+    pub category_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertWebStoreArticleInput {
+    pub url: String,
+    pub title: Option<String>,
+    pub thumbnail: Option<String>,
+    pub content: Option<String>,
+    pub directory: Option<String>,
+    pub main_color: Option<String>,
+    pub profile: Option<String>,
+    pub embedding_source_text: Option<String>,
+    pub date: Option<String>,
+    pub template_id: Option<String>,
+}
+
+fn normalize_optional_string(value: Option<String>) -> Option<String> {
+    value.and_then(|item| {
+        let trimmed = item.trim().to_string();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed)
+        }
+    })
+}
+
+fn database_path(app: &AppHandle) -> Result<String, String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
+    fs::create_dir_all(&app_data_dir).map_err(|error| error.to_string())?;
+    Ok(app_data_dir.join(DB_FILE).to_string_lossy().to_string())
+}
+
+fn raw_content_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?
+        .join("raw_content");
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    Ok(dir)
+}
+
+fn raw_content_key(url: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(url.trim().as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+fn raw_content_path(app: &AppHandle, url: &str) -> Result<PathBuf, String> {
+    Ok(raw_content_dir(app)?.join(format!("{}.txt", raw_content_key(url))))
+}
+
+fn delete_raw_content_file(app: &AppHandle, url: &str) {
+    if let Ok(path) = raw_content_path(app, url) {
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn get_db(app: &AppHandle) -> Result<Connection, String> {
+    let path = database_path(app)?;
+    let conn = Connection::open(&path).map_err(|error| error.to_string())?;
+
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;",
+    )
+    .map_err(|error| error.to_string())?;
+
+    Ok(conn)
+}
+
+fn init_schema(conn: &Connection) -> Result<(), String> {
+    migrate_rename_profiles_to_domains(conn)?;
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS web_domains (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            count INTEGER NOT NULL DEFAULT 0,
+            profile_picture TEXT,
+            url TEXT,
+            updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS web_profiles (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            domain_id TEXT NOT NULL,
+            count INTEGER NOT NULL DEFAULT 0,
+            profile_picture TEXT,
+            url TEXT,
+            updated_at INTEGER NOT NULL,
+            FOREIGN KEY (domain_id) REFERENCES web_domains(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_web_profiles_domain_id ON web_profiles(domain_id);
+
+        CREATE TABLE IF NOT EXISTS web_articles (
+            id TEXT PRIMARY KEY,
+            url TEXT NOT NULL,
+            domain TEXT,
+            created_at INTEGER NOT NULL DEFAULT 0,
+            title TEXT,
+            thumbnail TEXT,
+            content TEXT,
+            media_directory TEXT,
+            main_color TEXT,
+            profile TEXT,
+            embedding_source_text TEXT,
+            updated_at INTEGER NOT NULL,
+            viewed INTEGER NOT NULL DEFAULT 0,
+            date TEXT,
+            template_id TEXT,
+            FOREIGN KEY (domain) REFERENCES web_domains(id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_web_articles_url ON web_articles(url);
+        CREATE INDEX IF NOT EXISTS idx_web_articles_profile ON web_articles(profile);
+        CREATE INDEX IF NOT EXISTS idx_web_articles_template_id ON web_articles(template_id);
+
+        CREATE TABLE IF NOT EXISTS web_tasks (
+            url TEXT PRIMARY KEY,
+            tasks_json TEXT NOT NULL DEFAULT '[]',
+            updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS web_categories (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            last_modified INTEGER NOT NULL,
+            deleted_at INTEGER
+        );
+
+        DROP TABLE IF EXISTS profile_category;
+
+        CREATE TABLE IF NOT EXISTS article_category (
+            article_url TEXT NOT NULL,
+            category_id TEXT NOT NULL,
+            PRIMARY KEY (article_url, category_id),
+            FOREIGN KEY (category_id) REFERENCES web_categories(id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_article_category_category_id ON article_category(category_id);
+
+        CREATE TABLE IF NOT EXISTS web_templates (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT,
+            tasks_json TEXT NOT NULL DEFAULT '[]',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS web_profile_templates (
+            profile_id TEXT PRIMARY KEY,
+            template_id TEXT NOT NULL,
+            updated_at INTEGER NOT NULL,
+            FOREIGN KEY (profile_id) REFERENCES web_domains(id),
+            FOREIGN KEY (template_id) REFERENCES web_templates(id)
+        );"
+    ).map_err(|error| error.to_string())?;
+
+    migrate_legacy_tables(conn)?;
+    ensure_column(
+        conn,
+        "web_domains",
+        "url",
+        "ALTER TABLE web_domains ADD COLUMN url TEXT",
+    )?;
+    ensure_column(
+        conn,
+        "web_articles",
+        "viewed",
+        "ALTER TABLE web_articles ADD COLUMN viewed INTEGER NOT NULL DEFAULT 0",
+    )?;
+    ensure_column(
+        conn,
+        "web_articles",
+        "date",
+        "ALTER TABLE web_articles ADD COLUMN date TEXT",
+    )?;
+    ensure_column(
+        conn,
+        "web_articles",
+        "template_id",
+        "ALTER TABLE web_articles ADD COLUMN template_id TEXT",
+    )?;
+    ensure_column(
+        conn,
+        "web_categories",
+        "description",
+        "ALTER TABLE web_categories ADD COLUMN description TEXT",
+    )?;
+    migrate_drop_last_video_date_column(conn)?;
+    migrate_article_domain_column(conn)?;
+    migrate_article_ids_to_youtube_v(conn)?;
+    migrate_channels_to_web_profiles(conn)?;
+    migrate_strip_www_domains(conn)?;
+    migrate_remove_unknown_profile_domain(conn)?;
+
+    Ok(())
+}
+
+fn migrate_rename_profiles_to_domains(conn: &Connection) -> Result<(), String> {
+    let has_old_profiles: bool = conn
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='web_profiles'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+
+    let has_domains: bool = conn
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='web_domains'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+
+    if has_old_profiles && !has_domains {
+        conn.execute_batch("ALTER TABLE web_profiles RENAME TO web_domains")
+            .map_err(|error| error.to_string())?;
+    }
+
+    Ok(())
+}
+
+fn migrate_article_domain_column(conn: &Connection) -> Result<(), String> {
+    let has_domain_column: bool = conn
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('web_articles') WHERE name='domain'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+
+    if !has_domain_column {
+        conn.execute_batch(
+            "ALTER TABLE web_articles ADD COLUMN domain TEXT REFERENCES web_domains(id)",
+        )
+        .map_err(|error| error.to_string())?;
+    }
+
+    let urls: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT url FROM web_articles WHERE domain IS NULL")
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        let mut out = Vec::new();
+        for result in rows {
+            out.push(result.map_err(|error| error.to_string())?);
+        }
+        out
+    };
+
+    for url in urls {
+        if let Some(domain) = domain_from_url(&url) {
+            ensure_web_domain(conn, &domain)?;
+            conn.execute(
+                "UPDATE web_articles SET domain = ?1 WHERE url = ?2 COLLATE NOCASE",
+                params![domain, url],
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
+
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_web_articles_domain ON web_articles(domain)",
+    )
+    .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+
+fn migrate_article_ids_to_youtube_v(conn: &Connection) -> Result<(), String> {
+    let urls: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT url FROM web_articles WHERE id != url")
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        let mut out = Vec::new();
+        for result in rows {
+            out.push(result.map_err(|error| error.to_string())?);
+        }
+        out
+    };
+
+    for url in urls {
+        let new_id = article_id_for_url(&url);
+        if new_id == url {
+            continue;
+        }
+
+        let id_taken: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM web_articles WHERE id = ?1 AND url != ?2 COLLATE NOCASE",
+                params![new_id, url],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+
+        if !id_taken {
+            conn.execute(
+                "UPDATE web_articles SET id = ?1 WHERE url = ?2 COLLATE NOCASE AND id = ?3",
+                params![new_id, url, url],
+            )
+            .map_err(|error| error.to_string())?;
+        }
+    }
+
+    Ok(())
+}
+
+fn migrate_channels_to_web_profiles(conn: &Connection) -> Result<(), String> {
+    let rows: Vec<(String, String, Option<String>)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, url FROM web_domains
+                 WHERE id LIKE '@%' OR url LIKE '%/api/profile/youtube/%'",
+            )
+            .map_err(|error| error.to_string())?;
+        let row_iter = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .map_err(|error| error.to_string())?;
+        let mut out = Vec::new();
+        for result in row_iter {
+            out.push(result.map_err(|error| error.to_string())?);
+        }
+        out
+    };
+
+    if rows.is_empty() {
+        return Ok(());
+    }
+
+    let domain_id = "youtube.com".to_string();
+    ensure_web_domain(conn, &domain_id)?;
+
+    for (id, _name, url) in rows {
+        let is_channel = id.trim_start().starts_with('@')
+            || url
+                .as_deref()
+                .map_or(false, |u| u.contains("/api/profile/youtube/"));
+
+        if is_channel {
+            conn.execute(
+                "INSERT OR IGNORE INTO web_profiles (id, name, domain_id, count, profile_picture, url, updated_at)
+                 SELECT id, name, ?1, count, profile_picture, url, updated_at FROM web_domains WHERE id = ?2",
+                params![domain_id, id],
+            )
+            .map_err(|error| error.to_string())?;
+
+            conn.execute("DELETE FROM web_domains WHERE id = ?1", params![id])
+                .map_err(|error| error.to_string())?;
+        }
+    }
+
+    Ok(())
+}
+
+fn migrate_strip_www_domains(conn: &Connection) -> Result<(), String> {
+    let www_ids: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM web_domains WHERE id LIKE 'www.%' COLLATE NOCASE")
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?;
+        let mut out = Vec::new();
+        for result in rows {
+            out.push(result.map_err(|error| error.to_string())?);
+        }
+        out
+    };
+
+    for www_id in www_ids {
+        let target = strip_www_prefix(&www_id);
+        let target_exists: bool = conn
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM web_domains WHERE id = ?1 COLLATE NOCASE",
+                params![target],
+                |row| row.get(0),
+            )
+            .unwrap_or(false);
+
+        if !target_exists {
+            conn.execute(
+                "INSERT INTO web_domains (id, name, count, profile_picture, url, updated_at)
+                 SELECT ?1, ?1, count, profile_picture, url, updated_at
+                 FROM web_domains WHERE id = ?2 COLLATE NOCASE",
+                params![target, www_id],
+            )
+            .map_err(|error| error.to_string())?;
+        } else {
+            conn.execute(
+                "UPDATE web_domains SET profile_picture = (
+                     SELECT profile_picture FROM web_domains WHERE id = ?2 COLLATE NOCASE
+                 )
+                 WHERE id = ?1 COLLATE NOCASE
+                   AND profile_picture IS NULL
+                   AND (SELECT profile_picture FROM web_domains WHERE id = ?2 COLLATE NOCASE) IS NOT NULL",
+                params![target, www_id],
+            )
+            .map_err(|error| error.to_string())?;
+        }
+
+        conn.execute(
+            "UPDATE web_articles SET domain = ?1 WHERE domain = ?2 COLLATE NOCASE",
+            params![target, www_id],
+        )
+        .map_err(|error| error.to_string())?;
+
+        conn.execute(
+            "UPDATE web_profiles SET domain_id = ?1 WHERE domain_id = ?2 COLLATE NOCASE",
+            params![target, www_id],
+        )
+        .map_err(|error| error.to_string())?;
+
+        conn.execute(
+            "INSERT OR IGNORE INTO web_profile_templates (profile_id, template_id, updated_at)
+             SELECT ?1, template_id, updated_at
+             FROM web_profile_templates WHERE profile_id = ?2 COLLATE NOCASE",
+            params![target, www_id],
+        )
+        .map_err(|error| error.to_string())?;
+        conn.execute(
+            "DELETE FROM web_profile_templates WHERE profile_id = ?1 COLLATE NOCASE",
+            params![www_id],
+        )
+        .map_err(|error| error.to_string())?;
+
+        conn.execute(
+            "DELETE FROM web_domains WHERE id = ?1 COLLATE NOCASE",
+            params![www_id],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+
+    Ok(())
+}
+
+/// Removes the synthetic `__unknown_profile__` bucket that older builds wrote
+/// into `web_domains` for articles with a NULL domain. It is never a real
+/// domain: it has no articles pointing at it, and clicking it in the UI opened
+/// an empty list. The reference guards keep this safe with foreign keys enabled.
+fn migrate_remove_unknown_profile_domain(conn: &Connection) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM web_domains
+         WHERE id = ?1
+           AND NOT EXISTS (SELECT 1 FROM web_articles WHERE LOWER(domain) = LOWER(?1))
+           AND NOT EXISTS (SELECT 1 FROM web_profiles WHERE LOWER(domain_id) = LOWER(?1))
+           AND NOT EXISTS (
+               SELECT 1 FROM web_profile_templates WHERE LOWER(profile_id) = LOWER(?1)
+           )",
+        params![WEB_STORE_UNKNOWN_PROFILE_ID],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn migrate_legacy_tables(conn: &Connection) -> Result<(), String> {
+    let has_old_articles: bool = conn
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='articles'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+
+    if !has_old_articles {
+        return Ok(());
+    }
+
+    conn.execute_batch(
+        "ALTER TABLE articles RENAME TO old_articles;
+         ALTER TABLE profiles RENAME TO old_profiles;",
+    )
+    .map_err(|error| error.to_string())?;
+
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO web_articles (id, url, created_at, title, thumbnail, content, 
+                media_directory, main_color, profile, embedding_source_text, updated_at)
+         SELECT id, url, created_at, title, thumbnail, content, 
+                media_directory, main_color, profile, embedding_source_text, updated_at
+         FROM old_articles;",
+    )
+    .map_err(|error| error.to_string())?;
+
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO web_domains (id, name, count, profile_picture, updated_at)
+         SELECT id, name, count, profile_picture, updated_at
+         FROM old_profiles;",
+    )
+    .map_err(|error| error.to_string())?;
+
+    conn.execute_batch(
+        "INSERT OR IGNORE INTO web_tasks (url, tasks_json, updated_at)
+         SELECT url, tasks_json, updated_at
+         FROM old_articles
+         WHERE tasks_json IS NOT NULL AND tasks_json != '[]';",
+    )
+    .map_err(|error| error.to_string())?;
+
+    conn.execute_batch(
+        "DROP TABLE old_articles;
+         DROP TABLE old_profiles;",
+    )
+    .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+
+fn table_has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",
+        params![table, column],
+        |row| row.get(0),
+    )
+    .unwrap_or(false)
+}
+
+fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> Result<(), String> {
+    if !table_has_column(conn, table, column) {
+        conn.execute_batch(ddl).map_err(|error| error.to_string())?;
+    }
+
+    Ok(())
+}
+
+fn migrate_drop_last_video_date_column(conn: &Connection) -> Result<(), String> {
+    if table_has_column(conn, "web_domains", "last_video_date") {
+        conn.execute_batch("ALTER TABLE web_domains DROP COLUMN last_video_date")
+            .map_err(|error| error.to_string())?;
+    }
+
+    Ok(())
+}
+
+fn chrono_like_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+fn strip_www_prefix(host: &str) -> String {
+    let lower = host.to_lowercase();
+    lower
+        .strip_prefix("www.")
+        .map(ToOwned::to_owned)
+        .unwrap_or(lower)
+}
+
+fn domain_from_url(url: &str) -> Option<String> {
+    reqwest::Url::parse(url.trim())
+        .ok()?
+        .host_str()
+        .map(strip_www_prefix)
+}
+
+fn article_id_for_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if let Ok(parsed) = reqwest::Url::parse(trimmed) {
+        if let Some(host) = parsed.host_str() {
+            let host = host.to_lowercase();
+            let is_youtube = host.ends_with("youtube.com") || host.ends_with("youtu.be");
+            if is_youtube {
+                if let Some(v) = parsed
+                    .query_pairs()
+                    .find(|(key, _)| key == "v")
+                    .map(|(_, value)| value.into_owned())
+                {
+                    if !v.is_empty() {
+                        return v;
+                    }
+                }
+                if host.ends_with("youtu.be") {
+                    if let Some(segment) = parsed.path_segments().and_then(|mut s| s.next()) {
+                        if !segment.is_empty() && segment != "watch" {
+                            return segment.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+fn favicon_url_for_domain(domain: &str) -> String {
+    format!("https://www.google.com/s2/favicons?sz=64&domain={}", domain)
+}
+
+fn ensure_web_domain(conn: &Connection, domain: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT OR IGNORE INTO web_domains (id, name, count, profile_picture, url, updated_at)
+         VALUES (?1, ?1, 0, ?2, NULL, ?3)",
+        params![domain, favicon_url_for_domain(domain), chrono_like_now()],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn normalize_profile_bucket(profile: Option<&str>) -> (String, String) {
+    let normalized = profile
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned);
+
+    match normalized {
+        Some(value) => (value.clone(), value),
+        None => (
+            WEB_STORE_UNKNOWN_PROFILE_ID.to_string(),
+            WEB_STORE_UNKNOWN_PROFILE_LABEL.to_string(),
+        ),
+    }
+}
+
+fn filter_record_to_json(record: &WebStoreArticleRecord, fields: &Option<Vec<String>>) -> Value {
+    match fields {
+        None => serde_json::to_value(record).unwrap_or(Value::Null),
+        Some(field_list) => {
+            let mut obj = serde_json::Map::new();
+            let all_fields = serde_json::to_value(record)
+                .and_then(|v| Ok(v.as_object().unwrap().clone()))
+                .unwrap_or_default();
+
+            for field in field_list {
+                if let Some(value) = all_fields.get(field) {
+                    obj.insert(field.clone(), value.clone());
+                }
+            }
+            Value::Object(obj)
+        }
+    }
+}
+
+fn aggregate_domains(records: Vec<WebStoreArticleRecord>) -> Vec<WebStoreDomainRecord> {
+    let mut aggregated = HashMap::<String, WebStoreDomainRecord>::new();
+
+    for record in records {
+        // Articles without a parseable domain (e.g. raw-text pastes saved as
+        // `raw-<timestamp>`) have no domain to group under, so they are simply
+        // not part of the domains list.
+        let Some(domain) = record
+            .domain
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        let id = domain.to_lowercase();
+        aggregated
+            .entry(id.clone())
+            .and_modify(|domain| {
+                domain.count += 1;
+            })
+            .or_insert(WebStoreDomainRecord {
+                name: id.clone(),
+                id,
+                count: 1,
+                profile_picture: None,
+                url: None,
+                most_recent_created_at: None,
+                articles: None,
+            });
+    }
+
+    let mut domains = aggregated.into_values().collect::<Vec<_>>();
+    domains.sort_by(|left, right| {
+        right
+            .count
+            .cmp(&left.count)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    domains
+}
+
+fn sort_articles_by_created_at_desc(records: &mut [WebStoreArticleRecord]) {
+    records.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+}
+
+fn row_to_stored_article(
+    row: &rusqlite::Row<'_>,
+) -> Result<WebStoreArticleRecord, rusqlite::Error> {
+    let id: String = row.get(0)?;
+    let url: String = row.get(1)?;
+    let created_at: i64 = row.get(2)?;
+    let title: Option<String> = row.get(3)?;
+    let thumbnail: Option<String> = row.get(4)?;
+    let content: Option<String> = row.get(5)?;
+    let media_directory: Option<String> = row.get(6)?;
+    let main_color: Option<String> = row.get(7)?;
+    let profile: Option<String> = row.get(8)?;
+    let embedding_source_text: Option<String> = row.get(9)?;
+    let updated_at: i64 = row.get(10)?;
+    let viewed_int: i64 = row.get(11)?;
+    let date: Option<String> = row.get(12)?;
+    let domain: Option<String> = row.get(13)?;
+    let profile_picture: Option<String> = row.get(14)?;
+    let template_id: Option<String> = row.get(15)?;
+
+    Ok(WebStoreArticleRecord {
+        id,
+        url: Some(url),
+        created_at,
+        title,
+        thumbnail,
+        content,
+        media_directory: media_directory.clone(),
+        directory: media_directory,
+        main_color: main_color.clone(),
+        profile,
+        domain,
+        primary_color: main_color,
+        updated_at,
+        embedding_source_text,
+        viewed: viewed_int != 0,
+        date,
+        profile_picture,
+        template_id,
+    })
+}
+
+const ARTICLE_COLUMNS: &str = "a.id, a.url, a.created_at, a.title, a.thumbnail, a.content,
+        a.media_directory, a.main_color, a.profile, a.embedding_source_text, a.updated_at,
+        a.viewed, a.date, a.domain,
+        (SELECT COALESCE(
+            (SELECT p.profile_picture FROM web_profiles p WHERE LOWER(p.id) = LOWER(a.profile)),
+            (SELECT d.profile_picture FROM web_domains d WHERE LOWER(d.id) = LOWER(a.domain))
+        )) AS profile_picture, a.template_id";
+
+fn query_articles_sql(
+    conn: &Connection,
+    body: &str,
+    params: &[Box<dyn rusqlite::types::ToSql>],
+) -> Result<Vec<WebStoreArticleRecord>, String> {
+    let sql = format!("SELECT {} FROM web_articles a {}", ARTICLE_COLUMNS, body);
+    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let article_iter = stmt
+        .query_map(
+            rusqlite::params_from_iter(params.iter().map(|param| param.as_ref())),
+            row_to_stored_article,
+        )
+        .map_err(|error| error.to_string())?;
+
+    let mut records = Vec::new();
+    for article_result in article_iter {
+        records.push(article_result.map_err(|error| error.to_string())?);
+    }
+
+    Ok(records)
+}
+
+fn query_articles(
+    conn: &Connection,
+    filter: Option<&str>,
+    limit: Option<usize>,
+    sort: Option<&str>,
+) -> Result<Vec<WebStoreArticleRecord>, String> {
+    let mut body = String::new();
+
+    if let Some(f) = filter {
+        body.push_str(" WHERE ");
+        body.push_str(f);
+    }
+
+    match sort {
+        Some("date") => body.push_str(" ORDER BY a.date IS NULL, a.date DESC"),
+        _ => body.push_str(" ORDER BY a.created_at DESC"),
+    }
+
+    if let Some(lim) = limit {
+        body.push_str(&format!(" LIMIT {}", lim));
+    }
+
+    query_articles_sql(conn, &body, &[])
+}
+
+fn query_domain_by_id(
+    conn: &Connection,
+    domain_id: &str,
+) -> Result<Option<WebStoreDomainRecord>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, count, profile_picture, url,
+                    (SELECT MAX(a2.created_at) FROM web_articles a2 WHERE LOWER(a2.domain) = LOWER(web_domains.id)) AS max_created_at
+             FROM web_domains WHERE id = ?1 COLLATE NOCASE",
+        )
+        .map_err(|error| error.to_string())?;
+
+    let mut rows = stmt
+        .query_map([domain_id], |row| {
+            Ok(WebStoreDomainRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                count: row.get(2)?,
+                profile_picture: row.get(3)?,
+                url: row.get(4)?,
+                most_recent_created_at: row.get(5)?,
+                articles: None,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+
+    match rows.next() {
+        Some(result) => Ok(Some(result.map_err(|error| error.to_string())?)),
+        None => Ok(None),
+    }
+}
+
+fn query_domains(conn: &Connection) -> Result<Vec<WebStoreDomainRecord>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, count, profile_picture, url,
+                    (SELECT MAX(a2.created_at) FROM web_articles a2 WHERE LOWER(a2.domain) = LOWER(web_domains.id)) AS max_created_at
+             FROM web_domains ORDER BY count DESC, name ASC",
+        )
+        .map_err(|error| error.to_string())?;
+
+    let domain_iter = stmt
+        .query_map([], |row| {
+            Ok(WebStoreDomainRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                count: row.get(2)?,
+                profile_picture: row.get(3)?,
+                url: row.get(4)?,
+                most_recent_created_at: row.get(5)?,
+                articles: None,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+
+    let mut domains = Vec::new();
+    for domain_result in domain_iter {
+        domains.push(domain_result.map_err(|error| error.to_string())?);
+    }
+
+    Ok(domains)
+}
+
+fn query_profile_by_id(
+    conn: &Connection,
+    profile_id: &str,
+) -> Result<Option<WebStoreProfileRecord>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, domain_id, count, profile_picture, url,
+                    (SELECT MAX(a2.created_at) FROM web_articles a2 WHERE LOWER(a2.profile) = LOWER(web_profiles.id)) AS max_created_at
+             FROM web_profiles WHERE id = ?1 COLLATE NOCASE",
+        )
+        .map_err(|error| error.to_string())?;
+
+    let mut rows = stmt
+        .query_map([profile_id], |row| {
+            Ok(WebStoreProfileRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                domain_id: row.get(2)?,
+                count: row.get(3)?,
+                profile_picture: row.get(4)?,
+                url: row.get(5)?,
+                most_recent_created_at: row.get(6)?,
+                articles: None,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+
+    match rows.next() {
+        Some(result) => Ok(Some(result.map_err(|error| error.to_string())?)),
+        None => Ok(None),
+    }
+}
+
+fn upsert_domain(conn: &Connection, domain: &WebStoreDomainRecord) -> Result<(), String> {
+    let updated_at = chrono_like_now();
+    conn.execute(
+        "INSERT INTO web_domains (id, name, count, profile_picture, url, updated_at) 
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(id) DO UPDATE SET 
+           name = excluded.name,
+           count = excluded.count,
+           profile_picture = excluded.profile_picture,
+           url = excluded.url,
+           updated_at = excluded.updated_at",
+        params![
+            domain.id,
+            domain.name,
+            domain.count,
+            domain.profile_picture,
+            domain.url,
+            updated_at
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn upsert_profile(conn: &Connection, profile: &WebStoreProfileRecord) -> Result<(), String> {
+    ensure_web_domain(conn, &profile.domain_id)?;
+
+    let updated_at = chrono_like_now();
+    conn.execute(
+        "INSERT INTO web_profiles (id, name, domain_id, count, profile_picture, url, updated_at) 
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(id) DO UPDATE SET 
+           name = excluded.name,
+           domain_id = excluded.domain_id,
+           count = excluded.count,
+           profile_picture = excluded.profile_picture,
+           url = excluded.url,
+           updated_at = excluded.updated_at",
+        params![
+            profile.id,
+            profile.name,
+            profile.domain_id,
+            profile.count,
+            profile.profile_picture,
+            profile.url,
+            updated_at
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn delete_domain(conn: &Connection, domain_id: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM web_profile_templates WHERE profile_id = ?1",
+        params![domain_id],
+    )
+    .map_err(|error| error.to_string())?;
+
+    conn.execute(
+        "DELETE FROM web_profiles WHERE domain_id = ?1",
+        params![domain_id],
+    )
+    .map_err(|error| error.to_string())?;
+
+    conn.execute("DELETE FROM web_domains WHERE id = ?1", params![domain_id])
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn delete_profile(conn: &Connection, profile_id: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM web_profiles WHERE id = ?1",
+        params![profile_id],
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn rebuild_domains_from_articles(
+    conn: &Connection,
+    profile_picture_input: Option<(String, String)>,
+) -> Result<(), String> {
+    let existing_domains = query_domains(conn)?;
+    let existing_pictures: HashMap<String, Option<String>> = existing_domains
+        .into_iter()
+        .map(|d| (d.id, d.profile_picture))
+        .collect();
+
+    let all_articles = query_articles(conn, None, None, None)?;
+    let mut aggregated = aggregate_domains(all_articles);
+
+    for domain in &mut aggregated {
+        if domain.profile_picture.is_none() {
+            if let Some(existing_picture) = existing_pictures.get(&domain.id) {
+                domain.profile_picture = existing_picture.clone();
+            }
+        }
+    }
+
+    if let Some((domain_id, picture)) = profile_picture_input {
+        if let Some(domain) = aggregated.iter_mut().find(|d| d.id == domain_id) {
+            domain.profile_picture = Some(picture);
+        } else {
+            aggregated.push(WebStoreDomainRecord {
+                id: domain_id,
+                name: String::new(),
+                count: 0,
+                profile_picture: Some(picture),
+                url: None,
+                most_recent_created_at: None,
+                articles: None,
+            });
+        }
+    }
+
+    for domain in &aggregated {
+        upsert_domain(conn, domain)?;
+    }
+
+    migrate_remove_unknown_profile_domain(conn)?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_web_store_articles(
+    app: AppHandle,
+    fields: Option<Vec<String>>,
+) -> Result<Vec<Value>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+    let records = query_articles(&conn, None, None, None)?;
+    Ok(records
+        .iter()
+        .map(|record| filter_record_to_json(record, &fields))
+        .collect())
+}
+
+fn query_domains_filtered(
+    conn: &Connection,
+    category_ids: Option<&[String]>,
+    created_at_from: Option<i64>,
+    include_articles: bool,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<Vec<WebStoreDomainRecord>, String> {
+    let mut sql = String::from(
+        "SELECT p.id, p.name, p.count, p.profile_picture, p.url,
+                (SELECT MAX(a2.created_at) FROM web_articles a2 WHERE LOWER(a2.domain) = LOWER(p.id)) AS max_created_at
+         FROM web_domains p",
+    );
+
+    let mut where_clauses: Vec<String> = Vec::new();
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+    if let Some(cats) = category_ids {
+        if !cats.is_empty() {
+            let placeholders = cats.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+            where_clauses.push(format!(
+                "LOWER(p.id) IN (
+                    SELECT DISTINCT LOWER(a.domain)
+                    FROM web_articles a
+                    INNER JOIN article_category ac ON ac.article_url = a.url
+                    INNER JOIN web_categories c ON ac.category_id = c.id
+                    WHERE ac.category_id IN ({}) AND c.deleted_at IS NULL AND a.domain IS NOT NULL
+                )",
+                placeholders
+            ));
+            for id in cats {
+                params.push(Box::new(id.clone()));
+            }
+        }
+    }
+
+    if let Some(from) = created_at_from {
+        where_clauses.push(
+            "(SELECT MAX(a3.created_at) FROM web_articles a3 WHERE LOWER(a3.domain) = LOWER(p.id)) >= ?"
+                .to_string(),
+        );
+        params.push(Box::new(from));
+    }
+
+    if !where_clauses.is_empty() {
+        sql.push_str(&format!(" WHERE {}", where_clauses.join(" AND ")));
+    }
+
+    sql.push_str(if include_articles {
+        " ORDER BY max_created_at DESC NULLS LAST"
+    } else {
+        " ORDER BY p.count DESC, p.name ASC"
+    });
+
+    if include_articles {
+        sql.push_str(&format!(
+            " LIMIT {} OFFSET {}",
+            limit.unwrap_or(50),
+            offset.unwrap_or(0)
+        ));
+    } else if limit.is_some() || offset.is_some() {
+        sql.push_str(&format!(
+            " LIMIT {} OFFSET {}",
+            limit.unwrap_or(usize::MAX),
+            offset.unwrap_or(0)
+        ));
+    }
+
+    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let domain_rows = stmt
+        .query_map(
+            rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
+            |row| {
+                Ok(WebStoreDomainRecord {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    count: row.get(2)?,
+                    profile_picture: row.get(3)?,
+                    url: row.get(4)?,
+                    most_recent_created_at: row.get(5)?,
+                    articles: None,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())?;
+
+    let mut domains = Vec::new();
+    for domain_result in domain_rows {
+        domains.push(domain_result.map_err(|error| error.to_string())?);
+    }
+
+    Ok(domains)
+}
+
+#[tauri::command]
+pub async fn list_web_store_domains(
+    app: AppHandle,
+    category_ids: Option<Vec<String>>,
+    created_at_from: Option<i64>,
+    include_articles: Option<bool>,
+    article_count: Option<usize>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<Vec<WebStoreDomainRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let include = include_articles.unwrap_or(false);
+    let mut domains = query_domains_filtered(
+        &conn,
+        category_ids.as_deref(),
+        created_at_from,
+        include,
+        offset,
+        limit,
+    )?;
+
+    if domains.is_empty() && !include {
+        let aggregated = aggregate_domains(query_articles(&conn, None, None, None)?);
+        for domain in &aggregated {
+            upsert_domain(&conn, domain)?;
+        }
+        domains = query_domains_filtered(
+            &conn,
+            category_ids.as_deref(),
+            created_at_from,
+            include,
+            offset,
+            limit,
+        )?;
+    }
+
+    if include {
+        let per_domain_count = article_count.unwrap_or(10);
+        for domain in &mut domains {
+            domain.articles = Some(query_articles_for_domain(
+                &conn,
+                &domain.id,
+                per_domain_count,
+            )?);
+        }
+    }
+
+    Ok(domains)
+}
+
+#[tauri::command]
+pub async fn get_web_store_domain(
+    app: AppHandle,
+    domain_id: String,
+) -> Result<Option<WebStoreDomainRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+    query_domain_by_id(&conn, &domain_id)
+}
+
+fn query_profiles_filtered(
+    conn: &Connection,
+    domain_id: Option<&str>,
+    include_articles: bool,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<Vec<WebStoreProfileRecord>, String> {
+    let mut sql = String::from(
+        "SELECT p.id, p.name, p.domain_id, p.count, p.profile_picture, p.url,
+                (SELECT MAX(a2.created_at) FROM web_articles a2 WHERE LOWER(a2.profile) = LOWER(p.id)) AS max_created_at
+         FROM web_profiles p",
+    );
+
+    let mut where_clauses: Vec<String> = Vec::new();
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+    if let Some(d) = domain_id {
+        let normalized = d.trim().to_lowercase();
+        if !normalized.is_empty() {
+            where_clauses.push("LOWER(p.domain_id) = ?".to_string());
+            params.push(Box::new(normalized));
+        }
+    }
+
+    if !where_clauses.is_empty() {
+        sql.push_str(&format!(" WHERE {}", where_clauses.join(" AND ")));
+    }
+
+    sql.push_str(if include_articles {
+        " ORDER BY max_created_at DESC NULLS LAST"
+    } else {
+        " ORDER BY p.count DESC, p.name ASC"
+    });
+
+    if include_articles {
+        sql.push_str(&format!(
+            " LIMIT {} OFFSET {}",
+            limit.unwrap_or(50),
+            offset.unwrap_or(0)
+        ));
+    } else if limit.is_some() || offset.is_some() {
+        sql.push_str(&format!(
+            " LIMIT {} OFFSET {}",
+            limit.unwrap_or(usize::MAX),
+            offset.unwrap_or(0)
+        ));
+    }
+
+    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let profile_rows = stmt
+        .query_map(
+            rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
+            |row| {
+                Ok(WebStoreProfileRecord {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    domain_id: row.get(2)?,
+                    count: row.get(3)?,
+                    profile_picture: row.get(4)?,
+                    url: row.get(5)?,
+                    most_recent_created_at: row.get(6)?,
+                    articles: None,
+                })
+            },
+        )
+        .map_err(|error| error.to_string())?;
+
+    let mut profiles = Vec::new();
+    for profile_result in profile_rows {
+        profiles.push(profile_result.map_err(|error| error.to_string())?);
+    }
+
+    Ok(profiles)
+}
+
+#[tauri::command]
+pub async fn list_web_store_profiles(
+    app: AppHandle,
+    domain_id: Option<String>,
+    include_articles: Option<bool>,
+    article_count: Option<usize>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+) -> Result<Vec<WebStoreProfileRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let include = include_articles.unwrap_or(false);
+    let mut profiles =
+        query_profiles_filtered(&conn, domain_id.as_deref(), include, offset, limit)?;
+
+    if include {
+        let per_profile_count = article_count.unwrap_or(10);
+        for profile in &mut profiles {
+            profile.articles = Some(query_articles_for_profile(
+                &conn,
+                &profile.id,
+                per_profile_count,
+            )?);
+        }
+    }
+
+    Ok(profiles)
+}
+
+#[tauri::command]
+pub async fn get_web_store_profile(
+    app: AppHandle,
+    profile_id: String,
+) -> Result<Option<WebStoreProfileRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+    query_profile_by_id(&conn, &profile_id)
+}
+
+async fn list_web_store_articles_by_column(
+    app: AppHandle,
+    column: &str,
+    bucket_id: String,
+    date_from: Option<String>,
+    limit: Option<usize>,
+    fields: Option<Vec<String>>,
+) -> Result<Vec<Value>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let normalized_bucket_id = bucket_id.trim().to_lowercase();
+
+    let filter = if normalized_bucket_id.is_empty()
+        || normalized_bucket_id == WEB_STORE_UNKNOWN_PROFILE_ID
+    {
+        None
+    } else {
+        Some(format!(
+            "LOWER({}) = '{}'",
+            column,
+            normalized_bucket_id.replace('\'', "''")
+        ))
+    };
+
+    let records = if let Some(ref from) = date_from {
+        let base_filter = format!("date >= '{}'", from.replace('\'', "''"));
+        let combined_filter = match filter {
+            Some(f) => format!("{} AND {}", base_filter, f),
+            None => base_filter,
+        };
+        query_articles(&conn, Some(&combined_filter), limit, Some("date"))?
+    } else {
+        query_articles(&conn, filter.as_deref(), limit, Some("date"))?
+    };
+
+    let filtered_records = if normalized_bucket_id.is_empty()
+        || normalized_bucket_id == WEB_STORE_UNKNOWN_PROFILE_ID
+    {
+        records
+            .into_iter()
+            .filter(|record| {
+                let bucket_value = if column == "domain" {
+                    record.domain.as_deref()
+                } else {
+                    record.profile.as_deref()
+                };
+                let (raw_id, _) = normalize_profile_bucket(bucket_value);
+                raw_id.to_lowercase() == WEB_STORE_UNKNOWN_PROFILE_ID
+            })
+            .collect()
+    } else {
+        records
+    };
+
+    Ok(filtered_records
+        .iter()
+        .map(|record| filter_record_to_json(record, &fields))
+        .collect())
+}
+
+async fn list_web_store_articles_by_profile(
+    app: AppHandle,
+    profile_id: String,
+    date_from: Option<String>,
+    limit: Option<usize>,
+    fields: Option<Vec<String>>,
+) -> Result<Vec<Value>, String> {
+    list_web_store_articles_by_column(app, "profile", profile_id, date_from, limit, fields).await
+}
+
+async fn list_web_store_articles_by_domain(
+    app: AppHandle,
+    domain_id: String,
+    date_from: Option<String>,
+    limit: Option<usize>,
+    fields: Option<Vec<String>>,
+) -> Result<Vec<Value>, String> {
+    list_web_store_articles_by_column(app, "domain", domain_id, date_from, limit, fields).await
+}
+
+#[tauri::command]
+pub async fn get_web_store_article_by_url(
+    app: AppHandle,
+    url: String,
+) -> Result<Option<WebStoreArticleRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+    let filter = format!("url = '{}' COLLATE NOCASE", url.replace('\'', "''"));
+    let mut records = query_articles(&conn, Some(&filter), Some(1), None)?;
+    Ok(records.pop())
+}
+
+#[tauri::command]
+pub async fn filter_existing_article_urls(
+    app: AppHandle,
+    urls: Vec<String>,
+) -> Result<Vec<String>, String> {
+    if urls.is_empty() {
+        return Ok(vec![]);
+    }
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let mut existing = Vec::new();
+    for chunk in urls.chunks(900) {
+        let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        let sql = format!(
+            "SELECT url FROM web_articles WHERE url IN ({})",
+            placeholders
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(chunk.iter()), |row| {
+                row.get::<_, String>(0)
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            existing.push(row.map_err(|e| e.to_string())?);
+        }
+    }
+    Ok(existing)
+}
+
+#[tauri::command]
+pub async fn upsert_web_store_article(
+    app: AppHandle,
+    mut input: UpsertWebStoreArticleInput,
+) -> Result<(), String> {
+    input.title = normalize_optional_string(input.title);
+    input.thumbnail = normalize_optional_string(input.thumbnail);
+    input.content = normalize_optional_string(input.content);
+    input.directory = normalize_optional_string(input.directory);
+    input.main_color = normalize_optional_string(input.main_color);
+    input.profile = normalize_optional_string(input.profile).map(|p| p.to_lowercase());
+    input.embedding_source_text = normalize_optional_string(input.embedding_source_text);
+    input.date = normalize_optional_string(input.date);
+    input.template_id = normalize_optional_string(input.template_id);
+
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let now = chrono_like_now();
+    let article_id = article_id_for_url(&input.url);
+    let domain = domain_from_url(&input.url);
+    if let Some(ref d) = domain {
+        ensure_web_domain(&conn, d).map_err(|error| {
+            format!(
+                "Failed to ensure domain '{}' for article url='{}': {}",
+                d, input.url, error
+            )
+        })?;
+    }
+
+    let previous_article = get_web_store_article_by_url(app.clone(), input.url.clone())
+        .await
+        .map_err(|error| {
+            format!(
+                "Failed to query existing article for url='{}': {}",
+                input.url, error
+            )
+        })?;
+
+    if previous_article.is_some() {
+        conn.execute(
+            "UPDATE web_articles SET 
+                title = ?1, thumbnail = ?2, content = ?3, media_directory = ?4, 
+                main_color = ?5, profile = ?6, domain = ?7,
+                embedding_source_text = ?8, date = ?9, template_id = ?10, updated_at = ?11 
+             WHERE url = ?12 COLLATE NOCASE",
+            params![
+                input.title,
+                input.thumbnail,
+                input.content,
+                input.directory,
+                input.main_color,
+                input.profile,
+                domain,
+                input.embedding_source_text,
+                input.date,
+                input.template_id,
+                now,
+                input.url
+            ],
+        )
+        .map_err(|error| {
+            format!(
+                "Failed to UPDATE article url='{}' domain='{}' profile='{}': {}",
+                input.url,
+                domain.as_deref().unwrap_or("NULL"),
+                input.profile.as_deref().unwrap_or("NULL"),
+                error
+            )
+        })?;
+    } else {
+        conn.execute(
+            "INSERT INTO web_articles (id, url, domain, created_at, title, thumbnail, content,
+                                   media_directory, main_color, profile,
+                                   embedding_source_text, date, template_id, updated_at, viewed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0)",
+            params![
+                article_id,
+                input.url,
+                domain,
+                now,
+                input.title,
+                input.thumbnail,
+                input.content,
+                input.directory,
+                input.main_color,
+                input.profile,
+                input.embedding_source_text,
+                input.date,
+                input.template_id,
+                now
+            ],
+        )
+        .map_err(|error| {
+            format!(
+                "Failed to INSERT article url='{}' domain='{}' profile='{}': {}",
+                input.url,
+                domain.as_deref().unwrap_or("NULL"),
+                input.profile.as_deref().unwrap_or("NULL"),
+                error
+            )
+        })?;
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_web_store_article_by_url(app: AppHandle, url: String) -> Result<bool, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let article = get_web_store_article_by_url(app.clone(), url.clone()).await?;
+
+    let Some(_article) = article else {
+        return Ok(false);
+    };
+
+    conn.execute(
+        "DELETE FROM web_articles WHERE url = ?1 COLLATE NOCASE",
+        params![url],
+    )
+    .map_err(|error| error.to_string())?;
+
+    rebuild_domains_from_articles(&conn, None)?;
+
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn update_web_store_article_viewed(
+    app: AppHandle,
+    url: String,
+    viewed: bool,
+) -> Result<bool, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let changes = conn
+        .execute(
+            "UPDATE web_articles SET viewed = ?1 WHERE url = ?2 COLLATE NOCASE",
+            params![viewed as i64, url],
+        )
+        .map_err(|error| error.to_string())?;
+
+    Ok(changes > 0)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertWebStoreDomainInput {
+    pub id: String,
+    pub name: String,
+    pub profile_picture: Option<String>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertWebStoreProfileInput {
+    pub id: String,
+    pub name: String,
+    pub domain_id: String,
+    pub profile_picture: Option<String>,
+    pub url: Option<String>,
+}
+
+#[tauri::command]
+pub async fn upsert_web_store_domain(
+    app: AppHandle,
+    input: UpsertWebStoreDomainInput,
+) -> Result<(), String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let domain = WebStoreDomainRecord {
+        id: input.id,
+        name: input.name,
+        count: 0,
+        profile_picture: input.profile_picture,
+        url: input.url,
+        most_recent_created_at: None,
+        articles: None,
+    };
+
+    upsert_domain(&conn, &domain)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn upsert_web_store_profile(
+    app: AppHandle,
+    input: UpsertWebStoreProfileInput,
+) -> Result<(), String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let profile = WebStoreProfileRecord {
+        id: input.id,
+        name: input.name,
+        domain_id: input.domain_id,
+        count: 0,
+        profile_picture: input.profile_picture,
+        url: input.url,
+        most_recent_created_at: None,
+        articles: None,
+    };
+
+    upsert_profile(&conn, &profile)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn fetch_remote_profile(
+    app: AppHandle,
+    base_url: String,
+    profile_name: String,
+) -> Result<RemoteProfile, String> {
+    let _ = app;
+
+    let name = profile_name.trim();
+    if name.is_empty() {
+        return Err("Profile name cannot be empty".to_string());
+    }
+
+    let mut url = reqwest::Url::parse(&base_url)
+        .map_err(|error| format!("Invalid base URL {}: {}", base_url, error))?;
+    url.path_segments_mut()
+        .map_err(|_| "Invalid base URL".to_string())?
+        .extend(["api", "profile", "youtube", name]);
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|error| format!("Failed to build HTTP client: {}", error))?;
+
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| format!("Failed to fetch remote profile: {}", error))?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "Remote profile returned status {}",
+            response.status()
+        ));
+    }
+
+    response
+        .json::<RemoteProfile>()
+        .await
+        .map_err(|error| format!("Failed to parse remote profile: {}", error))
+}
+
+async fn delete_articles_for_bucket(
+    app: &AppHandle,
+    entity_url: Option<String>,
+    article_values: Vec<Value>,
+) -> Result<usize, String> {
+    if let Some(url) = entity_url {
+        delete_web_store_tasks_by_url(app.clone(), url).await?;
+    }
+
+    let mut deleted_count = 0;
+
+    for article_value in article_values {
+        if let Some(url) = article_value.get("url").and_then(|value| value.as_str()) {
+            delete_web_store_tasks_by_url(app.clone(), url.to_string()).await?;
+            if delete_web_store_article_by_url(app.clone(), url.to_string()).await? {
+                deleted_count += 1;
+            }
+        }
+    }
+
+    Ok(deleted_count)
+}
+
+#[tauri::command]
+pub async fn delete_web_store_domain(
+    app: AppHandle,
+    domain_id: String,
+) -> Result<WebStoreProfileDeletion, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let entity_url = query_domain_by_id(&conn, &domain_id)?.and_then(|domain| domain.url);
+    let articles =
+        list_web_store_articles_by_domain(app.clone(), domain_id.clone(), None, None, None).await?;
+    let deleted_count = delete_articles_for_bucket(&app, entity_url, articles).await?;
+
+    delete_domain(&conn, &domain_id)?;
+
+    Ok(WebStoreProfileDeletion {
+        success: true,
+        deleted_count,
+    })
+}
+
+#[tauri::command]
+pub async fn delete_web_store_profile(
+    app: AppHandle,
+    profile_id: String,
+) -> Result<WebStoreProfileDeletion, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let entity_url = query_profile_by_id(&conn, &profile_id)?.and_then(|profile| profile.url);
+    let articles =
+        list_web_store_articles_by_profile(app.clone(), profile_id.clone(), None, None, None)
+            .await?;
+    let deleted_count = delete_articles_for_bucket(&app, entity_url, articles).await?;
+
+    delete_profile(&conn, &profile_id)?;
+
+    Ok(WebStoreProfileDeletion {
+        success: true,
+        deleted_count,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebStoreTaskRecord {
+    pub url: String,
+    pub tasks_json: String,
+    pub updated_at: i64,
+}
+
+fn row_to_web_store_task(row: &rusqlite::Row<'_>) -> Result<WebStoreTaskRecord, rusqlite::Error> {
+    let url: String = row.get(0)?;
+    let tasks_json: String = row.get(1)?;
+    let updated_at: i64 = row.get(2)?;
+
+    Ok(WebStoreTaskRecord {
+        url,
+        tasks_json,
+        updated_at,
+    })
+}
+
+fn strip_recursive_chunks(tasks_json: &str) -> String {
+    let Ok(Value::Array(tasks)) = serde_json::from_str::<Value>(tasks_json) else {
+        return tasks_json.to_string();
+    };
+
+    let filtered: Vec<Value> = tasks
+        .into_iter()
+        .map(|mut task| {
+            if let Some(data) = task.get_mut("data") {
+                let has_chunks = data.get("chunks").map_or(false, |chunks| chunks.is_array());
+                if has_chunks {
+                    if let Some(final_response) = data.get("finalResponse").cloned() {
+                        *data = final_response;
+                    }
+                }
+            }
+            task
+        })
+        .collect();
+
+    serde_json::to_string(&filtered).unwrap_or_else(|_| tasks_json.to_string())
+}
+
+fn task_chunks_from_json(tasks_json: &str, task_id: &str) -> Option<Value> {
+    let parsed: Value = serde_json::from_str(tasks_json).ok()?;
+    let tasks = parsed.as_array()?;
+
+    for task in tasks {
+        if task.get("id").and_then(|id| id.as_str()) != Some(task_id) {
+            continue;
+        }
+        let chunks = task.get("data").and_then(|data| data.get("chunks"))?;
+        return if chunks.is_array() {
+            Some(chunks.clone())
+        } else {
+            None
+        };
+    }
+
+    None
+}
+
+#[tauri::command]
+pub async fn list_web_store_tasks(app: AppHandle) -> Result<Vec<WebStoreTaskRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let mut stmt = conn
+        .prepare("SELECT url, tasks_json, updated_at FROM web_tasks ORDER BY updated_at DESC")
+        .map_err(|error| error.to_string())?;
+
+    let task_iter = stmt
+        .query_map([], row_to_web_store_task)
+        .map_err(|error| error.to_string())?;
+
+    let mut records = Vec::new();
+    for task_result in task_iter {
+        let mut record = task_result.map_err(|error| error.to_string())?;
+        record.tasks_json = strip_recursive_chunks(&record.tasks_json);
+        records.push(record);
+    }
+
+    Ok(records)
+}
+
+#[tauri::command]
+pub async fn get_web_store_task_chunks(
+    app: AppHandle,
+    url: String,
+    task_id: String,
+) -> Result<Option<Value>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let tasks_json = match conn.query_row(
+        "SELECT tasks_json FROM web_tasks WHERE url = ?1 COLLATE NOCASE",
+        params![url],
+        |row| row.get::<_, Option<String>>(0),
+    ) {
+        Ok(value) => value,
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(error) => return Err(error.to_string()),
+    };
+
+    let Some(tasks_json) = tasks_json else {
+        return Ok(None);
+    };
+
+    Ok(task_chunks_from_json(&tasks_json, &task_id))
+}
+
+#[tauri::command]
+pub async fn get_web_store_tasks_by_url(
+    app: AppHandle,
+    url: String,
+) -> Result<Option<WebStoreTaskRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let mut stmt = conn
+        .prepare("SELECT url, tasks_json, updated_at FROM web_tasks WHERE url = ?1 COLLATE NOCASE")
+        .map_err(|error| error.to_string())?;
+
+    let mut rows = stmt
+        .query_map([&url], row_to_web_store_task)
+        .map_err(|error| error.to_string())?;
+
+    match rows.next() {
+        Some(result) => Ok(Some(result.map_err(|error| error.to_string())?)),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub async fn upsert_web_store_tasks(
+    app: AppHandle,
+    url: String,
+    tasks_json: String,
+) -> Result<(), String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let now = chrono_like_now();
+
+    conn.execute(
+        "INSERT OR REPLACE INTO web_tasks (url, tasks_json, updated_at) VALUES (?1, ?2, ?3)",
+        params![url, tasks_json, now],
+    )
+    .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_web_store_tasks_by_url(app: AppHandle, url: String) -> Result<bool, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let changes = conn
+        .execute(
+            "DELETE FROM web_tasks WHERE url = ?1 COLLATE NOCASE",
+            params![url],
+        )
+        .map_err(|error| error.to_string())?;
+
+    delete_raw_content_file(&app, &url);
+
+    Ok(changes > 0)
+}
+
+#[tauri::command]
+pub async fn write_raw_content(
+    app: AppHandle,
+    url: String,
+    text: String,
+) -> Result<String, String> {
+    let key = raw_content_key(&url);
+    let dir = raw_content_dir(&app)?;
+    let path = dir.join(format!("{}.txt", key));
+    fs::write(&path, text).map_err(|error| error.to_string())?;
+    Ok(key)
+}
+
+#[tauri::command]
+pub async fn read_raw_content(app: AppHandle, key: String) -> Result<Option<String>, String> {
+    let dir = raw_content_dir(&app)?;
+    let path = dir.join(format!("{}.txt", key));
+    if !path.exists() {
+        return Ok(None);
+    }
+    fs::read_to_string(&path)
+        .map(Some)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn read_raw_content_by_url(app: AppHandle, url: String) -> Option<String> {
+    let key = raw_content_key(&url);
+    read_raw_content(app, key).await.ok().flatten()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawContentMatchResult {
+    pub url: String,
+    pub before: String,
+    pub match_text: String,
+    pub after: String,
+    pub article: WebStoreArticleRecord,
+}
+
+/// Literal, case-insensitive first-match search inside a raw content document.
+/// The user query is escaped so regex metacharacters are treated as text.
+fn find_first_match_snippet(
+    content: &str,
+    pattern: &str,
+    context: usize,
+) -> Option<(String, String, String)> {
+    let re = regex::RegexBuilder::new(&regex::escape(pattern))
+        .case_insensitive(true)
+        .build()
+        .ok()?;
+
+    for line in content.lines() {
+        if let Some(m) = re.find(line) {
+            let match_start = m.start();
+            let match_end = m.end();
+            let snippet_start = match_start.saturating_sub(context);
+            let snippet_end = std::cmp::min(line.len(), match_end + context);
+
+            return Some((
+                line[snippet_start..match_start].to_string(),
+                line[match_start..match_end].to_string(),
+                line[match_end..snippet_end].to_string(),
+            ));
+        }
+    }
+
+    None
+}
+
+fn load_raw_content_url_index(conn: &Connection) -> Result<HashMap<String, String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT url FROM web_articles")
+        .map_err(|e| e.to_string())?;
+    let urls = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
+
+    let mut index = HashMap::new();
+    for url_result in urls {
+        let url = url_result.map_err(|e| e.to_string())?;
+        index.insert(raw_content_key(&url), url);
+    }
+    Ok(index)
+}
+
+fn fetch_articles_by_urls(
+    conn: &Connection,
+    urls: &[String],
+) -> Result<HashMap<String, WebStoreArticleRecord>, String> {
+    let mut map = HashMap::new();
+    if urls.is_empty() {
+        return Ok(map);
+    }
+
+    for chunk in urls.chunks(900) {
+        let placeholders = chunk.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        let body = format!("WHERE a.url IN ({})", placeholders);
+        let params: Vec<Box<dyn rusqlite::types::ToSql>> = chunk
+            .iter()
+            .map(|url| Box::new(url.clone()) as Box<dyn rusqlite::types::ToSql>)
+            .collect();
+        let records = query_articles_sql(conn, &body, &params)?;
+        for record in records {
+            if let Some(url) = record.url.clone() {
+                map.insert(url, record);
+            }
+        }
+    }
+    Ok(map)
+}
+
+#[tauri::command]
+pub async fn search_raw_content(
+    app: AppHandle,
+    pattern: String,
+    context_chars: Option<usize>,
+) -> Result<Vec<RawContentMatchResult>, String> {
+    let context = context_chars.unwrap_or(20);
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let dir = raw_content_dir(&app)?;
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+    let url_index = load_raw_content_url_index(&conn)?;
+    if url_index.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut matched: Vec<(String, String, String, String)> = Vec::new();
+    let mut seen_urls: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    let entries = fs::read_dir(&dir).map_err(|e| e.to_string())?;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+
+        let file_name = match path.file_stem().and_then(|s| s.to_str()) {
+            Some(name) => name.to_string(),
+            None => continue,
+        };
+
+        let Some(url) = url_index.get(&file_name).cloned() else {
+            continue;
+        };
+        if seen_urls.contains(&url) {
+            continue;
+        }
+
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+
+        let Some((before, match_text, after)) =
+            find_first_match_snippet(&content, pattern, context)
+        else {
+            continue;
+        };
+
+        seen_urls.insert(url.clone());
+        matched.push((url, before, match_text, after));
+    }
+
+    if matched.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let matched_urls: Vec<String> = matched.iter().map(|(url, _, _, _)| url.clone()).collect();
+    let articles = fetch_articles_by_urls(&conn, &matched_urls)?;
+
+    let mut results: Vec<RawContentMatchResult> = Vec::new();
+    for (url, before, match_text, after) in matched {
+        let Some(article) = articles.get(&url).cloned() else {
+            continue;
+        };
+        results.push(RawContentMatchResult {
+            url,
+            before,
+            match_text,
+            after,
+            article,
+        });
+    }
+
+    results.sort_by(|left, right| right.article.created_at.cmp(&left.article.created_at));
+
+    Ok(results)
+}
+
+#[tauri::command]
+pub async fn list_web_store_categories(
+    app: AppHandle,
+) -> Result<Vec<WebStoreCategoryRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let mut stmt = conn
+        .prepare("SELECT id, name, description, last_modified, deleted_at FROM web_categories WHERE deleted_at IS NULL ORDER BY name ASC")
+        .map_err(|error| error.to_string())?;
+
+    let category_iter = stmt
+        .query_map([], |row| {
+            Ok(WebStoreCategoryRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                description: row.get(2)?,
+                last_modified: row.get(3)?,
+                deleted_at: row.get(4)?,
+            })
+        })
+        .map_err(|error| error.to_string())?;
+
+    let mut categories = Vec::new();
+    for category_result in category_iter {
+        categories.push(category_result.map_err(|error| error.to_string())?);
+    }
+
+    Ok(categories)
+}
+
+#[tauri::command]
+pub async fn upsert_web_store_category(
+    app: AppHandle,
+    mut input: UpsertWebStoreCategoryInput,
+) -> Result<(), String> {
+    input.description = normalize_optional_string(input.description);
+
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let now = chrono_like_now();
+
+    conn.execute(
+        "INSERT INTO web_categories (id, name, description, last_modified, deleted_at) 
+         VALUES (?1, ?2, ?4, ?3, NULL)
+         ON CONFLICT(id) DO UPDATE SET name = ?2, description = ?4, last_modified = ?3, deleted_at = NULL",
+        params![input.id, input.name, now, input.description],
+    )
+    .map_err(|error| error.to_string())?;
+
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn delete_web_store_category(
+    app: AppHandle,
+    category_id: String,
+) -> Result<bool, String> {
+    let mut conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let tx = conn.transaction().map_err(|error| {
+        format!(
+            "Failed to start transaction for category delete id='{}': {}",
+            category_id, error
+        )
+    })?;
+
+    tx.execute(
+        "DELETE FROM article_category WHERE category_id = ?1",
+        params![category_id],
+    )
+    .map_err(|error| {
+        format!(
+            "Failed to delete article links for category id='{}': {}",
+            category_id, error
+        )
+    })?;
+
+    tx.execute(
+        "DELETE FROM web_categories WHERE id = ?1",
+        params![category_id],
+    )
+    .map_err(|error| format!("Failed to delete category id='{}': {}", category_id, error))?;
+
+    tx.commit().map_err(|error| {
+        format!(
+            "Failed to commit category delete id='{}': {}",
+            category_id, error
+        )
+    })?;
+
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn assign_categories_to_article(
+    app: AppHandle,
+    input: AssignCategoriesToArticleInput,
+) -> Result<(), String> {
+    let mut conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let tx = conn.transaction().map_err(|error| {
+        format!(
+            "Failed to start transaction for category assignment on article url='{}': {}",
+            input.article_url, error
+        )
+    })?;
+
+    tx.execute(
+        "DELETE FROM article_category WHERE article_url = ?1",
+        params![input.article_url],
+    )
+    .map_err(|error| {
+        format!(
+            "Failed to clear existing categories for article url='{}': {}",
+            input.article_url, error
+        )
+    })?;
+
+    for category_id in &input.category_ids {
+        let category_exists: bool = tx
+            .query_row(
+                "SELECT COUNT(*) > 0 FROM web_categories WHERE id = ?1 AND deleted_at IS NULL",
+                [category_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| {
+                format!(
+                    "Failed to check existence of category '{}' for article url='{}': {}",
+                    category_id, input.article_url, error
+                )
+            })?;
+
+        if !category_exists {
+            return Err(format!(
+                "Category '{}' does not exist or is deleted (article url='{}')",
+                category_id, input.article_url
+            ));
+        }
+
+        tx.execute(
+            "INSERT OR IGNORE INTO article_category (article_url, category_id) VALUES (?1, ?2)",
+            params![input.article_url, category_id],
+        )
+        .map_err(|error| {
+            format!(
+                "Failed to assign category '{}' to article url='{}': {}",
+                category_id, input.article_url, error
+            )
+        })?;
+    }
+
+    tx.commit().map_err(|error| {
+        format!(
+            "Failed to commit category assignment for article url='{}': {}",
+            input.article_url, error
+        )
+    })?;
+    Ok(())
+}
+
+fn query_articles_for_bucket(
+    conn: &Connection,
+    column: &str,
+    bucket_id: &str,
+    article_count: usize,
+) -> Result<Vec<WebStoreArticleRecord>, String> {
+    let body = format!(
+        "WHERE LOWER(a.{column}) = LOWER(?1) AND a.{column} IS NOT NULL
+         ORDER BY a.created_at DESC, a.date DESC NULLS LAST
+         LIMIT ?2"
+    );
+
+    query_articles_sql(
+        conn,
+        &body,
+        &[Box::new(bucket_id.to_string()), Box::new(article_count)],
+    )
+}
+
+fn query_articles_for_profile(
+    conn: &Connection,
+    profile_id: &str,
+    article_count: usize,
+) -> Result<Vec<WebStoreArticleRecord>, String> {
+    query_articles_for_bucket(conn, "profile", profile_id, article_count)
+}
+
+fn query_articles_for_domain(
+    conn: &Connection,
+    domain_id: &str,
+    article_count: usize,
+) -> Result<Vec<WebStoreArticleRecord>, String> {
+    query_articles_for_bucket(conn, "domain", domain_id, article_count)
+}
+
+#[tauri::command]
+pub async fn list_articles_without_profile(
+    app: AppHandle,
+    category_ids: Option<Vec<String>>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    only_without_profile: Option<bool>,
+    profile_id: Option<String>,
+    date_from: Option<String>,
+    template_id: Option<String>,
+    include_initial: Option<bool>,
+) -> Result<ArticlesWithoutProfileResponse, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let mut where_clauses = Vec::new();
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+    if let Some(ref pid) = profile_id {
+        let normalized = pid.trim().to_lowercase();
+        if !normalized.is_empty() {
+            where_clauses.push("(LOWER(a.profile) = ? OR LOWER(a.domain) = ?)".to_string());
+            params.push(Box::new(normalized.clone()));
+            params.push(Box::new(normalized));
+            where_clauses.push("(a.profile IS NOT NULL OR a.domain IS NOT NULL)".to_string());
+        }
+    } else if only_without_profile.unwrap_or(true) {
+        where_clauses.push("a.profile IS NULL".to_string());
+    }
+
+    if let Some(ref from) = date_from {
+        where_clauses.push("a.date >= ?".to_string());
+        params.push(Box::new(from.clone()));
+    }
+
+    if let Some(ref cats) = category_ids {
+        if !cats.is_empty() {
+            let placeholders = cats.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+            where_clauses.push(format!(
+                "a.url IN (
+                    SELECT ac.article_url
+                    FROM article_category ac
+                    WHERE ac.category_id IN ({})
+                )",
+                placeholders
+            ));
+            for id in cats {
+                params.push(Box::new(id.clone()));
+            }
+        }
+    }
+
+    match template_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(template) => {
+            where_clauses.push("a.template_id = ?".to_string());
+            params.push(Box::new(template.to_string()));
+        }
+        None => {
+            if !include_initial.unwrap_or(false) {
+                where_clauses
+                    .push("(a.template_id IS NULL OR a.template_id <> 'initial')".to_string());
+            }
+        }
+    }
+
+    let where_sql = if where_clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", where_clauses.join(" AND "))
+    };
+
+    let count_sql = format!("SELECT COUNT(*) FROM web_articles a{}", where_sql);
+
+    let total: usize = {
+        let mut count_stmt = conn
+            .prepare(&count_sql)
+            .map_err(|error| error.to_string())?;
+        count_stmt
+            .query_row(
+                rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?
+    };
+
+    let body = format!(
+        "{} ORDER BY a.created_at DESC, a.date DESC NULLS LAST LIMIT {} OFFSET {}",
+        where_sql,
+        limit.unwrap_or(20),
+        offset.unwrap_or(0)
+    );
+
+    let articles = query_articles_sql(&conn, &body, &params)?;
+
+    Ok(ArticlesWithoutProfileResponse { articles, total })
+}
+
+#[tauri::command]
+pub async fn list_articles_by_categories(
+    app: AppHandle,
+    queries: Vec<CategoryArticlesQuery>,
+    created_at_from: Option<i64>,
+) -> Result<Vec<CategoryWithArticles>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    query_articles_by_categories(&conn, &queries, created_at_from)
+}
+
+fn query_articles_by_categories(
+    conn: &Connection,
+    queries: &[CategoryArticlesQuery],
+    created_at_from: Option<i64>,
+) -> Result<Vec<CategoryWithArticles>, String> {
+    let mut result = Vec::new();
+    for query in queries {
+        let targets: Vec<(String, String)> = match &query.category_id {
+            Some(id) => match get_category_name(conn, id)? {
+                Some(name) => vec![(id.clone(), name)],
+                None => Vec::new(),
+            },
+            None => list_all_category_names(conn)?,
+        };
+
+        for (category_id, category_name) in targets {
+            let (articles, has_more) = query_articles_for_category(
+                conn,
+                &category_id,
+                query.offset,
+                query.article_count,
+                created_at_from,
+            )?;
+            result.push(CategoryWithArticles {
+                category_id,
+                category_name,
+                articles,
+                has_more,
+            });
+        }
+    }
+
+    Ok(result)
+}
+
+fn list_all_category_names(conn: &Connection) -> Result<Vec<(String, String)>, String> {
+    let mut stmt = conn
+        .prepare("SELECT id, name FROM web_categories WHERE deleted_at IS NULL ORDER BY name ASC")
+        .map_err(|error| error.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|error| error.to_string())?;
+
+    let mut names = Vec::new();
+    for row in rows {
+        names.push(row.map_err(|error| error.to_string())?);
+    }
+
+    Ok(names)
+}
+
+fn get_category_name(conn: &Connection, category_id: &str) -> Result<Option<String>, String> {
+    let mut stmt = conn
+        .prepare("SELECT name FROM web_categories WHERE id = ?1 AND deleted_at IS NULL")
+        .map_err(|error| error.to_string())?;
+
+    let mut rows = stmt
+        .query_map([category_id], |row| row.get::<_, String>(0))
+        .map_err(|error| error.to_string())?;
+
+    match rows.next() {
+        Some(result) => Ok(Some(result.map_err(|error| error.to_string())?)),
+        None => Ok(None),
+    }
+}
+
+fn query_articles_for_category(
+    conn: &Connection,
+    category_id: &str,
+    offset: usize,
+    article_count: usize,
+    created_at_from: Option<i64>,
+) -> Result<(Vec<WebStoreArticleRecord>, bool), String> {
+    let mut body = String::from(
+        "INNER JOIN article_category ac ON ac.article_url = a.url
+         WHERE ac.category_id = ?1",
+    );
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = vec![Box::new(category_id.to_string())];
+
+    if let Some(from) = created_at_from {
+        body.push_str(" AND a.created_at >= ?2");
+        params.push(Box::new(from));
+    }
+
+    // Fetch one extra row so the caller can tell whether another page exists.
+    let fetch_limit = article_count.saturating_add(1);
+    body.push_str(" ORDER BY a.created_at DESC, a.date DESC NULLS LAST LIMIT ? OFFSET ?");
+    params.push(Box::new(fetch_limit));
+    params.push(Box::new(offset));
+
+    let mut articles = query_articles_sql(conn, &body, &params)?;
+    let has_more = articles.len() > article_count;
+    articles.truncate(article_count);
+
+    Ok((articles, has_more))
+}
+
+#[tauri::command]
+pub async fn list_categories_with_articles(
+    app: AppHandle,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    article_count: Option<usize>,
+    created_at_from: Option<i64>,
+) -> Result<CategoriesWithArticlesPage, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    query_categories_with_articles(
+        &conn,
+        offset.unwrap_or(0),
+        limit.unwrap_or(50),
+        article_count.unwrap_or(10),
+        created_at_from,
+    )
+}
+
+/// Paginated category catalog for the categories wheel. Ordering (most recent
+/// article first) and the "has at least one article" filter are resolved in SQL
+/// so the offset stays stable across pages.
+fn query_categories_with_articles(
+    conn: &Connection,
+    offset: usize,
+    limit: usize,
+    article_count: usize,
+    created_at_from: Option<i64>,
+) -> Result<CategoriesWithArticlesPage, String> {
+    let mut sql = String::from(
+        "SELECT c.id, c.name
+         FROM web_categories c
+         INNER JOIN article_category ac ON ac.category_id = c.id
+         INNER JOIN web_articles a ON a.url = ac.article_url
+         WHERE c.deleted_at IS NULL",
+    );
+    let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
+
+    if let Some(from) = created_at_from {
+        sql.push_str(" AND a.created_at >= ?");
+        params.push(Box::new(from));
+    }
+
+    // Fetch one extra row so the caller can tell whether another page exists.
+    // Tiebreak on c.id so two categories sharing the same newest-article
+    // timestamp keep a deterministic order across OFFSET page fetches.
+    sql.push_str(
+        " GROUP BY c.id, c.name ORDER BY MAX(a.created_at) DESC, c.id ASC LIMIT ? OFFSET ?",
+    );
+    params.push(Box::new(limit.saturating_add(1)));
+    params.push(Box::new(offset));
+
+    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
+    let rows = stmt
+        .query_map(
+            rusqlite::params_from_iter(params.iter().map(|p| p.as_ref())),
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .map_err(|error| error.to_string())?;
+
+    let mut targets: Vec<(String, String)> = Vec::new();
+    for row in rows {
+        targets.push(row.map_err(|error| error.to_string())?);
+    }
+
+    let has_more = targets.len() > limit;
+    targets.truncate(limit);
+
+    let mut categories = Vec::with_capacity(targets.len());
+    for (category_id, category_name) in targets {
+        let (articles, _) =
+            query_articles_for_category(conn, &category_id, 0, article_count, created_at_from)?;
+        categories.push(CategoryWithArticles {
+            category_id,
+            category_name,
+            articles,
+            has_more: false,
+        });
+    }
+
+    Ok(CategoriesWithArticlesPage {
+        categories,
+        has_more,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebStoreTemplateRecord {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub tasks_json: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertWebStoreTemplateInput {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub tasks_json: String,
+}
+
+fn row_to_web_store_template(
+    row: &rusqlite::Row<'_>,
+) -> Result<WebStoreTemplateRecord, rusqlite::Error> {
+    Ok(WebStoreTemplateRecord {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        description: row.get(2)?,
+        tasks_json: row.get(3)?,
+        created_at: row.get(4)?,
+        updated_at: row.get(5)?,
+    })
+}
+
+#[tauri::command]
+pub async fn list_web_store_templates(
+    app: AppHandle,
+) -> Result<Vec<WebStoreTemplateRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let mut stmt = conn
+        .prepare("SELECT id, name, description, tasks_json, created_at, updated_at FROM web_templates ORDER BY updated_at DESC")
+        .map_err(|error| error.to_string())?;
+
+    let template_iter = stmt
+        .query_map([], row_to_web_store_template)
+        .map_err(|error| error.to_string())?;
+
+    let mut records = Vec::new();
+    for template_result in template_iter {
+        records.push(template_result.map_err(|error| error.to_string())?);
+    }
+
+    Ok(records)
+}
+
+#[tauri::command]
+pub async fn get_web_store_template(
+    app: AppHandle,
+    id: String,
+) -> Result<Option<WebStoreTemplateRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let mut stmt = conn
+        .prepare("SELECT id, name, description, tasks_json, created_at, updated_at FROM web_templates WHERE id = ?1")
+        .map_err(|error| error.to_string())?;
+
+    let mut rows = stmt
+        .query_map([&id], row_to_web_store_template)
+        .map_err(|error| error.to_string())?;
+
+    match rows.next() {
+        Some(result) => Ok(Some(result.map_err(|error| error.to_string())?)),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub async fn upsert_web_store_template(
+    app: AppHandle,
+    input: UpsertWebStoreTemplateInput,
+) -> Result<WebStoreTemplateRecord, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let now = chrono_like_now();
+
+    let existing = get_web_store_template(app.clone(), input.id.clone()).await?;
+
+    if existing.is_some() {
+        conn.execute(
+            "UPDATE web_templates SET name = ?1, description = ?2, tasks_json = ?3, updated_at = ?4 WHERE id = ?5",
+            params![input.name, input.description, input.tasks_json, now, input.id],
+        )
+        .map_err(|error| error.to_string())?;
+    } else {
+        conn.execute(
+            "INSERT INTO web_templates (id, name, description, tasks_json, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![input.id, input.name, input.description, input.tasks_json, now, now],
+        )
+        .map_err(|error| error.to_string())?;
+    }
+
+    let result = get_web_store_template(app.clone(), input.id).await?;
+    result.ok_or_else(|| "Failed to retrieve template after upsert".to_string())
+}
+
+#[tauri::command]
+pub async fn delete_web_store_template(app: AppHandle, id: String) -> Result<bool, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    conn.execute(
+        "UPDATE web_articles SET template_id = 'default' WHERE template_id = ?1",
+        params![id],
+    )
+    .map_err(|error| error.to_string())?;
+
+    conn.execute(
+        "DELETE FROM web_profile_templates WHERE template_id = ?1",
+        params![id],
+    )
+    .map_err(|error| error.to_string())?;
+
+    let changes = conn
+        .execute("DELETE FROM web_templates WHERE id = ?1", params![id])
+        .map_err(|error| error.to_string())?;
+
+    Ok(changes > 0)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebProfileTemplateRecord {
+    pub profile_id: String,
+    pub template_id: String,
+    pub updated_at: i64,
+}
+
+fn row_to_web_profile_template(
+    row: &rusqlite::Row<'_>,
+) -> Result<WebProfileTemplateRecord, rusqlite::Error> {
+    Ok(WebProfileTemplateRecord {
+        profile_id: row.get(0)?,
+        template_id: row.get(1)?,
+        updated_at: row.get(2)?,
+    })
+}
+
+#[tauri::command]
+pub async fn get_web_profile_template(
+    app: AppHandle,
+    profile_id: String,
+) -> Result<Option<WebProfileTemplateRecord>, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let mut stmt = conn
+        .prepare("SELECT profile_id, template_id, updated_at FROM web_profile_templates WHERE profile_id = ?1")
+        .map_err(|error| error.to_string())?;
+
+    let mut rows = stmt
+        .query_map([&profile_id], row_to_web_profile_template)
+        .map_err(|error| error.to_string())?;
+
+    match rows.next() {
+        Some(result) => Ok(Some(result.map_err(|error| error.to_string())?)),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub async fn upsert_web_profile_template(
+    app: AppHandle,
+    profile_id: String,
+    template_id: String,
+) -> Result<WebProfileTemplateRecord, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let now = chrono_like_now();
+
+    conn.execute(
+        "INSERT OR IGNORE INTO web_domains (id, name, count, updated_at) VALUES (?1, ?1, 0, ?2)",
+        params![profile_id, now],
+    )
+    .map_err(|error| error.to_string())?;
+
+    conn.execute(
+        "INSERT INTO web_profile_templates (profile_id, template_id, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(profile_id) DO UPDATE SET template_id = excluded.template_id, updated_at = excluded.updated_at",
+        params![profile_id, template_id, now],
+    )
+    .map_err(|error| error.to_string())?;
+
+    let result = get_web_profile_template(app.clone(), profile_id).await?;
+    result.ok_or_else(|| "Failed to retrieve profile template after upsert".to_string())
+}
+
+#[tauri::command]
+pub async fn delete_web_profile_template(
+    app: AppHandle,
+    profile_id: String,
+) -> Result<bool, String> {
+    let conn = get_db(&app)?;
+    init_schema(&conn)?;
+
+    let changes = conn
+        .execute(
+            "DELETE FROM web_profile_templates WHERE profile_id = ?1",
+            params![profile_id],
+        )
+        .map_err(|error| error.to_string())?;
+
+    Ok(changes > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    fn build_in_memory_db() -> Connection {
+        let conn = Connection::open_in_memory().expect("open in-memory db");
+        init_schema(&conn).expect("init schema");
+        conn
+    }
+
+    fn insert_article(
+        conn: &Connection,
+        id: &str,
+        profile: &str,
+        created_at: i64,
+        date: Option<&str>,
+    ) {
+        conn.execute(
+            "INSERT INTO web_articles
+                (id, url, created_at, title, thumbnail, content, media_directory,
+                 main_color, profile, embedding_source_text, updated_at, viewed, date)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, ?6, NULL, ?3, 0, ?7)",
+            params![
+                id,
+                id,
+                created_at,
+                format!("title-{}", id),
+                None::<String>,
+                profile,
+                date
+            ],
+        )
+        .expect("insert article");
+    }
+
+    fn insert_category(conn: &Connection, id: &str, name: &str) {
+        conn.execute(
+            "INSERT INTO web_categories (id, name, last_modified, deleted_at)
+             VALUES (?1, ?2, 0, NULL)",
+            params![id, name],
+        )
+        .expect("insert category");
+    }
+
+    fn link_article_to_category(conn: &Connection, article_url: &str, category_id: &str) {
+        conn.execute(
+            "INSERT INTO article_category (article_url, category_id) VALUES (?1, ?2)",
+            params![article_url, category_id],
+        )
+        .expect("link article to category");
+    }
+
+    #[test]
+    fn query_articles_by_categories_returns_all_when_category_id_none() {
+        let conn = build_in_memory_db();
+        insert_category(&conn, "cat-a", "Alpha");
+        insert_category(&conn, "cat-b", "Beta");
+        insert_category(&conn, "cat-deleted", "Deleted");
+
+        for i in 0..5 {
+            insert_article(
+                &conn,
+                &format!("a-{i}"),
+                "channel",
+                2_000_000_000_000 + i,
+                None,
+            );
+            link_article_to_category(&conn, &format!("a-{i}"), "cat-a");
+        }
+        insert_article(&conn, "b-1", "channel", 3_000_000_000_000, None);
+        link_article_to_category(&conn, "b-1", "cat-b");
+
+        conn.execute(
+            "UPDATE web_categories SET deleted_at = 1 WHERE id = 'cat-deleted'",
+            [],
+        )
+        .expect("mark category deleted");
+
+        let queries = vec![CategoryArticlesQuery {
+            category_id: None,
+            offset: 0,
+            article_count: 4,
+        }];
+        let result = query_articles_by_categories(&conn, &queries, None).expect("query");
+
+        let names: Vec<&str> = result.iter().map(|c| c.category_name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["Alpha", "Beta"],
+            "expected all non-deleted categories"
+        );
+
+        let alpha = result.iter().find(|c| c.category_id == "cat-a").unwrap();
+        assert_eq!(
+            alpha.articles.len(),
+            4,
+            "expected article count capped at 4"
+        );
+        assert!(
+            alpha.has_more,
+            "expected has_more when more articles exist beyond the page"
+        );
+    }
+
+    #[test]
+    fn query_articles_by_categories_respects_offset_and_reports_has_more() {
+        let conn = build_in_memory_db();
+        insert_category(&conn, "cat-a", "Alpha");
+
+        for i in 0..5 {
+            insert_article(
+                &conn,
+                &format!("a-{i}"),
+                "channel",
+                2_000_000_000_000 + i,
+                None,
+            );
+            link_article_to_category(&conn, &format!("a-{i}"), "cat-a");
+        }
+
+        let page = |offset: usize| -> Vec<CategoryWithArticles> {
+            let queries = vec![CategoryArticlesQuery {
+                category_id: Some("cat-a".to_string()),
+                offset,
+                article_count: 2,
+            }];
+            query_articles_by_categories(&conn, &queries, None).expect("query")
+        };
+
+        let first = page(0);
+        let second = page(2);
+        let last = page(4);
+
+        assert_eq!(first[0].articles.len(), 2, "first page full");
+        assert!(first[0].has_more, "more pages exist after the first");
+        assert_eq!(second[0].articles.len(), 2, "second page full");
+        assert!(second[0].has_more, "last article lands on page three");
+        assert_eq!(
+            last[0].articles.len(),
+            1,
+            "tail page carries the remaining article"
+        );
+        assert!(!last[0].has_more, "no page after the tail");
+
+        let first_urls: Vec<Option<String>> =
+            first[0].articles.iter().map(|a| a.url.clone()).collect();
+        let second_urls: Vec<Option<String>> =
+            second[0].articles.iter().map(|a| a.url.clone()).collect();
+        for url in &first_urls {
+            assert!(!second_urls.contains(url), "paged results must not overlap");
+        }
+    }
+
+    #[test]
+    fn query_articles_by_categories_filters_by_created_at() {
+        let conn = build_in_memory_db();
+        insert_category(&conn, "cat-a", "Alpha");
+
+        insert_article(&conn, "old-article", "channel", 1_000_000_000_000, None);
+        insert_article(&conn, "new-article", "channel", 2_000_000_000_000, None);
+        link_article_to_category(&conn, "old-article", "cat-a");
+        link_article_to_category(&conn, "new-article", "cat-a");
+
+        let queries = vec![CategoryArticlesQuery {
+            category_id: Some("cat-a".to_string()),
+            offset: 0,
+            article_count: 4,
+        }];
+        let result =
+            query_articles_by_categories(&conn, &queries, Some(1_500_000_000_000)).expect("query");
+
+        let category = &result[0];
+        let urls: Vec<&str> = category
+            .articles
+            .iter()
+            .map(|a| a.url.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(
+            urls,
+            vec!["new-article"],
+            "expected only articles created after the cutoff"
+        );
+        assert!(
+            !category.has_more,
+            "a page shorter than the limit has no next page"
+        );
+    }
+
+    #[test]
+    fn query_categories_with_articles_orders_by_recent_and_paginates() {
+        let conn = build_in_memory_db();
+        insert_category(&conn, "cat-old", "Old");
+        insert_category(&conn, "cat-new", "New");
+        insert_category(&conn, "cat-empty", "Empty");
+
+        insert_article(&conn, "old-1", "channel", 1_000_000_000_000, None);
+        link_article_to_category(&conn, "old-1", "cat-old");
+        insert_article(&conn, "new-1", "channel", 2_000_000_000_000, None);
+        link_article_to_category(&conn, "new-1", "cat-new");
+
+        let first = query_categories_with_articles(&conn, 0, 1, 10, None).expect("query");
+        assert!(
+            first.has_more,
+            "two non-empty categories remain after a page of one"
+        );
+        assert_eq!(first.categories.len(), 1);
+        assert_eq!(
+            first.categories[0].category_id, "cat-new",
+            "most recent article first"
+        );
+
+        let second = query_categories_with_articles(&conn, 1, 1, 10, None).expect("query");
+        assert!(!second.has_more, "no page after the second category");
+        assert_eq!(second.categories[0].category_id, "cat-old");
+
+        // Empty categories never appear, and both pages together cover the set.
+        let all = query_categories_with_articles(&conn, 0, 10, 10, None).expect("query");
+        let ids: Vec<&str> = all
+            .categories
+            .iter()
+            .map(|c| c.category_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["cat-new", "cat-old"]);
+        assert!(!all.has_more);
+    }
+
+    #[test]
+    fn query_categories_with_articles_breaks_ties_deterministically() {
+        let conn = build_in_memory_db();
+        insert_category(&conn, "cat-b", "Beta");
+        insert_category(&conn, "cat-a", "Alpha");
+
+        // Both categories' newest articles share the same timestamp: without a
+        // tiebreaker, truncating and paging can duplicate or skip categories.
+        insert_article(&conn, "a-1", "channel", 1_500_000_000_000, None);
+        insert_article(&conn, "b-1", "channel", 1_500_000_000_000, None);
+        link_article_to_category(&conn, "a-1", "cat-a");
+        link_article_to_category(&conn, "b-1", "cat-b");
+
+        let first = query_categories_with_articles(&conn, 0, 1, 10, None).expect("query");
+        let second = query_categories_with_articles(&conn, 1, 1, 10, None).expect("query");
+
+        assert!(!second.has_more, "no page after the second category");
+        let ids: Vec<&str> = [
+            first.categories[0].category_id.as_str(),
+            second.categories[0].category_id.as_str(),
+        ]
+        .to_vec();
+        assert_eq!(ids.len(), 2, "pages must not overlap on ties");
+        assert_eq!(
+            ids[0], "cat-a",
+            "equal newest timestamps fall back to id ordering"
+        );
+        assert_eq!(ids[1], "cat-b");
+    }
+
+    #[test]
+    fn query_categories_with_articles_respects_created_at_cutoff() {
+        let conn = build_in_memory_db();
+        insert_category(&conn, "cat-a", "Alpha");
+        insert_article(&conn, "old-1", "channel", 1_000_000_000_000, None);
+        insert_article(&conn, "new-1", "channel", 2_000_000_000_000, None);
+        link_article_to_category(&conn, "old-1", "cat-a");
+        link_article_to_category(&conn, "new-1", "cat-a");
+
+        let page = query_categories_with_articles(&conn, 0, 10, 10, Some(1_500_000_000_000))
+            .expect("query");
+        assert_eq!(
+            page.categories.len(),
+            1,
+            "category survives via its newer article"
+        );
+        let urls: Vec<&str> = page.categories[0]
+            .articles
+            .iter()
+            .map(|a| a.url.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(urls, vec!["new-1"], "cutoff filters older articles");
+    }
+
+    #[test]
+    fn query_articles_for_profile_orders_by_created_at_desc() {
+        let conn = build_in_memory_db();
+        let profile = "channel-a";
+
+        insert_article(
+            &conn,
+            "old-yt-newly-added",
+            profile,
+            2_000_000_000_000,
+            Some("15 jun 2024"),
+        );
+        insert_article(
+            &conn,
+            "newer-yt-added-earlier",
+            profile,
+            1_000_000_000_000,
+            Some("20 dic 2025"),
+        );
+        insert_article(
+            &conn,
+            "newest-yt-old-publish",
+            profile,
+            3_000_000_000_000,
+            Some("1 ene 2023"),
+        );
+        insert_article(
+            &conn,
+            "other-profile",
+            "channel-b",
+            9_000_000_000_000,
+            Some("1 mar 2026"),
+        );
+
+        let articles = query_articles_for_profile(&conn, profile, 10).expect("query");
+
+        let urls: Vec<&str> = articles
+            .iter()
+            .map(|a| a.url.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(
+            urls,
+            vec![
+                "newest-yt-old-publish",
+                "old-yt-newly-added",
+                "newer-yt-added-earlier"
+            ],
+            "expected most recently added article first, regardless of publication date"
+        );
+    }
+
+    #[test]
+    fn article_id_for_url_extracts_youtube_v_param() {
+        assert_eq!(
+            article_id_for_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            "dQw4w9WgXcQ"
+        );
+        assert_eq!(
+            article_id_for_url("https://youtu.be/dQw4w9WgXcQ"),
+            "dQw4w9WgXcQ"
+        );
+        assert_eq!(
+            article_id_for_url("https://youtube.com/watch?v=abc&t=10"),
+            "abc"
+        );
+        assert_eq!(
+            article_id_for_url("https://example.com/article?id=123"),
+            "https://example.com/article?id=123"
+        );
+        assert_eq!(article_id_for_url("raw-abc"), "raw-abc");
+    }
+
+    #[test]
+    fn find_first_match_snippet_is_case_insensitive_literal() {
+        let content = "Intro line\nsay Hello World from the article\noutro";
+
+        let (before, match_text, after) =
+            find_first_match_snippet(content, "hello world", 5).expect("match");
+
+        assert_eq!(match_text, "Hello World");
+        assert_eq!(before, "say ");
+        assert_eq!(after, " from");
+    }
+
+    #[test]
+    fn find_first_match_snippet_escapes_regex_metacharacters() {
+        let content = "price is 100.50 today";
+
+        let (_, match_text, _) =
+            find_first_match_snippet(content, "100.50", 10).expect("literal dot match");
+
+        assert_eq!(match_text, "100.50");
+
+        assert!(
+            find_first_match_snippet(content, "100X50", 10).is_none(),
+            "escaped dot must not match arbitrary characters"
+        );
+    }
+
+    #[test]
+    fn find_first_match_snippet_returns_first_line_only() {
+        let content = "nothing here\nsecond line has TARGET\nthird TARGET";
+
+        let (_, match_text, _) = find_first_match_snippet(content, "target", 4).expect("match");
+
+        assert_eq!(match_text, "TARGET");
+    }
+
+    #[test]
+    fn domain_from_url_strips_www_prefix() {
+        assert_eq!(
+            domain_from_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ").as_deref(),
+            Some("youtube.com")
+        );
+        assert_eq!(
+            domain_from_url("https://youtube.com/watch?v=dQw4w9WgXcQ").as_deref(),
+            Some("youtube.com")
+        );
+        assert_eq!(
+            domain_from_url("https://example.com/post").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            domain_from_url("https://m.example.com/post").as_deref(),
+            Some("m.example.com")
+        );
+        assert_eq!(domain_from_url("not a url"), None);
+    }
+
+    #[test]
+    fn migrate_strip_www_domains_merges_www_domain_into_existing() {
+        let conn = build_in_memory_db();
+        ensure_web_domain(&conn, "www.youtube.com").expect("ensure www domain");
+        ensure_web_domain(&conn, "youtube.com").expect("ensure domain");
+
+        conn.execute(
+            "INSERT INTO web_articles (id, url, domain, created_at, title, updated_at, viewed)
+             VALUES ('v1', 'https://www.youtube.com/watch?v=v1', 'www.youtube.com', 1, 't1', 1, 0)",
+            [],
+        )
+        .expect("insert article");
+
+        migrate_strip_www_domains(&conn).expect("migrate");
+
+        let www_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM web_domains WHERE id = 'www.youtube.com'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(www_count, 0, "www domain row must be removed");
+
+        let domain: Option<String> = conn
+            .query_row(
+                "SELECT domain FROM web_articles WHERE id = 'v1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(domain.as_deref(), Some("youtube.com"));
+    }
+
+    #[test]
+    fn migrate_strip_www_domains_renames_when_target_missing() {
+        let conn = build_in_memory_db();
+        ensure_web_domain(&conn, "www.example.com").expect("ensure www domain");
+
+        conn.execute(
+            "INSERT INTO web_profiles (id, name, domain_id, count, profile_picture, url, updated_at)
+             VALUES ('@chan', '@chan', 'www.example.com', 0, NULL, NULL, 1)",
+            [],
+        )
+        .expect("insert profile");
+
+        migrate_strip_www_domains(&conn).expect("migrate");
+
+        let www_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM web_domains WHERE id = 'www.example.com'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(www_count, 0);
+
+        let domain_id: String = conn
+            .query_row(
+                "SELECT domain_id FROM web_profiles WHERE id = '@chan'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(domain_id, "example.com");
+
+        let domain_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM web_domains WHERE id = 'example.com'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(domain_count, 1);
+    }
+
+    #[test]
+    fn ensure_web_domain_is_idempotent() {
+        let conn = build_in_memory_db();
+        ensure_web_domain(&conn, "youtube.com").expect("first insert");
+        ensure_web_domain(&conn, "youtube.com").expect("second insert");
+
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM web_domains WHERE id = 'youtube.com'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+
+        let picture: Option<String> = conn
+            .query_row(
+                "SELECT profile_picture FROM web_domains WHERE id = 'youtube.com'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            picture.as_deref(),
+            Some("https://www.google.com/s2/favicons?sz=64&domain=youtube.com")
+        );
+    }
+
+    #[test]
+    fn fresh_init_schema_does_not_seed_youtube_domain() {
+        let conn = build_in_memory_db();
+
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM web_domains", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0, "fresh db must not contain seeded domains");
+    }
+
+    #[test]
+    fn aggregate_domains_skips_articles_without_domain() {
+        let conn = build_in_memory_db();
+        // raw-text pastes are saved under a `raw-<timestamp>` url, which has no
+        // parseable domain, so their `domain` column stays NULL.
+        insert_article(&conn, "raw-123", "raw-text", 1_000_000_000_000, None);
+        ensure_web_domain(&conn, "youtube.com").expect("ensure domain");
+        conn.execute(
+            "INSERT INTO web_articles (id, url, domain, created_at, title, updated_at, viewed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?4, 0)",
+            params![
+                "v1",
+                "https://youtube.com/watch?v=v1",
+                "youtube.com",
+                2_000_000_000_000i64,
+                "title-1"
+            ],
+        )
+        .expect("insert article");
+
+        let articles = query_articles(&conn, None, None, None).expect("query articles");
+        let domains = aggregate_domains(articles);
+
+        let ids: Vec<&str> = domains.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["youtube.com"],
+            "articles without a domain must not produce a bucket"
+        );
+        assert!(
+            domains.iter().all(|d| d.id != WEB_STORE_UNKNOWN_PROFILE_ID),
+            "the synthetic unknown bucket must never be aggregated"
+        );
+    }
+
+    #[test]
+    fn migrate_remove_unknown_profile_domain_removes_stale_bucket() {
+        let conn = build_in_memory_db();
+        ensure_web_domain(&conn, WEB_STORE_UNKNOWN_PROFILE_ID).expect("insert stale bucket");
+        ensure_web_domain(&conn, "youtube.com").expect("insert real domain");
+
+        init_schema(&conn).expect("re-run migrations");
+
+        let stale: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM web_domains WHERE id = ?1",
+                params![WEB_STORE_UNKNOWN_PROFILE_ID],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stale, 0, "stale unknown bucket must be removed");
+
+        let real: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM web_domains WHERE id = 'youtube.com'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(real, 1, "real domains must be kept");
+    }
+
+    #[test]
+    fn migrate_remove_unknown_profile_domain_keeps_referenced_bucket() {
+        let conn = build_in_memory_db();
+        ensure_web_domain(&conn, WEB_STORE_UNKNOWN_PROFILE_ID).expect("insert bucket");
+        // A row still referenced by an article cannot be deleted with foreign
+        // keys enabled; the guard must leave it in place.
+        conn.execute(
+            "INSERT INTO web_articles (id, url, domain, created_at, title, updated_at, viewed)
+             VALUES ('a1', 'a1', ?1, 1, 'title', 1, 0)",
+            params![WEB_STORE_UNKNOWN_PROFILE_ID],
+        )
+        .expect("insert referencing article");
+
+        init_schema(&conn).expect("re-run migrations");
+
+        let kept: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM web_domains WHERE id = ?1",
+                params![WEB_STORE_UNKNOWN_PROFILE_ID],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1, "referenced bucket must not be deleted");
+    }
+
+    #[test]
+    fn migrate_channels_to_web_profiles_moves_channel_rows() {
+        let conn = build_in_memory_db();
+        conn.execute(
+            "INSERT INTO web_domains (id, name, count, profile_picture, url, updated_at)
+             VALUES ('@somechannel', '@somechannel', 3, 'pic.png', 'https://scrap.test/api/profile/youtube/somechannel', 1)",
+            [],
+        )
+        .expect("insert channel domain");
+
+        init_schema(&conn).expect("re-run migrations");
+
+        let domain_id: Option<String> = conn
+            .query_row(
+                "SELECT domain_id FROM web_profiles WHERE id = '@somechannel'",
+                [],
+                |row| row.get(0),
+            )
+            .ok()
+            .flatten();
+        assert_eq!(domain_id.as_deref(), Some("youtube.com"));
+
+        let channel_gone: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM web_domains WHERE id = '@somechannel'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(channel_gone, 0);
+
+        let youtube_kept: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM web_domains WHERE id = 'youtube.com'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            youtube_kept, 1,
+            "youtube.com must exist because a profile references it"
+        );
+    }
+
+    #[test]
+    fn query_articles_for_domain_returns_domain_articles() {
+        let conn = build_in_memory_db();
+        ensure_web_domain(&conn, "youtube.com").expect("ensure domain");
+        ensure_web_domain(&conn, "example.com").expect("ensure domain");
+
+        let created_at_1: i64 = 1_000_000_000_000;
+        let created_at_2: i64 = 2_000_000_000_000;
+        let created_at_3: i64 = 3_000_000_000_000;
+
+        conn.execute(
+            "INSERT INTO web_articles (id, url, domain, created_at, title, updated_at, viewed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?4, 0)",
+            params![
+                "v1",
+                "https://youtube.com/watch?v=v1",
+                "youtube.com",
+                created_at_1,
+                "title-1"
+            ],
+        )
+        .expect("insert article");
+        conn.execute(
+            "INSERT INTO web_articles (id, url, domain, created_at, title, updated_at, viewed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?4, 0)",
+            params![
+                "v2",
+                "https://youtube.com/watch?v=v2",
+                "youtube.com",
+                created_at_2,
+                "title-2"
+            ],
+        )
+        .expect("insert article");
+        conn.execute(
+            "INSERT INTO web_articles (id, url, domain, created_at, title, updated_at, viewed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?4, 0)",
+            params![
+                "other",
+                "https://example.com/post",
+                "example.com",
+                created_at_3,
+                "title-3"
+            ],
+        )
+        .expect("insert article");
+
+        let articles = query_articles_for_domain(&conn, "youtube.com", 10).expect("query");
+        let urls: Vec<&str> = articles
+            .iter()
+            .map(|a| a.url.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(
+            urls,
+            vec![
+                "https://youtube.com/watch?v=v2",
+                "https://youtube.com/watch?v=v1"
+            ]
+        );
+
+        let articles = query_articles_for_domain(&conn, "example.com", 10).expect("query");
+        assert_eq!(articles.len(), 1);
+        assert_eq!(articles[0].domain.as_deref(), Some("example.com"));
+    }
+
+    #[test]
+    fn strip_recursive_chunks_keeps_final_response_only() {
+        let tasks_json = r#"[
+            {"id": "title", "name": "Title", "data": "Hello", "status": "done"},
+            {"id": "summary", "name": "Summary", "data": {
+                "chunks": [{"key": {"startOffset": 0, "endOffset": 10}, "data": ["chunk-a"]}],
+                "finalResponse": "Final summary"
+            }, "status": "done"}
+        ]"#;
+
+        let stripped = strip_recursive_chunks(tasks_json);
+        let parsed: Value = serde_json::from_str(&stripped).expect("valid json");
+
+        let tasks = parsed.as_array().expect("array");
+        let title = tasks[0].get("data").expect("title data");
+        assert_eq!(title, "Hello");
+
+        let summary_data = tasks[1].get("data").expect("summary data");
+        assert_eq!(
+            summary_data, "Final summary",
+            "chunks must be replaced by finalResponse"
+        );
+        assert!(summary_data.get("chunks").is_none());
+    }
+
+    #[test]
+    fn strip_recursive_chunks_keeps_chunks_when_no_final_response() {
+        let tasks_json = r#"[
+            {"id": "summary", "data": {"chunks": [{"key": {}, "data": ["a"]}]}, "status": "running"}
+        ]"#;
+
+        let stripped = strip_recursive_chunks(tasks_json);
+        let parsed: Value = serde_json::from_str(&stripped).expect("valid json");
+
+        let tasks = parsed.as_array().expect("array");
+        assert!(
+            tasks[0].get("data").expect("data").get("chunks").is_some(),
+            "partial state without finalResponse must keep chunks"
+        );
+    }
+
+    #[test]
+    fn task_chunks_from_json_returns_chunks_for_task() {
+        let tasks_json = r#"[
+            {"id": "title", "data": "Hello"},
+            {"id": "summary", "data": {
+                "chunks": [{"key": {"startOffset": 0, "endOffset": 5}, "data": ["a", "b"]}],
+                "finalResponse": "Final"
+            }}
+        ]"#;
+
+        let chunks = task_chunks_from_json(tasks_json, "summary").expect("chunks found");
+        assert!(chunks.is_array());
+        assert_eq!(chunks.as_array().expect("array").len(), 1);
+
+        let missing = task_chunks_from_json(tasks_json, "title");
+        assert!(missing.is_none(), "non-recursive task has no chunks");
+
+        let unknown = task_chunks_from_json(tasks_json, "nope");
+        assert!(unknown.is_none());
+    }
+
+    #[test]
+    fn task_chunks_from_json_returns_none_for_invalid_json() {
+        assert!(task_chunks_from_json("not-json", "summary").is_none());
+    }
+
+    #[test]
+    fn filter_existing_article_urls_returns_existing_case_sensitive() {
+        let conn = build_in_memory_db();
+        conn.execute(
+            "INSERT INTO web_articles (id, url, created_at, title, updated_at, viewed) VALUES (?1, ?2, ?3, ?4, ?3, 0)",
+            params!["v1", "https://www.youtube.com/watch?v=AbC123XyZ", 1, "t1"],
+        )
+        .expect("insert");
+        conn.execute(
+            "INSERT INTO web_articles (id, url, created_at, title, updated_at, viewed) VALUES (?1, ?2, ?3, ?4, ?3, 0)",
+            params!["v2", "https://www.youtube.com/watch?v=abc123xyz", 2, "t2"],
+        )
+        .expect("insert");
+
+        // exact match preserves v case, case-variant is distinct
+        let urls = vec![
+            "https://www.youtube.com/watch?v=AbC123XyZ".to_string(),
+            "https://www.youtube.com/watch?v=abc123xyz".to_string(),
+            "https://www.youtube.com/watch?v=ABC123XYZ".to_string(),
+            "https://www.youtube.com/watch?v=missing".to_string(),
+        ];
+        let placeholders = urls.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        let sql = format!(
+            "SELECT url FROM web_articles WHERE url IN ({})",
+            placeholders
+        );
+        let mut stmt = conn.prepare(&sql).expect("prepare");
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(urls.iter()), |r| {
+                r.get::<_, String>(0)
+            })
+            .expect("query");
+        let mut existing: Vec<String> = rows.map(|r| r.expect("row")).collect();
+        existing.sort();
+        assert_eq!(
+            existing,
+            vec![
+                "https://www.youtube.com/watch?v=AbC123XyZ",
+                "https://www.youtube.com/watch?v=abc123xyz"
+            ]
+        );
+        // ensure case-variant not falsely matched
+        assert!(!existing.contains(&"https://www.youtube.com/watch?v=ABC123XYZ".to_string()));
+    }
+
+    #[test]
+    fn filter_existing_article_urls_is_case_sensitive_via_helper() {
+        let conn = build_in_memory_db();
+        conn.execute(
+            "INSERT INTO web_articles (id, url, created_at, title, updated_at, viewed) VALUES (?1, ?2, ?3, ?4, ?3, 0)",
+            params!["v1", "https://www.youtube.com/watch?v=AbC", 1, "t1"],
+        )
+        .expect("insert");
+        let urls = vec!["https://www.youtube.com/watch?v=abc".to_string()];
+        let placeholders = urls.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+        let sql = format!(
+            "SELECT url FROM web_articles WHERE url IN ({})",
+            placeholders
+        );
+        let mut stmt = conn.prepare(&sql).expect("prepare");
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(urls.iter()), |r| {
+                r.get::<_, String>(0)
+            })
+            .expect("query");
+        let existing: Vec<String> = rows.map(|r| r.expect("row")).collect();
+        assert!(
+            existing.is_empty(),
+            "lowercased v should not match stored mixed-case ID"
+        );
+    }
+}
