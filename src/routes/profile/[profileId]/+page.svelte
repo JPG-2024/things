@@ -6,7 +6,9 @@
 	import DeleteButton from '@/components/DeleteButton.svelte';
 	import LinkIcon from '@/components/LinkIcon.svelte';
 	import ProfileFavoriteButton from '@/components/ProfileFavoriteButton.svelte';
-	import ProfileTopbar from '@/components/ProfileTopbar.svelte';
+	import AppTopbar from '@/components/layout/AppTopbar.svelte';
+	import PageToolbar from '@/components/layout/PageToolbar.svelte';
+	import TopbarIdentity from '@/components/layout/TopbarIdentity.svelte';
 	import ArticleList from '@/components/ArticleList.svelte';
 	import { scaleIn } from '@/lib/utils/itemTransitions';
 	import {
@@ -33,6 +35,7 @@
 
 	let profileId = $derived(page.params.profileId);
 	let profile = $state<ArticleProfile | null>(null);
+	const isDomain = $derived(profile ? isDomainProfile(profile) : false);
 
 	// YouTube rows keep their channel URL; domain rows store `url: null`, so the
 	// site is built from the domain id.
@@ -203,20 +206,72 @@
 	}
 </script>
 
-<div class="profile-page">
-	{#if loading}
+{#if loading}
+	<div class="profile-page">
 		<div class="loading-container">
 			<div class="loading-indicator"></div>
 		</div>
-	{:else if profile}
-		<div class="profile-page__header page-content">
-			<ProfileTopbar
+	</div>
+{:else if profile}
+	<AppTopbar layout="single">
+		{#snippet left()}
+			<TopbarIdentity
 				name={profile?.name}
 				thumbSrc={profile?.profilePictureSrc}
 				profileId={profile?.id ?? null}
 				fallbackIcon="User"
 				onBack={handleBack}
 			/>
+		{/snippet}
+	</AppTopbar>
+
+	<div class="profile-page">
+		<PageToolbar>
+			{#snippet left()}
+				<CategoryEditor value={profileCategoryIds} onChange={handleCategoriesChange} />
+			{/snippet}
+			{#snippet right()}
+				<ProfileFavoriteButton {profileId} />
+				<div class="profile-toolbar">
+					<Toolbar justify="end" iconSize={20}>
+						{#if profileLinkUrl}
+							<LinkIcon url={profileLinkUrl} />
+						{/if}
+						<Icon
+							name={activeFetch === 'recent' ? 'Loader2' : 'Zap'}
+							class={activeFetch === 'recent' ? 'spin' : ''}
+							onClick={handleFetchRecentVideos}
+							disabled={scrapStore.isFetchingMissingVideos || loading}
+							ariaLabel={isDomain ? 'Fetch recent links' : 'Fetch recent videos'}
+							tooltipProps={{
+								content: isDomain
+									? 'Fetch links from the profile page (same domain)'
+									: 'Fetch recent videos (no scroll)'
+							}}
+						/>
+						<Icon
+							name={activeFetch === 'missing' ? 'Loader2' : 'RefreshCw'}
+							class={activeFetch === 'missing' ? 'spin' : ''}
+							onClick={handleFetchMissingVideos}
+							disabled={scrapStore.isFetchingMissingVideos || loading}
+							ariaLabel={isDomain ? 'Fetch links' : 'Fetch missing videos'}
+							tooltipProps={{
+								content: isDomain
+									? 'Fetch links from the profile page (same domain)'
+									: `Fetch missing videos – scroll ${scrapStore.scrollLimit}, capture max ${scrapStore.maxVideos}`
+							}}
+						/>
+						<DeleteButton
+							label="delete profile"
+							disabled={isDeleting}
+							onConfirm={handleDeleteProfile}
+						/>
+					</Toolbar>
+				</div>
+			{/snippet}
+		</PageToolbar>
+
+		<div class="profile-page__body">
 			{#if summaryText || summaryLoading || summaryError}
 				<div class="summary-row page-content">
 					{#if summaryLoading}
@@ -232,58 +287,25 @@
 					{/if}
 				</div>
 			{/if}
-			<div class="category-row">
-				<CategoryEditor value={profileCategoryIds} onChange={handleCategoriesChange} />
-				<ProfileFavoriteButton {profileId} />
-				<div class="profile-toolbar">
-					<Toolbar justify="end" iconSize={20}>
-						{#if profileLinkUrl}
-							<LinkIcon url={profileLinkUrl} />
-						{/if}
-						<Icon
-							name={activeFetch === 'recent' ? 'Loader2' : 'Zap'}
-							class={activeFetch === 'recent' ? 'spin' : ''}
-							onClick={handleFetchRecentVideos}
-							disabled={scrapStore.isFetchingMissingVideos || loading}
-							ariaLabel="Fetch recent videos"
-							tooltipProps={{ content: 'Fetch recent videos (no scroll)' }}
-						/>
-						<Icon
-							name={activeFetch === 'missing' ? 'Loader2' : 'RefreshCw'}
-							class={activeFetch === 'missing' ? 'spin' : ''}
-							onClick={handleFetchMissingVideos}
-							disabled={scrapStore.isFetchingMissingVideos || loading}
-							ariaLabel="Fetch missing videos"
-							tooltipProps={{
-								content: `Fetch missing videos – scroll ${scrapStore.scrollLimit}, capture max ${scrapStore.maxVideos}`
-							}}
-						/>
-						<DeleteButton
-							label="delete profile"
-							disabled={isDeleting}
-							onConfirm={handleDeleteProfile}
-						/>
-					</Toolbar>
-				</div>
+			<div class="articles-container page-content">
+				<ArticleList
+					items={articleCacheStore.profileArticles(profileId)}
+					loading={articleCacheStore.loadingProfileArticles(profileId)}
+					hasMore={articleCacheStore.hasMoreProfileArticles(profileId)}
+					onLoadMore={() => articleCacheStore.loadMoreProfileArticles(profileId)}
+					onArticleClick={handleNavigateToArticle}
+					itemTransition={scaleIn}
+				/>
 			</div>
 		</div>
-
-		<div class="articles-container page-content">
-			<ArticleList
-				items={articleCacheStore.profileArticles(profileId)}
-				loading={articleCacheStore.loadingProfileArticles(profileId)}
-				hasMore={articleCacheStore.hasMoreProfileArticles(profileId)}
-				onLoadMore={() => articleCacheStore.loadMoreProfileArticles(profileId)}
-				onArticleClick={handleNavigateToArticle}
-				itemTransition={scaleIn}
-			/>
-		</div>
-	{:else}
+	</div>
+{:else}
+	<div class="profile-page">
 		<div class="empty-state">
 			<div class="empty-state-pill">Profile not found</div>
 		</div>
-	{/if}
-</div>
+	</div>
+{/if}
 
 <style>
 	.profile-page {
@@ -291,10 +313,6 @@
 		flex-direction: column;
 		align-items: center;
 		width: 100%;
-		padding-top: 1rem;
-		padding-left: 1.5rem;
-		padding-right: 2rem;
-		padding-bottom: 7rem;
 		background-image: linear-gradient(
 			-30deg,
 			rgba(0, 0, 0) 50%,
@@ -302,8 +320,12 @@
 		);
 	}
 
-	.profile-page__header {
+	.profile-page__body {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
 		width: 100%;
+		padding: 1rem 2rem 7rem 1.5rem;
 	}
 
 	:global(.spin) {
@@ -383,16 +405,6 @@
 		padding-top: 1.5rem;
 		display: flex;
 		justify-content: center;
-	}
-
-	.category-row {
-		width: fit-content;
-		display: flex;
-		align-items: center;
-		gap: 1rem;
-		padding: 0.5rem 1rem;
-		background-image: var(--toolbar-gradient, none);
-		border-radius: var(--radius-lg);
 	}
 
 	.profile-toolbar {

@@ -6,7 +6,14 @@ import {
 	youTubeVideoId
 } from '@/lib/utils/youtube';
 import { downloadImageUrl, getMediaSrc } from '@/lib/utils/files';
-import { assignCategoriesToArticles, getProfileCategories, saveProfile } from '@/stores/webStore';
+import { extractLinks } from '@/lib/utils/articleExtractor';
+import {
+	assignCategoriesToArticles,
+	getProfile,
+	getProfileCategories,
+	isDomainId,
+	saveProfile
+} from '@/stores/webStore';
 import { viewState } from '@/stores/viewStore.svelte';
 import { errorStore } from '@/stores/errorStore.svelte';
 import { loadingStore } from '@/stores/loadingStore.svelte';
@@ -289,6 +296,131 @@ class ScrapState {
 		};
 	}
 
+	/**
+	 * Domain profile refresh: extracts every same-domain link of the profile
+	 * page, captures the missing ones in `metadata` mode and rewrites the
+	 * profile order to match the page order.
+	 */
+	private async fetchMissingDomainLinks(
+		profileId: string
+	): Promise<FetchMissingProfileVideosResult> {
+		this.isFetchingMissingVideos = true;
+		this.error = null;
+		loadingStore.start('scrape:missing-videos', {
+			source: 'backend',
+			module: 'capture',
+			label: profileId,
+			message: 'fetching profile links…'
+		});
+
+		try {
+			const profile = await getProfile(profileId);
+			const sourceUrl = profile?.url?.trim() || `https://${profileId}`;
+			const links = await extractLinks(sourceUrl, { sameDomain: true });
+			const total = links.length;
+
+			if (links.length === 0) {
+				return { total: 0, missing: 0, fetched: 0, failed: 0, skippedExisting: 0 };
+			}
+
+			const existing = await invoke<string[]>('filter_existing_article_urls', {
+				urls: links.map((link) => link.url)
+			});
+			const existingSet = new Set(existing);
+			const missing = links.filter((link) => !existingSet.has(link.url));
+			const skippedExisting = links.length - missing.length;
+			const rankingUrls = links.map((link) => link.url);
+
+			const { articleManager } = await import('@/runners/articleManager.svelte');
+
+			if (missing.length === 0) {
+				await invoke<number>('set_profile_article_order', {
+					profileId,
+					urls: rankingUrls
+				});
+				const { articleCacheStore } = await import('@/stores/articleCacheStore.svelte');
+				await articleCacheStore.fetchProfileArticles(profileId, { force: true });
+				return { total, missing: 0, fetched: 0, failed: 0, skippedExisting };
+			}
+
+			let fetched = 0;
+			let failed = 0;
+			const errors: Array<{ url: string; error: string }> = [];
+			const enqueuedUrls: string[] = [];
+
+			for (const link of missing) {
+				try {
+					articleManager.enqueue(link.url, {
+						mode: 'metadata',
+						title: link.description ?? undefined
+					});
+					enqueuedUrls.push(link.url);
+					fetched++;
+				} catch (err) {
+					failed++;
+					errors.push({
+						url: link.url,
+						error: err instanceof Error ? err.message : String(err)
+					});
+				}
+			}
+
+			if (fetched === 0) {
+				// Nothing was queued, so no run will repaint the list and the
+				// rank reorder still has to land before the forced refetch.
+				await invoke<number>('set_profile_article_order', {
+					profileId,
+					urls: rankingUrls
+				});
+				const { articleCacheStore } = await import('@/stores/articleCacheStore.svelte');
+				await articleCacheStore.fetchProfileArticles(profileId, { force: true });
+			} else {
+				// New rows do not exist yet while the runs are queued: defer the
+				// rank rewrite to the batch-end hook so every captured link is
+				// persisted and the repaint that follows sees the page order.
+				const unsubscribe = articleManager.afterDrain(async () => {
+					unsubscribe();
+					try {
+						await invoke<number>('set_profile_article_order', {
+							profileId,
+							urls: rankingUrls
+						});
+					} catch (error) {
+						console.error('[scrapStore] failed to rank profile articles after the batch', error);
+					}
+					try {
+						const categoryIds = await getProfileCategories(profileId);
+						if (categoryIds.length > 0) {
+							await assignCategoriesToArticles({
+								articleUrls: enqueuedUrls,
+								categoryIds
+							});
+						}
+					} catch (error) {
+						console.error('[scrapStore] failed to copy profile categories after the batch', error);
+					}
+				});
+			}
+
+			return {
+				total,
+				missing: missing.length,
+				fetched,
+				failed,
+				skippedExisting,
+				errors: errors.length ? errors : undefined
+			};
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			this.error = message;
+			loadingStore.fail('scrape:missing-videos', message);
+			throw err;
+		} finally {
+			this.isFetchingMissingVideos = false;
+			loadingStore.finish('scrape:missing-videos');
+		}
+	}
+
 	async fetchMissingProfileVideos(
 		profileId: string,
 		options?: {
@@ -302,15 +434,21 @@ class ScrapState {
 			scroll?: boolean;
 		}
 	): Promise<FetchMissingProfileVideosResult> {
-		const maxVideos = Math.min(
-			50,
-			Math.max(1, Math.trunc(options?.maxVideos ?? this.maxVideos ?? 5))
-		);
 		const handle = profileId.trim();
 		if (!handle) {
 			throw new Error('Missing profileId');
 		}
 		const normalizedProfileId = handle.toLowerCase().replace(/\s+/g, '-');
+		// Domain profiles have no channel page to scroll: their whole refresh
+		// is the same-domain link extraction.
+		if (isDomainId(normalizedProfileId)) {
+			return this.fetchMissingDomainLinks(normalizedProfileId);
+		}
+
+		const maxVideos = Math.min(
+			50,
+			Math.max(1, Math.trunc(options?.maxVideos ?? this.maxVideos ?? 5))
+		);
 
 		this.isFetchingMissingVideos = true;
 		this.error = null;
