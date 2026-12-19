@@ -235,7 +235,7 @@ class ViewState {
 	phononModelsDir = $state<string>('');
 	llamaInferencePort = $state(envPort(ENV_LLAMA_URL, 8080));
 	llamaEmbeddingsPort = $state(envPort(ENV_EMBEDDINGS_URL, 8083));
-	llamaBaseUrl = $derived(`http://localhost:8000`);
+	llamaBaseUrl = $derived(`http://127.0.0.1:${this.llamaInferencePort}`);
 	embeddingsBaseUrl = $derived(`http://127.0.0.1:${this.llamaEmbeddingsPort}`);
 
 	primaryColor = $state(DEFAULT_PRIMARY_COLOR);
