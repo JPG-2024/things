@@ -163,6 +163,11 @@
 		<div class="article-title">
 			<RevealText text={readyTitle} reveal={viewState.loaded} fontSize="1rem" dot />
 		</div>
+	{/snippet}
+</AppTopbar>
+
+<PageToolbar>
+	{#snippet left()}
 		{#if article.profilePictureSrc || article.profile}
 			<div class="article-profile">
 				<button
@@ -187,14 +192,6 @@
 			</div>
 		{/if}
 	{/snippet}
-</AppTopbar>
-
-<PageToolbar>
-	{#snippet left()}
-		{#if article.url && article.status !== 'running'}
-			<ArticleCategoryEditor articleUrl={article.url} value={article.categories} />
-		{/if}
-	{/snippet}
 	{#snippet right()}
 		<ArticleToolbar onOpenFullContent={openFullContent} />
 	{/snippet}
@@ -216,9 +213,19 @@
 		</div>
 	{/if}
 
-	{#if entities.length > 0}
-		<div class="entities-col">
-			<ArticleEntities {entities} />
+	{#if (article.url && article.status !== 'running') || entities.length > 0}
+		<div class="article-side">
+			{#if article.url && article.status !== 'running'}
+				<div class="category-col">
+					<ArticleCategoryEditor articleUrl={article.url} value={article.categories} />
+				</div>
+			{/if}
+
+			{#if entities.length > 0}
+				<div class="entities-col">
+					<ArticleEntities {entities} />
+				</div>
+			{/if}
 		</div>
 	{/if}
 
@@ -274,18 +281,26 @@
 		min-width: 0;
 	}
 
-	.entities-col {
+	.article-side {
 		grid-column: 1 / -1;
 		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
 	}
 
-	/* Beside the thumbnail the entity list is capped to its height and scrolls;
+	/* Beside the thumbnail the side column is capped to its height and scrolls;
 	 * the analysis section then stays directly under the thumbnail row. */
-	.article-layout.with-media .entities-col {
+	.article-layout.with-media .article-side {
 		grid-column: 2;
 		max-height: 210px;
 		overflow-y: auto;
 		padding-right: 0.25rem;
+	}
+
+	.category-col,
+	.entities-col {
+		min-width: 0;
 	}
 
 	.article-analysis,
@@ -346,8 +361,6 @@
 		align-items: center;
 		flex: 0 1 auto;
 		min-width: 0;
-		padding-left: 1rem;
-		border-left: 1px solid rgba(255, 255, 255, 0.12);
 	}
 
 	/* Single click target for the whole profile row: `ProfileThumb` is rendered
@@ -404,7 +417,7 @@
 			max-width: 100%;
 		}
 
-		.article-layout.with-media .entities-col {
+		.article-layout.with-media .article-side {
 			grid-column: 1;
 			max-height: none;
 			overflow: visible;
