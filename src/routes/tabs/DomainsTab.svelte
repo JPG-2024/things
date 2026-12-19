@@ -1,83 +1,75 @@
 <script lang="ts">
+	import EmptyCard from '@/components/EmptyCard.svelte';
+	import EntityTab from '@/components/EntityTab.svelte';
 	import ProfileList from '@/components/ProfileList.svelte';
+	import ProfileRowList from '@/components/ProfileRowList.svelte';
 	import ProfileWidget from '@/components/ProfileWidget.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
-	import { TAB_PAGE_CONFIG } from '@/constants';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
-	import { viewState } from '@/stores/viewStore.svelte';
+	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
 
 	const domainItemTransition = tabAnimationStore.transitionFor('domains');
 
-	const visibleDomains = $derived(
-		viewState.activeArticleProfileId
-			? articleCacheStore.domainsWithArticles.filter(
-					(domain) => domain.id === viewState.activeArticleProfileId
-				)
-			: articleCacheStore.domainsWithArticles
-	);
+	const visibleDomains = $derived.by(() => {
+		const ids = articleFilters.ids('domains');
+		if (ids.length === 0) return articleCacheStore.domainsWithArticles;
+		// Narrowing is client-side over the loaded pages; entities beyond the
+		// loaded pages appear once their page loads.
+		return articleCacheStore.domainsWithArticles.filter((domain) => ids.includes(domain.id));
+	});
 
 	$effect(() => {
-		void articleCacheStore.fetchDomainsWithArticles();
+		void articleCacheStore.fetchDomainsWithArticles({
+			card: viewState.cardLayout.domains,
+			categoryIds: articleFilters.ids('categories')
+		});
 	});
 </script>
 
-<ProfileList
-	items={visibleDomains}
-	itemTransition={domainItemTransition}
-	columns
-	rowsPerColumn={TAB_PAGE_CONFIG.domains.rowsPerColumn}
-	key={(d) => d.id}
->
-	{#snippet row(domain)}
-		<ProfileWidget
-			profileWithArticles={domain}
-			showTitle={false}
-			collapsed={viewState.collapseProfiles}
-			articleLayout="grid"
-		/>
-	{/snippet}
-	{#snippet sentinel()}
-		{#if articleCacheStore.hasMoreDomains && !viewState.activeArticleProfileId}
+<EntityTab bind:layout={viewState.domainsListLayout}>
+	{#if viewState.domainsListLayout === 'row'}
+		<div class="entity-tab__row-content">
+			<ProfileRowList
+				items={visibleDomains}
+				itemTransition={domainItemTransition}
+				hasMore={articleCacheStore.hasMoreDomains}
+				loading={articleCacheStore.loadingDomains}
+				onLoadMore={() => articleCacheStore.loadMoreDomains()}
+			/>
+		</div>
+		{#if articleCacheStore.hasMoreDomains && articleFilters.ids('domains').length === 0}
 			<LoadMoreSentinel
 				onLoadMore={() => articleCacheStore.loadMoreDomains()}
 				disabled={articleCacheStore.loadingDomains}
 			/>
 		{/if}
-	{/snippet}
-</ProfileList>
-{#if visibleDomains.length === 0}
-	{#if articleCacheStore.loadingDomains}
-		<div class="empty-profiles-container"></div>
 	{:else}
-		<div class="empty-profiles-container">
-			<div class="empty-profiles-pill">No domains</div>
-		</div>
+		<ProfileList items={visibleDomains} itemTransition={domainItemTransition} key={(d) => d.id}>
+			{#snippet row(domain)}
+				<ProfileWidget
+					profileWithArticles={domain}
+					showTitle={false}
+					collapsed={viewState.collapseProfiles}
+				/>
+			{/snippet}
+			{#snippet sentinel()}
+				{#if articleCacheStore.hasMoreDomains && articleFilters.ids('domains').length === 0}
+					<LoadMoreSentinel
+						onLoadMore={() => articleCacheStore.loadMoreDomains()}
+						disabled={articleCacheStore.loadingDomains}
+					/>
+				{/if}
+			{/snippet}
+		</ProfileList>
 	{/if}
-{/if}
+	{#if visibleDomains.length === 0}
+		<EmptyCard message="No domains" loading={articleCacheStore.loadingDomains} fillHeight />
+	{/if}
+</EntityTab>
 
 <style>
-	.empty-profiles-container {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 100%;
-		height: 100%;
-	}
-
-	.empty-profiles-pill {
-		opacity: 0.6;
-		transition: opacity 0.15s;
-		border: 1px dashed var(--primary-color);
-		border-radius: var(--radius-lg);
-		padding: 7px 20px;
-		color: var(--primary-color);
-		font-weight: bold;
-		font-size: 0.88rem;
-		line-height: 1.2;
-	}
-
-	.empty-profiles-pill:hover {
-		opacity: 1;
+	.entity-tab__row-content {
+		min-width: 0;
 	}
 </style>

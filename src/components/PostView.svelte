@@ -1,46 +1,68 @@
 <script lang="ts">
-	import { urlRouter } from '@/lib/urlRouter/urlRouter';
-	import { viewState, drawersState } from '@/stores/viewStore.svelte';
-	import Icon from './Icon.svelte';
-	import LinkIcon from './LinkIcon.svelte';
-	import Topbar from './layout/Topbar.svelte';
-	import Toolbar from './Toolbar.svelte';
-	import StringReveal from './StringReveal.svelte';
-	import ToggleIcon from './ToggleIcon.svelte';
-	import { deleteArticleByUrl, markArticleAsViewed } from '@/stores/webStore';
-	import { goto } from '$app/navigation';
-	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
-	import { workflowManager } from '@/runners/workflowManager.svelte';
-	import { workflowStore } from '@/stores/workflowStore.svelte';
-	import {
-		generateEmbeddingsFromTasks,
-		extractCategoryFromTasks
-	} from '@/lib/utils/embeddingTasks';
-	import { EMBEDDING_MODEL } from '@/lib/utils/inference/constants';
-	import TemplateManager from './TemplateManager.svelte';
-	import ToolbarDivider from './ToolbarDivider.svelte';
+	import { articleState } from '@/stores/articleStore.svelte';
+	import { viewState } from '@/stores/viewStore.svelte';
+	import { markArticleAsViewed } from '@/stores/webStore';
+	import { createBackHotkey } from '@/stores/navigationHistory.svelte';
+	import { createHotkey } from '@tanstack/svelte-hotkeys';
+	import { playerStore } from '@/stores/playerStore.svelte';
+	import { isYouTubeUrl } from '@/lib/utils/youtube';
+	import type { Snippet } from 'svelte';
 
 	interface Props {
-		headerContent?: any;
-		contentSnippet?: any;
+		contentSnippet?: Snippet;
 	}
 
-	const { headerContent, contentSnippet } = $props();
-	let isDeleting = $state(false);
-	let showTemplateManager = $state(false);
+	const { contentSnippet }: Props = $props();
 
-	$effect.pre(() => {
-		function handleScroll() {
-			if (window.scrollX === -2 || window.scrollY === -2) {
-				window.removeEventListener('scroll', handleScroll);
-				void goto('/');
-			}
+	// ArrowLeft returns to the route this post was opened from.
+	createBackHotkey();
+
+	const articleUrl = $derived(articleState.currentArticle.url);
+	const hasVideo = $derived(isYouTubeUrl(articleUrl));
+
+	function playArticleVideo(): void {
+		const url = articleUrl;
+		if (!url || !isYouTubeUrl(url)) return;
+		if (playerStore.active?.url === url) {
+			if (playerStore.minimized) playerStore.restore();
+			return;
 		}
-		window.addEventListener('scroll', handleScroll);
-		return () => {
-			window.removeEventListener('scroll', handleScroll);
-			workflowManager.clearStack();
-		};
+		playerStore.openFromUrl(url, articleState.currentArticle.thumbnailSrc);
+	}
+
+	createHotkey(
+		'Enter',
+		() => playArticleVideo(),
+		() => ({
+			enabled: hasVideo && !viewState.overlayOpen,
+			ignoreInputs: true,
+			stopPropagation: true,
+			preventDefault: true
+		})
+	);
+
+	/**
+	 * Scrolls the layout scroll container (`main#layout-main`, the one that
+	 * survives route changes) back to the top.
+	 */
+	function scrollToTop(): void {
+		document.getElementById('layout-main')?.scrollTo({ top: 0 });
+	}
+
+	// Opening an article starts from the top: the layout `main` is reused
+	// between routes, so the old position would leak into the next article.
+	$effect(() => {
+		void articleState.currentArticle.url;
+		scrollToTop();
+	});
+
+	// A finished run also lands on top: the analysis (and its title) just
+	// replaced what was on screen. `loaded` only rises when a full process
+	// ends — never on plain opens of cached articles — the same signal the
+	// title reveal uses.
+	$effect(() => {
+		if (!viewState.loaded) return;
+		scrollToTop();
 	});
 
 	$effect(() => {
@@ -50,139 +72,29 @@
 			}
 		};
 	});
-
-	async function handleGenerateEmbeddings() {
-		const tasks = workflowStore.focusedRunTasks;
-		if (!viewState.url || !tasks.length) return;
-		await generateEmbeddingsFromTasks(tasks, viewState.url, {
-			model: EMBEDDING_MODEL,
-			profileId: viewState.currentProfileId ?? undefined,
-			category: extractCategoryFromTasks(tasks)
-		});
-		viewState.embeddingsProcessed = true;
-		setTimeout(() => {
-			viewState.embeddingsProcessed = false;
-		}, 1200);
-	}
-
-	async function handleDelete() {
-		if (!viewState.url || isDeleting) return;
-		try {
-			isDeleting = true;
-			const res = await deleteArticleByUrl(viewState.url);
-			if (res?.success) {
-				articleCacheStore.invalidate();
-				goto(`/`);
-			} else {
-				console.error('Failed to delete article');
-			}
-		} catch (err) {
-			console.error('Error deleting article', err);
-		} finally {
-			isDeleting = false;
-		}
-	}
 </script>
 
 <article>
-	<Topbar loading={viewState.embeddingsLoading}>
-		<Toolbar justify="end" iconSize={20}>
-			<ToggleIcon
-				name="ListChecks"
-				bind:checked={viewState.showAllTasks}
-				tooltipProps={{ content: 'show all tasks' }}
-			/>
-			<Icon
-				name="RefreshCcw"
-				onClick={() => urlRouter(viewState.url!, { forceRunTasks: true })}
-				tooltipProps={{ content: 'refresh article' }}
-			/>
-
-			<Icon
-				name="Save"
-				tooltipProps={{ content: 'template manager' }}
-				onClick={() => (showTemplateManager = true)}
-			/>
-
-			<Icon
-				name="FileDigit"
-				onClick={handleGenerateEmbeddings}
-				tooltipProps={{ content: 'generate embeddings' }}
-			/>
-
-			{#if viewState.url && !viewState.loading}
-				<button
-					class="delete-btn"
-					onclick={handleDelete}
-					disabled={isDeleting}
-					title="Delete article"
-				>
-					<Icon name="Trash" tooltipProps={{ content: 'delete article' }} />
-				</button>
-			{/if}
-
-			<ToolbarDivider />
-
-			<LinkIcon url={viewState.url!} />
-			<Icon
-				name="Settings"
-				title="Settings"
-				onClick={() => drawersState.open('settings')}
-				tooltipProps={{ content: 'settings' }}
-			/>
-		</Toolbar>
-	</Topbar>
-
-	<div class="header">
-		{#if headerContent}
-			{@render headerContent()}
-		{/if}
-	</div>
-
-	{@render contentSnippet()}
+	{#if contentSnippet}
+		{@render contentSnippet()}
+	{/if}
 </article>
-
-<TemplateManager show={showTemplateManager} onClose={() => (showTemplateManager = false)} />
 
 <style>
 	article {
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
+		/* justify-content: center; */
 		align-items: flex-start;
 		gap: 0.2em;
-		padding-top: 33px;
 		box-sizing: border-box;
 		width: 100%;
 		margin: 0 auto;
 		margin-bottom: 30px;
-	}
-
-	.header {
-		display: flex;
-		flex-direction: column;
-		gap: 15px;
-		width: 100%;
-	}
-
-	.delete-btn {
-		all: unset;
-		cursor: pointer;
-		border-radius: var(--radius-md);
-		padding: 6px 10px;
-		color: white;
-		line-height: 1;
-	}
-
-	.delete-btn[disabled] {
-		opacity: 0.6;
-		cursor: not-allowed;
-	}
-
-	@media (prefers-color-scheme: dark) {
-		:root {
-			background-color: #2f2f2f;
-			color: #f6f6f6;
-		}
+		background-image: linear-gradient(
+			-30deg,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--primary-color) 9%, black)
+		);
 	}
 </style>

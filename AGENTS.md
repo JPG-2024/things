@@ -5,6 +5,10 @@
 Instead of run svelte-check for entire repo run in modified files.
 ie: `bunx svelte-check --tsconfig ./tsconfig.json src/routes/+page.svelte 2>&1 | head -100`
 
+## commentaries
+
+Do not add comments that explain obvious code. Use comments only to capture non-obvious decisions, business rules, external limitations, or edge cases. Prefer self-explanatory code names and structure.
+
 ## Repo Overview
 
 - Frontend: SvelteKit + Svelte 5 runes.
@@ -22,12 +26,68 @@ ie: `bunx svelte-check --tsconfig ./tsconfig.json src/routes/+page.svelte 2>&1 |
 - `.github/copilot-instructions.md`: not present.
 - If any of the above are added later, treat them as additional repository instructions.
 
+## DEV MODE
+
+- This project runs in DEV MODE: local data (`workspaces/`, `things.db`,
+  `raw_content/`, `media/`, `embeddings/`) is throwaway test data. It can be
+  wiped or recaptured at any time.
+- Never write data migrations or repair code for existing rows. Fix the write
+  path instead, so new data is born correct.
+- Do not preserve legacy persisted shapes "just in case": if a stored row no
+  longer matches what the current code writes, deleting and recapturing is an
+  acceptable fix.
+
 ## Working Areas
 
 - Frontend routes and UI live in `src/routes/` and `src/components/`.
 - Shared TS utilities live under `src/lib/`, `src/stores/`, `src/runners/`, and `src/types/`.
 - Tauri Rust code lives under `src-tauri/src/`.
 - Database, Tauri capabilities, and app config live in `src-tauri/`.
+- LLM prompts are grouped in `src/lib/utils/inference/prompts/` (generic inference). The folder exposes an `index.ts` barrel that re-exports every file, so consumers import from the folder root (`@/lib/utils/inference/prompts`).
+
+## Article Runner (the only orchestrator)
+
+The app runs **one linear pipeline per article**:
+`source → raw → article → analysis → title → category → embeddings`.
+
+- There is **no** task model, workflow stack or template system. Do not
+  reintroduce one: the whole point of the MVP runner is that an article is
+  either analysed or it is not.
+- `src/runners/articleRunner.ts` is the pipeline. `src/runners/articleSources.ts`
+  holds the three extractors (`web`, `youtube`, `raw`).
+- `src/runners/articleManager.svelte.ts` owns the **sequential** queue (one
+  article at a time: the local `llama-server` is single threaded).
+- `src/stores/articleStore.svelte.ts` holds the state of the open article
+  (status, step, progress, title, categories, analysis). Preferences live in
+  `viewState`.
+- The body of an article is **never** in a store: it lives in
+  `raw_content/<sha256(url)>.txt` and is read on demand through
+  `src/lib/utils/rawContent.ts`.
+- The analysis is persisted in `web_articles.summary` +
+  `web_articles.analysis_divisor` and in one `article_windows` row per
+  window. The executed window level is stored explicitly, never deduced from
+  the number of windows.
+- `viewState.windowLevel` is the index into `WINDOW_DIVISOR_LADDER`
+  (`[1, 2, 4, 8, 16]`). It applies to raw text and YouTube; web articles
+  split by markdown headings and have no knob.
+- `DOCS/ArticleRunner.md` documents the pipeline in detail.
+
+## Chat Agents
+
+- `src/runners/agent/definitions.ts` owns the `ChatAgentDefinition` shape, the
+  seeded agents (`chat` without tools, `research` with the five `AGENT_TOOLS`)
+  and the load-time normalizer. It imports `viewStore` **type-only**; the store
+  owns the list at runtime.
+- The **active agent decides the mode**: `chatAgents` + `chatActiveAgentId` live
+  in `viewState`, `activeChatAgent` is derived, and `hasAgentTools(agent)` picks
+  between `runAgentLoop` and a single completion. There is no agent-loop toggle.
+- Prompt, sampling and tool knobs are read from the agent in `chatStore`,
+  `questionWindows`, `loop.defaultComplete` and `ConversationMode`. Nothing
+  reads a global conversation prompt/sampling anymore.
+- The editor (`AgentEditor`) edits the agent selected in its own picker; only
+  the bar's dropdown (`AgentDropdown`, `Alt+A` cycles) changes the active one.
+  New agents are born without tools.
+- `DOCS/chat-agents.md` documents the model end to end.
 
 ## Build, Lint, and Dev Commands
 
@@ -53,20 +113,27 @@ ie: `bunx svelte-check --tsconfig ./tsconfig.json src/routes/+page.svelte 2>&1 |
 - List Rust tests:
   `cargo test --manifest-path src-tauri/Cargo.toml -- --list`
 
-## Test Status
+## Testing
 
-- JS/TS tests run on `bun test` (scripts: `test`, `test:watch`). Types come from `@types/bun`, wired via `"types": ["svelte", "bun"]` in `tsconfig.json`.
-- Test files live next to the module under test as `*.test.ts` and import from `bun:test`.
-- Run the whole suite: `bun run test`
-- Run a single file: `bun test src/lib/utils/splitText.test.ts`
-- Existing test file at time of writing: `src/lib/utils/splitText.test.ts`
-- Rust tests are unit tests embedded in their owning module via `#[cfg(test)] mod tests`.
-- Known Rust tests at time of writing (all in `src-tauri/src/web_store.rs`, `web_store::tests`):
-  - `query_articles_for_profile_orders_by_created_at_desc`
-  - `query_categories_with_articles_orders_by_recent_and_paginates`
-  - `query_categories_with_articles_respects_created_at_cutoff`
-  - `query_categories_with_articles_breaks_ties_deterministically`
-- If you add JS/TS tests, also add explicit package scripts so future agents have a stable entry point.
+Tests live next to the code they cover, so this file does not inventory them: an
+inventory goes stale the moment a test is added. Discover them with a glob
+(`src/**/*.test.ts`) or by listing the Rust suite (see commands above).
+
+- JS/TS: `bun test`, files as `*.test.ts` next to the module under test, importing
+  from `bun:test`. Types come from `@types/bun`, wired via
+  `"types": ["svelte", "bun"]` in `tsconfig.json`.
+- Rust: unit tests embedded in the owning module under `#[cfg(test)] mod tests`.
+- Non-obvious entry points: `test:agent` (agent loop only) and the `#[ignore]`d
+  network checks (`--lib live_ -- --ignored`). Everything else follows from the
+  convention above.
+
+## Database Workspaces
+
+- Runtime data lives under `app_data_dir()/workspaces/<name>/`: `things.db`, `raw_content/`, `embeddings/` (LanceDB) and `media/`. `app_data_dir()/active.json` points at the active workspace.
+- `src-tauri/src/db_manager.rs` owns path resolution, the one-time legacy migration (root-level `things.db` + friends move into `workspaces/default`), the `db_*` Tauri commands and ZIP export/import.
+- New code that needs a database, media, raw-content or embeddings path must call the `db_manager` helpers instead of joining `app_data_dir()` directly.
+- Switching databases (`dbState.switchTo`) reloads the webview on purpose so every in-memory store/cache is dropped.
+- `db_manager::tests` covers name validation, archive root detection and export/import round-trips (including exporting inside the workspace).
 
 # Always consider use hotkey as UX principle
 
@@ -102,6 +169,12 @@ Use a static options object. Common for media-player-style controls.
 - Preserve existing `.component.svelte` naming where the repo already uses it.
 - Keep styles inside the component when that is the local pattern.
 
+## Language
+
+- Write all code literals, prompts, tool definitions, error messages, test
+  expectations and UI text in English. Do not mix Spanish strings into code
+  unless explicitly requested.
+
 ## TypeScript Style
 
 - Prefer TypeScript everywhere; avoid introducing `.js` files for new logic.
@@ -118,6 +191,7 @@ Use a static options object. Common for media-player-style controls.
 - Group imports by source: framework/external first, then `@/` aliases, then relative imports.
 - Keep type-only imports separate using `import type`.
 - Prefer `@/` aliases for code under `src/` instead of long relative paths.
+- Prompt folders use a barrel: import from the folder root rather than a single prompt file, so the call site stays stable when prompts move between files.
 - Keep imports minimal; remove dead imports when touching a file.
 - Do not reorder imports gratuitously in files you are not otherwise changing.
 
@@ -149,6 +223,73 @@ Use a static options object. Common for media-player-style controls.
 - Do not add noisy console logging unless it helps diagnose a real runtime path.
 - Preserve user-visible behavior when tightening error handling.
 
+## Error Center (`errorStore`)
+
+- `src/stores/errorStore.svelte.ts` is the single surface for user-visible
+  errors: `errorStore.report(error, { feature, userMessage?, context?, level?, log? })`
+  logs to the console AND records the error for the floating icon + its modal.
+- One call does both jobs. Do not keep a standalone `console.error` next to it:
+  replace the log with the `report` call. A site that only logs is how an error
+  ends up visible in the devtools and nowhere else.
+- `feature` is required: `'inference' | 'tts' | 'runner' | 'db' | 'capture' | 'ui'`.
+- `userMessage` is the curated, prod-safe modal text (and doubles as the console
+  line); per-feature fallbacks cover sites without one.
+- `details` (stack, cause chain, context) is dev-only: never collected in prod
+  (`import.meta.env.DEV`). Curated messages must stay free of sensitive data.
+- `level: 'warn'` marks benign degradations (rendered muted); `log: false` is
+  only for the global handlers (`unhandledrejection`, `window.onerror`,
+  `svelte:boundary`), where the browser already logs on its own.
+- The list is in-memory, deduped by `feature + userMessage` (×N counter),
+  capped at 100 entries. It is a session log: never persist it.
+- States, not events, belong to the health dots (`llamaHealth`,
+  `externalServicesHealth`): a down service polled every 15s must not keep the
+  badge permanently lit. Events (a run failed, a save silently dropped) go to
+  `report`.
+- Existing state-style error UI stays as-is (the article inline error panel,
+  health dots, per-track download errors). The TTS mini-strip toast was removed
+  in favor of the center: `ttsState.errorMessage` is watched centrally in
+  `ttsStore`, so new TTS error sites only need to write that field.
+- Wrapping errors: use `describeErrorChain(error)` (same module) to flatten an
+  `error.cause` chain into the wrapper message, so console lines are readable
+  without expanding the chain in the devtools.
+
+## Loading Registry & Durable Log
+
+- `src/stores/loadingStore.svelte.ts` is the live-status registry: two `SvelteMap`s
+  maps, `backend` (Rust-owned services/jobs: db ops, scrapes, downloads, voice
+  cloning) and `frontend` (webview pipelines: runner, TTS).
+  API: `start/update/finish/fail/remove`. Terminal transitions **delete** the
+  entry — the float shows live work only; history lives in the log. `fail`
+  only logs: error _reporting_ stays with the call sites (`errorStore`).
+- `src/components/LoadingStatus.svelte` (mounted in `+layout.svelte`) renders
+  the two maps as separate sections, bottom-center, visible only while busy.
+  `progress {done,total}` is stored for a future loading bar.
+- `src/lib/utils/appLog.ts` is the **only** frontend door to
+  `@tauri-apps/plugin-log` (the layout's `attachConsole` is the one exception).
+  The plugin's webview command bypasses `log::max_level()`, so the wrapper
+  gates every record on `viewState.logLevel` AND `viewState.logModules[module]`
+  before paying the IPC. Modules reuse `ErrorFeature` (`capture` = scraping).
+- Rust side: `src-tauri/src/logging.rs` registers the plugin via `split()` in
+  the app setup (targets: Stdout + Webview always; `Folder` at
+  `app_data_dir()/logs/things.log` **only in dev**, via `db_manager::logs_dir`).
+  `set_log_level` gates the Rust macros (`log::set_max_level`); `set_module_log`
+  gates a fern filter over `target:` values. Rust log sites use explicit
+  targets matching the module names (`log::error!(target: "ui", …)`).
+  Dependency noise is capped by whitelist: `KNOWN_ROOTS` in `logging.rs`
+  gives our modules (plus `webview` and our own crate) the full runtime
+  range; every other target is capped at Warn by the fern filter. A
+  whitelist, not a per-crate blocklist: the `tracing`→`log` bridge forwards
+  xn/candle tensor-op records straight to `logger().log(...)` (bypassing
+  `max_level`), and only this filter sees them — no future dependency can
+  reintroduce the flood.
+- Settings → "Logging" (dev-only Spacer) edits level + module toggles;
+  `settingsStore` persists them and mirrors them into Rust via `syncLogFilters`.
+- Producers wired: llamaHealth (up/down transitions),
+  externalServicesHealth (transitions only), dbState, musicStore downloads,
+  scrapStore, ttsStore (add-voice stages + first-blob generation),
+  articleManager (`runner:<url>` entry + step/progress mirror). Grid fetches
+  (paginationResource) are debug-log-only, never float entries.
+
 ## State and Data Flow
 
 - Prefer deriving state with `$derived` instead of duplicating computed values.
@@ -156,6 +297,10 @@ Use a static options object. Common for media-player-style controls.
 - When mutating task/store structures, follow existing defensive-copy patterns where used.
 - Maintain consistency between Tauri command names and frontend callers.
 - If changing persisted shapes or database-facing data, check for downstream readers first.
+- When introducing a user-facing constant (a magic number that affects behavior/UX), make it
+  configurable instead of hardcoding it: expose it in `SettingsModal` or `VoiceSettingsModal`,
+  placing it in an existing `Spacer` section when one fits, or adding a new `Spacer` section
+  when none does.
 
 ### Conditional hotkeys (reactive enable/disable)
 
@@ -184,10 +329,68 @@ Use a reactive options function (getter) when the hotkey should only fire under 
 - Keep Rust changes focused; do not refactor unrelated modules while touching command plumbing.
 - Follow existing Rust module organization rather than creating new layers prematurely.
 
+### YouTube embed wrapper (`src-tauri/src/embed_server.rs`)
+
+- The floating player never iframes YouTube directly. In prod the webview
+  origin is `tauri://localhost`, and YouTube's embed refuses to play from a
+  non-HTTP origin (tauri-apps/tauri#14422, "Error 153"). `embed_server` runs
+  in dev and prod alike: an axum server bound to `127.0.0.1:<random port>`
+  with a single route `GET /embed?v=<id>` (video id regex-validated) that
+  serves a wrapper page framing `youtube-nocookie` and relaying
+  `postMessage` traffic both ways.
+- `FloatingYouTubePlayer.svelte` resolves `src` via the
+  `youtube_embed_url` Tauri command and must keep treating the wrapper
+  iframe as the player window (volume commands/events travel through the
+  relay unchanged).
+- CSP in `tauri.conf.json` allows `http://127.0.0.1:*` in `frame-src`
+  because the port is picked at runtime (`portpicker`). Do not change the
+  bind away from loopback.
+
+### Scrapers (`src-tauri/src/browser.rs`, `youtube_scrape.rs`, `article_scrape.rs`)
+
+- Both scrapers run in-process through the `rustwright` crate (same CDP engine
+  the old Node scraper used). There is no sidecar and no HTTP scraping service:
+  YouTube calls `scrape_youtube_profile` / `get_youtube_video_info` and web
+  articles call `extract_web_article`, all with `invoke`.
+- `rustwright` is pinned (`=0.3.1`) because the crate is alpha.
+- `browser.rs` owns the single Chromium: one per process, launched lazily and
+  shared by both scrapers. Every command runs the synchronous crate API inside
+  `spawn_blocking`. A channel scroll can take ~75 s, so never call it inline on
+  the async runtime. The browser is closed on `RunEvent::Exit`.
+- Chromium launches on an app-wide profile
+  (`app_data_dir()/browser_profile`, `0700`, outside `workspaces/` so it never
+  reaches a workspace ZIP). `browser_session.rs` owns the site registry
+  (`LOGIN_SITES`): `web_login(site_id)` opens a visible window on the shared
+  slot and closes it when the site's DOM probe passes, `web_session_status`
+  checks on demand from Settings → Scraping. `browser_headful` is the only path
+  that replaces the browser on that profile; `browser()` refuses to launch
+  while a login is open. Our code never reads the cookie DB: sign-in state is a
+  DOM probe.
+- `scrape_youtube_feed` (`history | liked | watch_later`) needs that session and
+  reuses the channel scroll machinery. Feed rows carry `&list=`/`&index=`, so
+  collection canonicalizes each URL to `watch?v=<id>` before counting, or the
+  scroll budget would be spent on fake uniques.
+- Chromium is a runtime dependency (discovered from the system, override with
+  Settings → Scraping → Chromium path, exposed as `set_youtube_browser_path`).
+  `youtube_browser_status` feeds the "Chromium (scrapers)" health dot.
+- `article_scrape.rs` ports the article path: the page is rendered in the
+  shared Chromium and `readabilityrs` (Readability) produces the markdown from
+  that DOM. There is no static-fetch fast path: every extraction needs
+  Chromium, and an article shorter than `MIN_CONTENT_CHARS` after extraction
+  fails as `EXTRACTION_EMPTY`. The SSRF guard vets the URL before navigating
+  and the page the browser landed on afterwards.
+- Network checks are `#[ignore]`d so the suite stays offline:
+  `cargo test --manifest-path src-tauri/Cargo.toml --lib live_ -- --ignored`.
+  The feed checks additionally need the signed-in profile:
+  `THINGS_BROWSER_PROFILE=~/.local/share/com.juangargiulo.things/browser_profile`.
+  The article A/B harness against the old Node scraper reads
+  `/tmp/opencode/ab-urls.txt` and writes markdown to `/tmp/opencode/ab-rust`.
+
 ### Linux app icon (GNOME / Wayland)
 
 - On Wayland, GNOME ignores the window icon; the dock/Activities/Alt-Tab icon comes from an installed `.desktop` file matched by app id (`things`, verified via `WAYLAND_DEBUG=1 ... | grep set_app_id`), then `Icon=` from the icon theme.
 - `tauri dev` installs neither, so the generic placeholder shows. Run `bun run dev-icon` to install a user-level `things.desktop` + icon (remove with `bun run dev-icon:remove`), then restart the dev app. `bin/install-dev-desktop.sh` does the work.
+- Dev and packaged builds share the window app id (`things` binary name), so only one `things.desktop` can be active at a time. After `bun run build-linux`, run `bun run appimage-icon` (`bin/install-appimage-desktop.sh`, undo with `bun run appimage-icon:remove`) to point the launcher at the AppImage — otherwise a pinned launcher resolves the dev entry first and starts the debug binary, which shows "Could not connect to localhost: Connection refused" without Vite. Unpin/re-pin the launcher after switching.
 - `bundle.icon` in `tauri.conf.json` lists `icons/icon.png` first: Tauri's Linux codegen uses the first `.png` as the default window icon, so ordering controls icon resolution on X11.
 - Do not set `app.enableGTKAppId` to `true` without a custom desktop template: the bundler emits `StartupWMClass=<exec name>` (`things`), and switching the app id to the identifier would break Wayland icon matching.
 
@@ -203,7 +406,9 @@ Use a reactive options function (getter) when the hotkey should only fire under 
 
 - Put Rust unit tests near the Rust module they cover.
 - If introducing JS tests, prefer a single well-supported runner and add scripts in `package.json`.
-- Document a single-file or single-test invocation in this file when you add that runner.
+- Only document a new runner or a non-obvious entry point (extra suite, ignored/network
+  set) here. Do not list individual test files or test names: they are discovered from
+  the tree, and an inventory rots silently.
 - Keep tests targeted; prefer one focused regression test over broad snapshot coverage.
 
 ## Agent Workflow

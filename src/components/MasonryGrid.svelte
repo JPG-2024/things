@@ -1,20 +1,21 @@
 <script lang="ts" generics="T extends object">
 	import type { Snippet } from 'svelte';
 	import { viewState, MASONRY_PRESETS } from '@/stores/viewStore.svelte';
-	import type { LayoutKey, MasonryPreset } from '@/stores/viewStore.svelte';
+	import type { ArticleContentMode, LayoutKey, MasonryPreset } from '@/stores/viewStore.svelte';
 	import { onMount, tick } from 'svelte';
-	import { scale } from 'svelte/transition';
-	import { cubicOut } from 'svelte/easing';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
+	import { enterLeave } from '@/lib/utils/itemTransitions';
 	import type { ItemTransition } from '@/lib/utils/itemTransitions';
 
 	interface Props {
 		items: T[];
 		keyOf?: (item: T) => string;
-		children: Snippet<[T, number, number, LayoutKey]>;
+		children: Snippet<[T, number, number, LayoutKey, ArticleContentMode]>;
 		headerLeft?: Snippet<[]>;
 		spanOf?: (item: T) => 1 | 2;
 		itemTransition?: ItemTransition;
+		/** Pins the layout to a preset key, ignoring (and not mutating) the shared index. */
+		presetOverride?: LayoutKey;
 	}
 
 	let {
@@ -23,7 +24,8 @@
 		children,
 		headerLeft,
 		spanOf,
-		itemTransition = enterLeave
+		itemTransition = enterLeave,
+		presetOverride = undefined
 	}: Props = $props();
 
 	// Mirror of `items` that is filled after mount. Svelte suppresses intro
@@ -48,17 +50,25 @@
 	const SHRINK_TOLERANCE = 1;
 
 	// Active preset lives in the store so every grid on a page stays in sync.
-	const presetIndex = $derived(viewState.masonryArticlesPresetIndex);
-	const currentPreset = $derived(viewState.masonryPreset);
+	// A caller may pin a specific layout (search results force `row`); the
+	// override is non-destructive — it never mutates the shared index, so the
+	// grid falls back to the user's chosen preset as soon as it is dropped.
+	const overridePreset = $derived(
+		presetOverride ? MASONRY_PRESETS.find((preset) => preset.key === presetOverride) : undefined
+	);
+	const presetIndex = $derived(
+		overridePreset ? MASONRY_PRESETS.indexOf(overridePreset) : viewState.masonryArticlesPresetIndex
+	);
+	const currentPreset = $derived(overridePreset ?? viewState.masonryPreset);
 
 	// measured content-box width of the grid container; drives responsive columns
 	let containerWidth = $state(0);
 
 	// min column width (px) and hard cap; the grid fills its container (full viewport
 	// width) and the column count scales with it, up to MAX_COLUMNS
-	const MIN_COLUMN_WIDTH = 150;
+	const MIN_COLUMN_WIDTH = 200;
 	const MIN_COLUMNS = 2;
-	const MAX_COLUMNS = 6;
+	const MAX_COLUMNS = 5;
 
 	const baseColumns = $derived(
 		containerWidth > 0
@@ -79,6 +89,7 @@
 	// and the hotkeys are disabled while an overlay is open (blurActive from the
 	// layout, mirrored into viewState.overlayOpen).
 	function movePreset(delta: number) {
+		if (overridePreset) return;
 		const next = Math.max(0, Math.min(presetIndex + delta, MASONRY_PRESETS.length - 1));
 		if (next === presetIndex) return;
 		viewState.masonryArticlesPresetIndex = next;
@@ -88,7 +99,7 @@
 		'Alt+ArrowDown',
 		() => movePreset(1),
 		() => ({
-			enabled: !viewState.overlayOpen,
+			enabled: !viewState.overlayOpen && !overridePreset,
 			ignoreInputs: true,
 			stopPropagation: true
 		})
@@ -97,7 +108,7 @@
 		'Alt+ArrowUp',
 		() => movePreset(-1),
 		() => ({
-			enabled: !viewState.overlayOpen,
+			enabled: !viewState.overlayOpen && !overridePreset,
 			ignoreInputs: true,
 			stopPropagation: true
 		})
@@ -207,20 +218,6 @@
 	function getWrappers(): HTMLDivElement[] {
 		if (!gridEl?.isConnected) return [];
 		return Array.from(gridEl.querySelectorAll<HTMLDivElement>('.grid-item'));
-	}
-
-	// Allocated once per component (not per item) and read live, so a mid-session
-	// change to the OS setting is still honoured by the next transition.
-	const reducedMotionQuery =
-		typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
-
-	const prefersReducedMotion = (): boolean => reducedMotionQuery?.matches ?? false;
-
-	// Subtle fade + scale used when items enter or leave the list. Becomes a
-	// no-op when the user prefers reduced motion.
-	function enterLeave(node: Element, { duration = 200 }: { duration?: number } = {}) {
-		if (prefersReducedMotion()) return {};
-		return scale(node, { duration, start: 0.96, opacity: 0, easing: cubicOut });
 	}
 
 	// A single ResizeObserver tracks every item's content box. Browsers already
@@ -392,7 +389,7 @@
 				out:itemTransition
 			>
 				<div class="content">
-					{@render children(item, i, presetIndex, currentPreset.key)}
+					{@render children(item, i, presetIndex, currentPreset.key, currentPreset.contentMode)}
 				</div>
 			</div>
 		{/each}

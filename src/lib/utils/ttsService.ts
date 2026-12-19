@@ -1,3 +1,7 @@
+import { getTTSAuthHeaders } from '@/lib/utils/ttsAuth';
+import { synthPhonon } from '@/lib/utils/phononService';
+import { synthLibra } from '@/lib/utils/libraService';
+
 const TTS_API_URL = import.meta.env.VITE_TTS_API_URL;
 const WHISPER_API_URL = import.meta.env.VITE_WHISPER_API_URL;
 const TRANSCRIBE_API_URL = import.meta.env.VITE_TRANSCRIBE_API_URL ?? 'http://localhost:8001';
@@ -36,9 +40,25 @@ function isAbort(err: unknown): boolean {
 	return err instanceof DOMException && err.name === 'AbortError';
 }
 
-export async function fetchVoiceProfiles(silent = false): Promise<VoiceProfile[]> {
+/**
+ * Fetch against the TTS API with the stored `X-API-Key` attached. Every
+ * endpoint except `/health`, `/internal/*`, `/images/*` and `/outputs/*`
+ * requires it, so all TTS calls must go through here rather than calling
+ * `fetch` directly.
+ */
+async function ttsFetch(path: string, init: RequestInit = {}): Promise<Response> {
+	const headers = new Headers(init.headers);
+	const auth = await getTTSAuthHeaders();
+	for (const [name, value] of Object.entries(auth)) headers.set(name, value);
+	return fetch(`${TTS_API_URL}${path}`, { ...init, headers });
+}
+
+/** Shared promise for the voice profile list; see {@link fetchVoiceProfiles}. */
+let voiceProfilesPromise: Promise<VoiceProfile[]> | null = null;
+
+async function requestVoiceProfiles(silent: boolean): Promise<VoiceProfile[]> {
 	try {
-		const res = await fetch(`${TTS_API_URL}/voices`);
+		const res = await ttsFetch('/voices');
 		if (!res.ok) {
 			const message = await parseErrorDetail(res);
 			if (!silent) await setErrorFrom(new Error(message), 'Failed to fetch voice profiles');
@@ -55,13 +75,34 @@ export async function fetchVoiceProfiles(silent = false): Promise<VoiceProfile[]
 	}
 }
 
+/**
+ * Shared fetch of the voice profile list. Callers without `force` reuse the
+ * in-flight (or last resolved) fetch, so the boot's concurrent loaders and the
+ * podcast tab share one request. Mutation sites (create/edit profile) pass
+ * `force` so the next caller sees fresh data. A rejected fetch is not sticky:
+ * the next call retries. Returns a defensive copy so no holder can mutate the
+ * shared list (e.g. the in-place `reverse`).
+ */
+export async function fetchVoiceProfiles(
+	opts: { silent?: boolean; force?: boolean } = {}
+): Promise<VoiceProfile[]> {
+	const { silent = false, force = false } = opts;
+	if (force) voiceProfilesPromise = null;
+	voiceProfilesPromise ??= requestVoiceProfiles(silent);
+	const promise = voiceProfilesPromise;
+	void promise.catch(() => {
+		if (voiceProfilesPromise === promise) voiceProfilesPromise = null;
+	});
+	return promise.then((profiles) => [...profiles]);
+}
+
 export function getImage(filename: string): string {
 	return `${TTS_API_URL}${filename}`;
 }
 
 export async function fetchVoiceChunks(profileId: string, silent = false): Promise<Voice[]> {
 	try {
-		const res = await fetch(`${TTS_API_URL}/voices/${encodeURIComponent(profileId)}`);
+		const res = await ttsFetch(`/voices/${encodeURIComponent(profileId)}`);
 		if (!res.ok) {
 			const message = await parseErrorDetail(res);
 			if (!silent) await setErrorFrom(new Error(message), 'Failed to fetch voice chunks');
@@ -79,7 +120,7 @@ export async function fetchVoiceChunks(profileId: string, silent = false): Promi
 
 export async function deleteVoiceChunk(name: string): Promise<void> {
 	try {
-		const res = await fetch(`${TTS_API_URL}/voices/chunk/${encodeURIComponent(name)}`, {
+		const res = await ttsFetch(`/voices/chunk/${encodeURIComponent(name)}`, {
 			method: 'DELETE'
 		});
 		if (!res.ok) {
@@ -97,7 +138,7 @@ export async function deleteVoiceChunk(name: string): Promise<void> {
 
 export async function deleteVoiceProfile(profileId: string): Promise<void> {
 	try {
-		const res = await fetch(`${TTS_API_URL}/voices/${encodeURIComponent(profileId)}`, {
+		const res = await ttsFetch(`/voices/${encodeURIComponent(profileId)}`, {
 			method: 'DELETE'
 		});
 		if (!res.ok) {
@@ -118,7 +159,7 @@ export async function updateVoiceProfile(
 	patch: { name_prefix?: string; image_src?: string }
 ): Promise<VoiceProfile> {
 	try {
-		const res = await fetch(`${TTS_API_URL}/voices/${encodeURIComponent(profileId)}`, {
+		const res = await ttsFetch(`/voices/${encodeURIComponent(profileId)}`, {
 			method: 'PATCH',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(patch)
@@ -242,6 +283,12 @@ export async function uploadVoiceFromAudio(
 }
 
 export interface SpeechConfigInput {
+	/**
+	 * Voice-design instruct string (restricted backend vocabulary, e.g.
+	 * "female, middle-aged, low pitch"). Non-empty switches synthesis from
+	 * voice cloning to instruct generation, which uses no reference audio.
+	 */
+	instruct?: string;
 	numStep: number;
 	denoise: boolean;
 	guidanceScale: number;
@@ -257,25 +304,7 @@ export interface SpeechConfigInput {
 	audioChunkThreshold?: number;
 }
 
-export function sanitizeForTTS(text: string): string {
-	return (
-		text
-			// strip markdown links/images: [label](url) -> label, ![alt](url) -> alt
-			.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-			// strip inline code fences and emphasis/heading markers
-			.replace(/[*_`~>#]/g, '')
-			// strip remaining markdown punctuation
-			.replace(/[[\]()|]/g, ' ')
-			// strip emoji and other symbol/punctuation unicode ranges
-			.replace(
-				/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2190}-\u{21FF}\u{2B00}-\u{2BFF}\u{2300}-\u{23FF}\u{2000}-\u{206F}\u{2E00}-\u{2E7F}\u{FE00}-\u{FE0F}\u{2100}-\u{214F}\u{2460}-\u{24FF}]/gu,
-				''
-			)
-			// collapse repeated whitespace
-			.replace(/\s+/g, ' ')
-			.trim()
-	);
-}
+export { sanitizeForTTS } from './ttsSanitize';
 
 export function buildSpeechParams(
 	config: SpeechConfigInput,
@@ -283,6 +312,16 @@ export function buildSpeechParams(
 	refAudio: string,
 	refText: string
 ): Parameters<typeof generateSpeech>[0] {
+	// Voice-design path: the instruct route (/v1/audio/speech with
+	// instructions) is not the cloning diffusion sampler, so cloning-only
+	// synthesis parameters are meaningless there and are omitted.
+	if (config.instruct) {
+		return {
+			text,
+			instruct: config.instruct,
+			speed: config.speed
+		};
+	}
 	return {
 		text,
 		ref_audio: refAudio,
@@ -307,32 +346,68 @@ export async function generateSpeech(
 	params: {
 		text: string;
 		instruct?: string;
-		ref_audio: string;
-		ref_text: string;
-		num_step: number;
-		denoise: boolean;
-		guidance_scale: number;
+		/** Reference audio for voice cloning; omit when `instruct` is provided. */
+		ref_audio?: string;
+		ref_text?: string;
+		/** Diffusion-sampler settings; only meaningful for the cloning path. */
+		num_step?: number;
+		denoise?: boolean;
+		guidance_scale?: number;
 		t_shift?: number;
 		position_temperature?: number;
 		class_temperature?: number;
 		layer_penalty_factor?: number;
 		duration?: number;
 		speed: number;
-		preprocess_prompt: boolean;
-		postprocess_output: boolean;
+		preprocess_prompt?: boolean;
+		postprocess_output?: boolean;
 		audio_chunk_duration?: number;
 		audio_chunk_threshold?: number;
 	},
 	signal?: AbortSignal
 ): Promise<{ blob: Blob; durationSeconds: number | null }> {
+	// Engine switch (one branch for every caller: ttsStore, ConversationMode,
+	// the design-voice test). Dynamic import mirrors setErrorFrom: ttsStore
+	// imports this module, so a static import would close the cycle.
+	const { ttsState } = await import('@/stores/ttsStore.svelte');
+	if (ttsState.config.engine === 'phonon') {
+		return synthPhonon({
+			text: params.text,
+			voice: ttsState.config.phononVoice,
+			temperature: ttsState.config.phononTemperature,
+			signal
+		});
+	}
+
 	try {
-		const res = await fetch(`${TTS_API_URL}/tts/mp3`, {
+		if (ttsState.config.engine === 'libra') {
+			const { config } = ttsState;
+			return await synthLibra({
+				text: params.text,
+				voice: config.libraVoice,
+				style: config.libraStyle,
+				pace: config.libraPace,
+				lang: config.libraLang,
+				seed: config.libraSeed,
+				temperature: config.libraTemperature,
+				gap: config.libraGap,
+				signal
+			});
+		}
+
+		const res = await ttsFetch('/tts/mp3', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(params),
 			signal
 		});
 
+		if (res.status === 401) {
+			throw new Error('TTS authentication failed. Please configure your API key in Settings.');
+		}
+		if (res.status === 429) {
+			throw new Error('TTS rate limit exceeded. Please wait before trying again.');
+		}
 		if (!res.ok) {
 			const message = await parseErrorDetail(res);
 			await setErrorFrom(new Error(message), 'Failed to generate speech');

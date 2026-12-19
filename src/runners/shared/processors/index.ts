@@ -1,56 +1,20 @@
-import type { ProcessorDef, ProcessorType } from './types';
-import { summarizeProcessor } from './summarize';
-import { extractionProcessor } from './extraction';
-import { translateProcessor } from './translate';
-import { customProcessor } from './custom';
-import { multiProcessor } from './multi';
-import { analysisTopicProcessor } from './analysisTopic';
-
-const registry = new Map<ProcessorType, ProcessorDef>();
-
-function register(def: ProcessorDef): void {
-	registry.set(def.type, def);
-}
-
-register(summarizeProcessor);
-register(extractionProcessor);
-register(translateProcessor);
-register(customProcessor);
-register(multiProcessor);
-register(analysisTopicProcessor);
-
-export function getProcessor(type: ProcessorType): ProcessorDef {
-	const def = registry.get(type);
-	if (!def) throw new Error(`Unknown processor type: ${type}`);
-	return def;
-}
-
-export function getProcessorTypes(): ProcessorType[] {
-	return [...registry.keys()];
-}
-
-export {
-	DEFAULT_KEYWORD_COUNT,
-	DEFAULT_TOPIC_COUNT,
-	DEFAULT_TOPIC_WORD_COUNT,
-	MAX_TOPIC_COUNT,
-	MAX_TOPIC_WORD_COUNT,
-	MIN_TOPIC_COUNT,
-	MIN_TOPIC_WORD_COUNT
-} from './analysisTopic';
-
+/**
+ * Processor registry. The article runner has one window analytic: the
+ * persisted summary.
+ */
+export { chapterSummaryProcessor } from './chapterSummary';
+export { windowSummaryProcessor } from './windowSummary';
 export type {
-	ProcessorDef,
-	ProcessorType,
-	CombineMode,
-	ChunkProcessorConfig,
-	ChunkProcessor,
-	MultiChunkProcessor,
-	AnyChunkProcessor,
-	MultiChunkData,
-	MultiFinal,
-	TopicSection,
-	AnalysisTopicChunkData,
-	AnalysisTopicFinal,
-	AnalysisTopicChunkProcessor
+	ChapterSummaryChunkData,
+	ChapterSummaryFinal,
+	ChapterSummaryInput,
+	ChapterSummaryProcessor,
+	ChapterSummaryProcessorConfig,
+	ChapterSummaryProcessorDef,
+	CombineOptions,
+	WindowSummaryChunkData,
+	WindowSummaryFinal,
+	WindowSummaryProcessor,
+	WindowSummaryProcessorConfig,
+	WindowSummaryProcessorDef
 } from './types';

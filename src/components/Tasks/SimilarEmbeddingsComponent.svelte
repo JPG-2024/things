@@ -1,21 +1,25 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import Icon from '@/components/Icon.svelte';
-	import Tooltip from '@/components/Tooltip.svelte';
+	import { tooltip } from '@/lib/actions/tooltip';
 	import {
 		findSimilarChunks,
-		extractQueryChunks,
-		formatSearchChunkTooltip
-	} from '@/lib/utils/embeddingTasks';
+		formatSearchChunkTooltip,
+		type SearchChunkResult
+	} from '@/lib/utils/embeddingStore';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { viewState } from '@/stores/viewStore.svelte';
-	import { getArticleThumbnailByUrl } from '@/stores/webStore';
-	import type { SearchChunkResult } from '@/lib/utils/embeddingStore';
+	import { thumbnailsByUrls } from '@/lib/utils/thumbnailsByUrls.svelte';
+	import ProfileThumb from '@/components/ProfileThumb.svelte';
+	import type { ArticleWindow } from '@/types/articleAnalysis.types';
 	import { SvelteMap } from 'svelte/reactivity';
 
 	type Props = {
 		id: string;
-		data?: unknown;
+		/** Windows whose field values are used as the query. */
+		windows?: ArticleWindow[];
+		/** Field of the window payload to search on. */
+		field?: string;
 		enabled?: boolean;
 		manual?: boolean;
 		articleUrl?: string | null;
@@ -23,12 +27,20 @@
 		limit?: number;
 		maxResults?: number;
 		maxDistance?: number;
-		embedField?: string;
+		/**
+		 * Externally supplied results (e.g. a chat retrieval across several
+		 * tables). When set, they are rendered instead of running the internal
+		 * search against table `id`.
+		 */
+		results?: SearchChunkResult[];
+		/** Header label. Defaults to "Similar embeddings". */
+		label?: string;
 	};
 
 	let {
 		id,
-		data,
+		windows = [],
+		field = 'summary',
 		enabled = false,
 		manual = false,
 		articleUrl = viewState.url,
@@ -36,10 +48,26 @@
 		limit = 5,
 		maxResults = 15,
 		maxDistance,
-		embedField = 'topics'
+		results: externalResults = undefined,
+		label = 'Similar embeddings'
 	}: Props = $props();
 
-	const queryChunks = $derived(extractQueryChunks(data, embedField));
+	const queryChunks = $derived.by(() => {
+		const chunks: string[] = [];
+		for (const window of windows) {
+			const value = window.data?.[field];
+			if (typeof value === 'string' && value.trim()) {
+				chunks.push(value);
+				continue;
+			}
+			if (Array.isArray(value)) {
+				for (const entry of value) {
+					if (typeof entry === 'string' && entry.trim()) chunks.push(entry);
+				}
+			}
+		}
+		return chunks;
+	});
 	const hasQuery = $derived(queryChunks.length > 0);
 	const serviceUp = $derived(viewState.embeddingsServiceUp);
 
@@ -48,14 +76,15 @@
 		chunks: SearchChunkResult[];
 	};
 
-	let results = $state<SearchChunkResult[]>([]);
+	let searchResults = $state<SearchChunkResult[]>([]);
 	let error = $state<string | null>(null);
 	let hasSearched = $state(false);
-	let thumbnails = $state<Record<string, string | null>>({});
+
+	const effectiveResults = $derived(externalResults ?? searchResults);
 
 	const groupedResults = $derived.by((): GroupedResult[] => {
 		const map = new SvelteMap<string, GroupedResult>();
-		for (const r of results) {
+		for (const r of effectiveResults) {
 			let group = map.get(r.articleUrl);
 			if (!group) {
 				group = { articleUrl: r.articleUrl, chunks: [] };
@@ -66,13 +95,7 @@
 		return [...map.values()];
 	});
 
-	async function loadThumbnails(groups: GroupedResult[]) {
-		const urls = groups.map((g) => g.articleUrl);
-		const entries = await Promise.all(
-			urls.map(async (url) => [url, await getArticleThumbnailByUrl(url)] as const)
-		);
-		thumbnails = Object.fromEntries(entries);
-	}
+	const thumbnails = thumbnailsByUrls(() => groupedResults.map((group) => group.articleUrl));
 
 	async function navigateToArticle(url: string, profileId?: string) {
 		if (profileId) viewState.currentProfileId = profileId;
@@ -97,13 +120,12 @@
 				excludeArticleUrl: articleUrl ?? undefined
 			});
 
-			results = found;
-			void loadThumbnails(groupedResults);
+			searchResults = found;
 			hasSearched = true;
 			return found;
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Failed to search similar chunks';
-			results = [];
+			searchResults = [];
 			hasSearched = true;
 			return [];
 		}
@@ -135,24 +157,32 @@
 
 		{#if error}
 			<p class="similar-error">{error}</p>
-		{:else if hasSearched && results.length === 0}
+		{:else if hasSearched && searchResults.length === 0}
 			<!-- <p class="similar-empty">No similar chunks found{hasQuery ? '' : ' for this task'}.</p> -->
-		{:else if results.length > 0}
-			<p class="similar-header">Similar embeddings ({results.length})</p>
+		{:else if effectiveResults.length > 0}
+			<p class="similar-header">{label} ({effectiveResults.length})</p>
 			<div class="similar-thumbs">
 				{#each groupedResults as group (group.articleUrl)}
-					<Tooltip content={formatSearchChunkTooltip(group.chunks)} position="bottom">
-						<button
-							class="similar-thumb-btn"
-							onclick={() => navigateToArticle(group.articleUrl, group.chunks[0]?.profileId)}
+					{@const tooltipText = formatSearchChunkTooltip(group.chunks)}
+					<button
+						class="similar-thumb-btn"
+						onclick={() => navigateToArticle(group.articleUrl, group.chunks[0]?.profileId)}
+						use:tooltip={{ content: tooltipText, position: 'bottom' }}
+					>
+						<!-- Rounded media thumb, not a profile avatar: same shape/src
+						     mechanics. The chunk-count badge doubles as the in-flight and
+						     no-thumbnail fallback. -->
+						<ProfileThumb
+							src={thumbnails.get(group.articleUrl) ?? null}
+							size={64}
+							shape="rounded"
+							decorative
 						>
-							{#if thumbnails[group.articleUrl]}
-								<img class="similar-thumb" src={thumbnails[group.articleUrl]} alt="" />
-							{:else}
+							{#snippet fallback()}
 								<div class="similar-thumb-fallback">{group.chunks.length}</div>
-							{/if}
-						</button>
-					</Tooltip>
+							{/snippet}
+						</ProfileThumb>
+					</button>
 				{/each}
 			</div>
 		{/if}
@@ -199,30 +229,23 @@
 		cursor: pointer;
 		border-radius: var(--radius-md);
 		overflow: hidden;
-	}
-
-	.similar-thumb {
-		width: 5rem;
-		height: 4rem;
-		object-fit: cover;
-		border-radius: var(--radius-md);
 		opacity: 0.8;
 		transition: opacity 0.2s ease;
 	}
 
-	.similar-thumb-btn:hover .similar-thumb {
+	.similar-thumb-btn:hover {
 		opacity: 1;
 	}
 
+	/* Matches ProfileThumb's square edge so the fallback never reflows the row. */
 	.similar-thumb-fallback {
-		width: 5rem;
-		height: 4rem;
+		width: 64px;
+		height: 64px;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		background: rgba(255, 255, 255, 0.05);
 		border-radius: var(--radius-md);
 		font-size: 0.75rem;
-		opacity: 0.7;
 	}
 </style>

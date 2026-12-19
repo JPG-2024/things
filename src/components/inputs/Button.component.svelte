@@ -36,18 +36,11 @@
 		align-items: center;
 		gap: 0.5rem;
 		padding: 0.25rem 0.5rem;
-		font: inherit;
-		transition:
-			text-shadow 0.2s ease,
-			filter 0.2s ease;
+		transition: text-shadow 0.2s ease;
 	}
 
 	button:hover {
 		text-shadow: var(--glow-text);
-	}
-
-	button:hover :global(svg) {
-		filter: var(--glow-sm) var(--glow-md) var(--glow-lg);
 	}
 
 	button:disabled {

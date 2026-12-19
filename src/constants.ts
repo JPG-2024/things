@@ -1,31 +1,100 @@
 export const RAW_PROCESS_LIMIT = 1000;
 
-// 📐 Wheel layout per tab
-export const CATEGORY_ARTICLE_THUMBNAIL_WIDTH = 140;
-export const CATEGORY_ARTICLE_THUMBNAIL_HEIGHT = 70;
-export const PROFILE_COLUMN_WIDTH = '17rem';
-export const CATEGORY_ARTICLE_COLUMN_WIDTH = '20rem';
+// 📐 Entity card grid
+/**
+ * Fixed-width presets for `ArticleItem`'s thumbnail-only mode. `fill` is a
+ * separate, fluid option (100% wide, 16:9) handled by the item itself.
+ */
+export const ARTICLE_THUMBNAIL_SIZES = {
+	xs: { width: 80, height: 64 },
+	sm: { width: 90, height: 50 },
+	md: { width: 170, height: 96 }
+} as const;
+export type ArticleFixedThumbnailSize = keyof typeof ARTICLE_THUMBNAIL_SIZES;
+export type ArticleThumbnailSize = ArticleFixedThumbnailSize | 'fill';
+
+/** Width of the edge fade overlays of a wheel (any CSS length). */
+export const WHEEL_FADE_WIDTH = '10%';
+
+/** Thumbnail preset used by the entity cards of the grid. */
+export const ENTITY_ARTICLE_THUMBNAIL = 'sm';
+/** Gap between article grid cells inside an EntityCard (px). */
+export const ENTITY_CARD_GAP_PX = 12;
+
+/**
+ * Responsive card grid of the entity tabs (Profiles/Domains/Categories): the
+ * column counts below are configurable (`viewState.gridColumnsNarrow` /
+ * `gridColumnsWide`) and switch at the breakpoint documented in
+ * `ProfileList.svelte` (a container-query condition cannot read a CSS
+ * variable, so the number lives in the stylesheet).
+ *
+ * Clamping bounds for those counts.
+ */
+export const ENTITY_GRID_COLUMNS_MIN = 1;
+export const ENTITY_GRID_COLUMNS_MAX = 6;
+
+/** Clamping bounds for card layout settings (see CardLayout). */
+export const CARD_COLUMN_MIN = 1;
+export const CARD_COLUMN_MAX = 8;
+export const CARD_ROW_MIN = 1;
+export const CARD_ROW_MAX = 6;
+
+/**
+ * Unique videos the scraper collects while scrolling a YouTube channel
+ * (`scrape_youtube_profile` with `scroll: true`). The limit is ignored without
+ * scrolling and rejected above 1500.
+ */
+export const YOUTUBE_SCRAPE_LIMIT_DEFAULT = 450;
+export const YOUTUBE_SCRAPE_LIMIT_MIN = 1;
+export const YOUTUBE_SCRAPE_LIMIT_MAX = 1500;
+
+/** Tamaño base del markdown (rem). Expuesto en Settings → Reading. */
+export const MARKDOWN_FONT_SIZE_DEFAULT = 0.8;
+export const MARKDOWN_FONT_SIZE_MIN = 0.6;
+export const MARKDOWN_FONT_SIZE_MAX = 1.4;
+export const MARKDOWN_FONT_SIZE_STEP = 0.05;
+
+/**
+ * Article grid knobs for the entity cards: `columns * rows` is the article
+ * count fetched from the backend and shown per card. The card itself is
+ * fluid (it fills its grid cell), so only the in-card grid is configured.
+ */
+export interface CardLayout {
+	/** Article grid columns inside a card. */
+	columns: number;
+	/** Article grid rows inside a card. */
+	rows: number;
+}
+
+/** Identifies an entity tab whose cards are EntityCards. */
+export type CardTab = 'profiles' | 'domains' | 'categories';
 
 export interface TabPageConfig {
 	/** Cards fetched per page (initial + each sentinel load). */
 	pageSize: number;
-	/** Articles embedded in each card. */
-	articlesPerCard?: number;
-	/** Cards stacked vertically inside a single wheel column. */
-	rowsPerColumn?: number;
 }
 
 /**
- * Pagination and layout sizes per tab. This is the single place that defines
- * how much each tab fetches; the wheel paginates cards, not the articles inside
- * a card.
+ * Pagination sizes per tab. This is the single place that defines how much each
+ * tab fetches; the entity tabs paginate cards, not the articles inside a card
+ * (card article counts come from the per-tab CardLayout).
  */
 export const TAB_PAGE_CONFIG = {
-	profiles: { pageSize: 10, articlesPerCard: 6 },
-	domains: { pageSize: 10, articlesPerCard: 6, rowsPerColumn: 2 },
-	categories: { pageSize: 10, articlesPerCard: 6, rowsPerColumn: 2 },
-	articles: { pageSize: 10 }
+	profiles: { pageSize: 50 },
+	domains: { pageSize: 30 },
+	categories: { pageSize: 30 },
+	articles: { pageSize: 200 }
 } satisfies Record<string, TabPageConfig>;
+
+/** Article thumbnails shown in a category row stack. */
+export const CATEGORY_STACK_THUMB_COUNT = 5;
+
+/** Default card layout per entity tab, seeded into viewState on first run. */
+export const CARD_LAYOUT_DEFAULTS: Record<CardTab, CardLayout> = {
+	profiles: { columns: 2, rows: 3 },
+	domains: { columns: 2, rows: 3 },
+	categories: { columns: 3, rows: 2 }
+};
 
 export const BLOG_SUMMARY_SYSTEM_PROMPT = `Eres un experto resumidor de textos. Tu resumen debe ser en español, dame luego 5 puntos principales y una breve conclusion.`;
 

@@ -2,40 +2,80 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import Icon from '@/components/Icon.svelte';
+	import DeleteButton from '@/components/DeleteButton.svelte';
+	import LinkIcon from '@/components/LinkIcon.svelte';
+	import ProfileFavoriteButton from '@/components/ProfileFavoriteButton.svelte';
+	import AppTopbar from '@/components/layout/AppTopbar.svelte';
+	import PageToolbar from '@/components/layout/PageToolbar.svelte';
+	import TopbarIdentity from '@/components/layout/TopbarIdentity.svelte';
 	import ArticleList from '@/components/ArticleList.svelte';
-	import InitialArticlesToggle from '@/components/InitialArticlesToggle.svelte';
-	import { INITIAL_TEMPLATE_ID } from '@/runners/templateConstants';
+	import { scaleIn } from '@/lib/utils/itemTransitions';
 	import {
+		assignCategoriesToProfile,
 		deleteProfileById,
 		getProfile,
+		getProfileCategories,
+		invalidateProfilesCache,
+		isDomainProfile,
+		setProfileSummary,
 		type ArticleProfile,
-		type ArticleWithTasks
+		type ArticleRecord
 	} from '@/stores/webStore';
-	import { viewState } from '@/stores/viewStore.svelte';
+	import CategoryEditor from '@/components/CategoryEditor.svelte';
+	import MarkdownRenderer from '@/components/MarkdownRenderer.svelte';
+	import Toolbar from '@/components/Toolbar.svelte';
+	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { scrapStore } from '@/stores/scrapStore.svelte';
+	import { articleManager } from '@/runners/articleManager.svelte';
 	import { generateProfileSummary } from '@/lib/utils/inference/profileSummary';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
+	import { navigateBack, createBackHotkey } from '@/stores/navigationHistory.svelte';
 
 	let profileId = $derived(page.params.profileId);
 	let profile = $state<ArticleProfile | null>(null);
+	const isDomain = $derived(profile ? isDomainProfile(profile) : false);
+
+	// YouTube rows keep their channel URL; domain rows store `url: null`, so the
+	// site is built from the domain id.
+	const profileLinkUrl = $derived.by(() => {
+		if (!profile) return null;
+		if (profile.url) return profile.url;
+		return isDomainProfile(profile) ? `https://${profile.id}` : null;
+	});
+
 	let loading = $state(true);
 	let isDeleting = $state(false);
+	let profileCategoryIds = $state<string[]>([]);
 
-	let summaryOpen = $state(false);
+	/** Text of the profile row: the stored summary, or the freshly generated one. */
 	let summaryText = $state('');
 	let summaryLoading = $state(false);
 	let summaryError = $state<string | null>(null);
-	let summaryWrapperEl: HTMLDivElement | undefined = $state();
 
-	async function generateSummary() {
-		if (summaryLoading) return;
+	/**
+	 * Regenerates the profile summary from the current article list and
+	 * persists it on the profile row. Called after every fetch-more-videos
+	 * run, which doubles as the retry path of a failed generation.
+	 */
+	async function regenerateSummary() {
+		if (summaryLoading || !profileId) return;
 		summaryLoading = true;
 		summaryError = null;
 		try {
-			summaryText = await generateProfileSummary(articleCacheStore.articlesWithoutProfile);
+			// Drain subscribers run BEFORE `refreshAfterRuns` repaints the list
+			// caches, so the queue may have drained while this cache still holds
+			// the pre-batch rows: force a re-query with the mode the page uses.
+			await articleCacheStore.fetchProfileArticles(profileId, {
+				force: true,
+				favorite: viewState.onlyFavorites ? true : undefined
+			});
+			const text = await generateProfileSummary(articleCacheStore.profileArticles(profileId));
+			summaryText = text;
+			profile = profile ? { ...profile, summary: text } : profile;
+			// A failed save is reported by the store; the visible text stands.
+			void setProfileSummary(profileId, text);
 		} catch (error) {
 			summaryError = error instanceof Error ? error.message : 'Failed to generate summary';
 		} finally {
@@ -43,47 +83,58 @@
 		}
 	}
 
-	function toggleSummary() {
-		summaryOpen = !summaryOpen;
-		if (summaryOpen && !summaryText && !summaryLoading) {
-			generateSummary();
-		}
-	}
-
-	function closeSummary() {
-		summaryOpen = false;
-	}
-
-	function handleClickOutside(event: MouseEvent) {
-		const target = event.target as Node;
-		if (summaryOpen && summaryWrapperEl && !summaryWrapperEl.contains(target)) {
-			closeSummary();
-		}
-	}
-
-	createHotkey('Escape', closeSummary, () => ({
-		enabled: summaryOpen,
-		ignoreInputs: true
-	}));
+	// ArrowLeft returns to the route this profile was opened from.
+	createBackHotkey();
 
 	onMount(async () => {
 		loading = true;
 		try {
 			profile = await getProfile(profileId);
+			summaryText = profile?.summary ?? '';
+			if (profile) {
+				profileCategoryIds = await getProfileCategories(profileId);
+			}
+		} catch (error) {
+			console.error('Failed to load profile categories', error);
 		} finally {
 			loading = false;
 		}
 	});
 
+	/**
+	 * Optimistic pills first, then persist. On failure the stored links are
+	 * re-read so the row never keeps pills the database rejected.
+	 */
+	async function handleCategoriesChange(nextIds: string[]) {
+		profileCategoryIds = nextIds;
+		try {
+			await assignCategoriesToProfile({ profileId, categoryIds: nextIds });
+			invalidateProfilesCache();
+			articleCacheStore.invalidateProfiles();
+		} catch (error) {
+			console.error('Failed to assign categories to profile', profileId, error);
+			try {
+				profileCategoryIds = await getProfileCategories(profileId);
+			} catch {
+				// Keep the optimistic pills; the assignment already failed above.
+			}
+		}
+	}
+
 	$effect(() => {
-		void articleCacheStore.fetchArticlesWithoutProfile({
-			profileId,
-			templateId: viewState.showOnlyInitialArticles ? INITIAL_TEMPLATE_ID : undefined
+		// `page` is a global store: while navigating away, params can flip to
+		// undefined before this page unmounts, which would launch a fetch with
+		// a broken profileId. Feeds the per-profile cache so the ArticlesTab's
+		// shared list is untouched and its return navigation stays instant.
+		if (!profileId) return;
+		void articleCacheStore.fetchProfileArticles(profileId, {
+			// Read here (not inside the store) so the effect re-runs on toggle.
+			favorite: viewState.onlyFavorites ? true : undefined
 		});
 	});
 
 	function handleBack() {
-		goto('/');
+		void navigateBack();
 	}
 
 	async function handleDeleteProfile() {
@@ -92,18 +143,16 @@
 		try {
 			const result = await deleteProfileById(profileId);
 			if (result.success) {
-				if (viewState.activeArticleProfileId === profileId) {
-					viewState.activeArticleProfileId = null;
-				}
-				articleCacheStore.invalidateProfiles();
-				goto('/');
+				articleFilters.removeById(profileId);
+				articleCacheStore.removeProfile(profileId);
+				void navigateBack();
 			}
 		} finally {
 			isDeleting = false;
 		}
 	}
 
-	async function handleNavigateToArticle(article: ArticleWithTasks) {
+	async function handleNavigateToArticle(article: ArticleRecord) {
 		if (!article.url) return;
 		viewState.currentProfileId = profileId;
 		if (article.url.startsWith('raw-')) {
@@ -115,64 +164,116 @@
 		}
 	}
 
-	async function handleFetchMissingVideos() {
+	/** 'missing' = scroll profundo; 'recent' = solo el primer batch (sin scroll). */
+	let activeFetch = $state<'recent' | 'missing' | null>(null);
+
+	async function fetchVideos(kind: 'recent' | 'missing') {
 		if (scrapStore.isFetchingMissingVideos || !profileId) return;
+		activeFetch = kind;
 		try {
-			await scrapStore.fetchMissingProfileVideos(profileId);
+			await scrapStore.fetchMissingProfileVideos(profileId, { scroll: kind === 'missing' });
+
+			// Videos that were captured are still draining: their titles only
+			// reach the list cache when the batch ends, so the summary must
+			// wait for it. The synchronous check + registration can't race a
+			// drain (no await in between), and runs that already finished are
+			// covered by the forced refetch inside regenerateSummary.
+			if (articleManager.processing) {
+				await new Promise<void>((resolve) => {
+					const unsubscribe = articleManager.afterDrain(() => {
+						unsubscribe();
+						resolve();
+					});
+				});
+			}
+
+			// The summary is an LLM call: it paints its own loading state and
+			// must not keep the fetch spinner (or the button) blocked.
+			void regenerateSummary();
 		} catch (error) {
 			console.error('Failed to fetch missing profile videos', error);
+		} finally {
+			activeFetch = null;
 		}
+	}
+
+	async function handleFetchMissingVideos() {
+		await fetchVideos('missing');
+	}
+
+	async function handleFetchRecentVideos() {
+		await fetchVideos('recent');
 	}
 </script>
 
-<svelte:window onclick={handleClickOutside} />
-
-<div class="profile-page">
-	<div class="top-bar">
-		<button type="button" class="back-btn" onclick={handleBack} aria-label="Go back">
-			<Icon name="ArrowLeft" size={16} />
-		</button>
-		<button
-			type="button"
-			class="back-btn delete-btn"
-			onclick={handleDeleteProfile}
-			disabled={isDeleting}
-			aria-label="Delete profile"
-			title="Delete profile"
-		>
-			<Icon name="Trash" size={16} />
-		</button>
-		<div class="sync-group">
-			<button
-				type="button"
-				class="back-btn"
-				onclick={handleFetchMissingVideos}
-				disabled={scrapStore.isFetchingMissingVideos || loading}
-				aria-label="Fetch missing videos"
-				title={scrapStore.parallelFetch
-					? `Fetch missing videos (parallel x${scrapStore.parallelVideosAmount})`
-					: `Fetch missing videos (sequential) – max ${scrapStore.maxVideos}`}
-			>
-				{#if scrapStore.isFetchingMissingVideos}
-					<Icon name="Loader2" size={16} class="spin" />
-				{:else}
-					<Icon name="RefreshCw" size={16} />
-				{/if}
-			</button>
+{#if loading}
+	<div class="profile-page">
+		<div class="loading-container">
+			<div class="loading-indicator"></div>
 		</div>
-		<div bind:this={summaryWrapperEl} class="summary-wrapper">
-			<button
-				type="button"
-				class="back-btn"
-				class:active={summaryOpen}
-				onclick={toggleSummary}
-				aria-label="Profile summary"
-				aria-expanded={summaryOpen}
-			>
-				<Icon name="Sparkles" size={16} />
-			</button>
-			{#if summaryOpen}
-				<div class="summary-panel">
+	</div>
+{:else if profile}
+	<AppTopbar layout="single">
+		{#snippet left()}
+			<TopbarIdentity
+				name={profile?.name}
+				thumbSrc={profile?.profilePictureSrc}
+				profileId={profile?.id ?? null}
+				fallbackIcon="User"
+				onBack={handleBack}
+			/>
+		{/snippet}
+	</AppTopbar>
+
+	<div class="profile-page">
+		<PageToolbar>
+			{#snippet left()}
+				<CategoryEditor value={profileCategoryIds} onChange={handleCategoriesChange} />
+			{/snippet}
+			{#snippet right()}
+				<ProfileFavoriteButton {profileId} />
+				<div class="profile-toolbar">
+					<Toolbar justify="end" iconSize={20}>
+						{#if profileLinkUrl}
+							<LinkIcon url={profileLinkUrl} />
+						{/if}
+						<Icon
+							name={activeFetch === 'recent' ? 'Loader2' : 'Zap'}
+							class={activeFetch === 'recent' ? 'spin' : ''}
+							onClick={handleFetchRecentVideos}
+							disabled={scrapStore.isFetchingMissingVideos || loading}
+							ariaLabel={isDomain ? 'Fetch recent links' : 'Fetch recent videos'}
+							tooltipProps={{
+								content: isDomain
+									? 'Fetch links from the profile page (same domain)'
+									: 'Fetch recent videos (no scroll)'
+							}}
+						/>
+						<Icon
+							name={activeFetch === 'missing' ? 'Loader2' : 'RefreshCw'}
+							class={activeFetch === 'missing' ? 'spin' : ''}
+							onClick={handleFetchMissingVideos}
+							disabled={scrapStore.isFetchingMissingVideos || loading}
+							ariaLabel={isDomain ? 'Fetch links' : 'Fetch missing videos'}
+							tooltipProps={{
+								content: isDomain
+									? 'Fetch links from the profile page (same domain)'
+									: `Fetch missing videos – scroll ${scrapStore.scrollLimit}, capture max ${scrapStore.maxVideos}`
+							}}
+						/>
+						<DeleteButton
+							label="delete profile"
+							disabled={isDeleting}
+							onConfirm={handleDeleteProfile}
+						/>
+					</Toolbar>
+				</div>
+			{/snippet}
+		</PageToolbar>
+
+		<div class="profile-page__body">
+			{#if summaryText || summaryLoading || summaryError}
+				<div class="summary-row page-content">
 					{#if summaryLoading}
 						<div class="summary-loading">
 							<div class="loading-indicator small"></div>
@@ -180,51 +281,31 @@
 						</div>
 					{:else if summaryError}
 						<div class="summary-error">{summaryError}</div>
-						<button type="button" class="summary-action" onclick={generateSummary}>Retry</button>
-					{:else if summaryText}
-						<p class="summary-text">{summaryText}</p>
-						<button type="button" class="summary-action" onclick={generateSummary}
-							>Regenerate</button
-						>
+						<button type="button" class="summary-action" onclick={regenerateSummary}>Retry</button>
 					{:else}
-						<div class="summary-empty">No summary yet</div>
+						<MarkdownRenderer content={summaryText} fontSize={0.8} translatable />
 					{/if}
 				</div>
 			{/if}
+			<div class="articles-container page-content">
+				<ArticleList
+					items={articleCacheStore.profileArticles(profileId)}
+					loading={articleCacheStore.loadingProfileArticles(profileId)}
+					hasMore={articleCacheStore.hasMoreProfileArticles(profileId)}
+					onLoadMore={() => articleCacheStore.loadMoreProfileArticles(profileId)}
+					onArticleClick={handleNavigateToArticle}
+					itemTransition={scaleIn}
+				/>
+			</div>
 		</div>
 	</div>
-
-	{#if loading}
-		<div class="loading-container">
-			<div class="loading-indicator"></div>
-		</div>
-	{:else if profile}
-		<div class="profile-header">
-			{#if profile.profilePictureSrc}
-				<img src={profile.profilePictureSrc} alt={profile.name} class="profile-avatar" />
-			{/if}
-			<h1 class="profile-name">{profile.name}</h1>
-		</div>
-
-		<div class="articles-container">
-			<ArticleList
-				items={articleCacheStore.articlesWithoutProfile}
-				loading={articleCacheStore.loadingArticles}
-				hasMore={articleCacheStore.hasMoreArticles}
-				onLoadMore={() => articleCacheStore.loadMoreArticles()}
-				onArticleClick={handleNavigateToArticle}
-			>
-				{#snippet headerLeft()}
-					<InitialArticlesToggle />
-				{/snippet}
-			</ArticleList>
-		</div>
-	{:else}
+{:else}
+	<div class="profile-page">
 		<div class="empty-state">
 			<div class="empty-state-pill">Profile not found</div>
 		</div>
-	{/if}
-</div>
+	</div>
+{/if}
 
 <style>
 	.profile-page {
@@ -232,102 +313,38 @@
 		flex-direction: column;
 		align-items: center;
 		width: 100%;
-		min-height: 100vh;
-		padding: 3rem;
+		background-image: linear-gradient(
+			-30deg,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--primary-color) 9%, black)
+		);
 	}
 
-	.top-bar {
+	.profile-page__body {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
 		width: 100%;
-		margin-bottom: 1rem;
-		padding: 1rem 8rem;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-	}
-
-	.back-btn {
-		all: unset;
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		cursor: pointer;
-		padding: 0.5rem;
-		border-radius: 999px;
-		background: rgba(255, 255, 255, 0.08);
-		transition: background 0.15s;
-	}
-
-	.back-btn:hover,
-	.back-btn.active {
-		background: rgba(255, 255, 255, 0.12);
-	}
-
-	.delete-btn {
-		margin-left: 0.5rem;
-		margin-right: auto;
-	}
-
-	.delete-btn:hover,
-	.delete-btn:disabled {
-		background: rgba(255, 80, 80, 0.15);
-	}
-
-	.delete-btn:disabled {
-		opacity: 0.5;
-		cursor: default;
-	}
-
-	.sync-group {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		margin-right: 0.75rem;
-	}
-
-	.sync-group .back-btn:disabled {
-		opacity: 0.5;
-		cursor: default;
+		padding: 1rem 2rem 7rem 1.5rem;
 	}
 
 	:global(.spin) {
 		animation: spin 0.8s linear infinite;
 	}
 
-	.summary-wrapper {
-		position: relative;
-	}
-
-	.summary-panel {
-		position: absolute;
-		top: calc(100% + 8px);
-		right: 0;
-		width: 320px;
-		max-width: 90vw;
-		z-index: 100;
+	.summary-row {
+		width: 100%;
 		display: flex;
-		flex-direction: column;
+		align-items: center;
 		gap: 0.75rem;
-		padding: 1rem;
-		border-radius: var(--radius-md);
-		background: rgba(30, 30, 30, 0.92);
-		backdrop-filter: blur(8px);
-		border: 1px solid rgba(255, 255, 255, 0.1);
-		box-shadow: 0 8px 16px rgba(0, 0, 0, 0.4);
-	}
-
-	.summary-text {
-		margin: 0;
-		line-height: 1.5;
-		font-size: 0.9rem;
-		white-space: pre-wrap;
-		word-break: break-word;
+		margin-bottom: 2rem;
 	}
 
 	.summary-loading {
 		display: flex;
 		align-items: center;
 		gap: 0.75rem;
-		color: var(--primary-color);
+		color: var(--bg-color);
 		font-style: italic;
 	}
 
@@ -360,12 +377,6 @@
 		background: rgba(255, 255, 255, 0.18);
 	}
 
-	.summary-empty {
-		opacity: 0.6;
-		font-style: italic;
-		font-size: 0.9rem;
-	}
-
 	.loading-container {
 		display: flex;
 		align-items: center;
@@ -389,29 +400,34 @@
 		}
 	}
 
-	.profile-header {
-		display: flex;
-		align-items: center;
-		gap: 1rem;
-		margin-bottom: 2rem;
-	}
-
-	.profile-avatar {
-		width: 80px;
-		height: 80px;
-		border-radius: 50%;
-		object-fit: cover;
-	}
-
-	.profile-name {
-		font-size: 1.5rem;
-		font-weight: 600;
-		color: var(--primary-color);
-		margin: 0;
-	}
-
 	.articles-container {
 		width: 100%;
+		padding-top: 1.5rem;
+		display: flex;
+		justify-content: center;
+	}
+
+	.profile-toolbar {
+		flex: 0 0 auto;
+	}
+
+	.profile-toolbar :global(.toolbar) {
+		width: auto;
+		padding: 0;
+	}
+
+	.profile-toolbar :global(button.icon-button) {
+		padding: 6px 8px;
+	}
+
+	/* LinkIcon's own button has no padding and underlines on hover; keep it
+	 * visually aligned with the other icons in this toolbar. */
+	.profile-toolbar :global(.link) {
+		padding: 6px 8px;
+	}
+
+	.profile-toolbar :global(.link:hover) {
+		text-decoration: none;
 	}
 
 	.empty-state {

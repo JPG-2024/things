@@ -5,25 +5,29 @@
 		title?: string;
 		showBorders?: boolean;
 		loading?: boolean;
+		solid?: boolean;
 	};
 	let {
 		children,
 		title = '',
 		showBorders = false,
-		loading = false
+		loading = false,
+		solid = false
 	}: {
 		children?: Snippet;
 		title?: string;
 		showBorders?: boolean;
 		loading?: boolean;
+		solid?: boolean;
 	} = $props();
 </script>
 
-<div class="widget" class:no-borders={!showBorders} class:loading role="group">
+<div class="widget" class:no-borders={!showBorders} class:loading class:solid role="group">
 	{#if title}
 		<div class="widget-title">{title}</div>
 	{/if}
 	{@render children?.()}
+	<span class="widget-edge-bottom" aria-hidden="true"></span>
 </div>
 
 <style>
@@ -39,16 +43,15 @@
 		max-height: 100%;
 		box-sizing: border-box;
 		border-radius: var(--radius-md);
-		background-image: linear-gradient(
+		/* 		background-image: linear-gradient(
 			145deg,
-			color-mix(in srgb, var(--primary-color) 15%, transparent),
-			color-mix(in srgb, var(--bg-color) 15%, transparent),
+			color-mix(in srgb, var(--primary-color) 8%, transparent),
+			color-mix(in srgb, var(--bg-color) 12%, transparent),
 			rgba(0, 0, 0),
 			rgba(0, 0, 0)
-		);
+		); */
 		background-size: 200% 200%;
-		backdrop-filter: blur(20px);
-		padding: 1rem;
+
 		overflow: hidden;
 	}
 
@@ -60,6 +63,16 @@
 			rgb(from var(--primary-color) r g b / 0.08) 100%
 		);
 		animation: card-loading-gradient 2.4s ease-in-out infinite;
+	}
+
+	.widget.solid {
+		background-image: linear-gradient(
+			145deg,
+			rgba(0, 0, 0),
+			color-mix(in srgb, var(--bg-color) 15%, black),
+			rgba(0, 0, 0),
+			rgba(0, 0, 0)
+		);
 	}
 
 	.widget-title {
@@ -79,44 +92,42 @@
 		top: 0;
 		left: 0;
 		width: 100%; /* Cubre 40% del ancho superior */
-		height: 2px;
+		height: var(--card-border-weigth);
 		background-image: linear-gradient(
 			145deg,
 			rgba(0, 0, 0) 1%,
-			color-mix(in srgb, var(--primary-color) 20%, transparent),
+			color-mix(in srgb, var(--primary-color) 50%, transparent),
 			color-mix(in srgb, var(--bg-color) 20%, transparent),
 			rgba(0, 0, 0) 100%
 		);
-		border-radius: 30px 0 0 0;
 	}
 
-	.widget::after {
-		content: '';
+	/* Espejo inferior del borde superior */
+	.widget-edge-bottom {
 		position: absolute;
-		top: 0;
+		bottom: 0;
 		left: 0;
-		width: 0px; /* <-- TOGGLE with 1px */
-		height: 100%; /* Cubre 40% de la altura izquierda */
-		background-image: linear-gradient(
-			145deg,
-			color-mix(in srgb, var(--primary-color) 50%, transparent),
-			color-mix(in srgb, var(--bg-color) 40%, transparent),
-			rgba(0, 0, 0) 50%
-		);
-		border-radius: 30px 0 0 0;
+		width: 100%;
+		height: var(--card-border-weigth);
+		transform: scaleY(-1);
+		pointer-events: none;
 	}
 
-	/* Esquina inferior derecha + lado inferior (usando span o elemento extra) */
-	.widget-corner {
+	.widget.no-borders::before,
+	.widget.no-borders .widget-edge-bottom {
+		display: none;
+	}
+
+	/* 	.widget-corner {
 		position: absolute;
 		bottom: 0;
 		right: 0;
 		width: 80%;
 		height: 60%;
 		pointer-events: none;
-	}
+	} */
 
-	.widget-corner::before {
+	/* 	.widget-corner::before {
 		content: '';
 		position: absolute;
 		bottom: 0;
@@ -130,9 +141,9 @@
 			transparent 100%
 		);
 		border-radius: 0 0 30px 0;
-	}
+	} */
 
-	.widget-corner::after {
+	/* 	.widget-corner::after {
 		content: '';
 		position: absolute;
 		bottom: 0;
@@ -146,25 +157,7 @@
 			transparent 100%
 		);
 		border-radius: 0 0 30px 0;
-	}
-
-	.widget-curve-tl {
-		position: absolute;
-		top: 1px;
-		left: 1px;
-		width: 60px;
-		height: 60px;
-		pointer-events: none;
-	}
-
-	.widget-curve-br {
-		position: absolute;
-		bottom: 1px;
-		right: 1px;
-		width: 60px;
-		height: 60px;
-		pointer-events: none;
-	}
+	} */
 
 	@keyframes card-loading-gradient {
 		0% {

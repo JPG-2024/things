@@ -1,69 +1,52 @@
 <script lang="ts">
-	import Card from '@/components/Card.svelte';
 	import Icon from '@/components/Icon.svelte';
-	import Tooltip from '@/components/Tooltip.svelte';
-	import WheelStage from '@/components/WheelStage.svelte';
+	import ProfileFavoriteButton from '@/components/ProfileFavoriteButton.svelte';
+	import EntityCard from '@/components/EntityCard.svelte';
+	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
-	import { toVTName } from '@/lib/utils/url';
-	import { getProfileUrl } from '@/lib/utils/youtube';
 	import { goto } from '$app/navigation';
-	import { type ArticleProfile, type ArticleWithTasks } from '@/stores/webStore';
-	import { workflowStore } from '@/stores/workflowStore.svelte';
+	import { openProfile } from '@/lib/utils/url';
+	import { isDomainProfile, type ArticleProfile, type ArticleRecord } from '@/stores/webStore';
 	import { viewState } from '@/stores/viewStore.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
+	import { scrapStore } from '@/stores/scrapStore.svelte';
 
 	interface Props {
 		profileWithArticles: ArticleProfile;
 		showTitle?: boolean;
+		/** Collapsed cards show a single article row. */
 		collapsed?: boolean;
-		articleLayout?: 'strip' | 'grid';
 	}
 
-	let {
-		profileWithArticles,
-		showTitle = false,
-		collapsed = false,
-		articleLayout = 'strip'
-	}: Props = $props();
-	let isCollapsed = $state(false);
-	const isGrid = $derived(articleLayout === 'grid');
+	let { profileWithArticles, showTitle = false, collapsed = false }: Props = $props();
 
-	$effect(() => {
-		isCollapsed = collapsed;
-	});
-
-	function toggleCollapse() {
-		isCollapsed = !isCollapsed;
-	}
-
-	const profileRunId = getProfileUrl(profileWithArticles.name);
-	const profileRunStatus = $derived(workflowStore.runs.get(profileRunId)?.status);
-	const isProfileRunning = $derived(
-		profileRunStatus === 'running' || profileRunStatus === 'pending'
-	);
-	const iaTaskProgress = $derived(workflowStore.getIaTaskProgress(profileRunId));
+	const isProfileRunning = $derived(scrapStore.isFetchingMissingVideos);
 	const articles = $derived(profileWithArticles.articles ?? []);
-	const visibleArticles = $derived(isCollapsed ? articles.slice(0, 1) : articles);
-	const isDomain = $derived(profileWithArticles.domainId === profileWithArticles.id);
+	const isDomain = $derived(isDomainProfile(profileWithArticles));
+	const layout = $derived(viewState.cardLayout[isDomain ? 'domains' : 'profiles']);
+	const gridRows = $derived(collapsed ? 1 : layout.rows);
 
 	async function goToprofile() {
-		viewState.currentProfileId = profileWithArticles.id;
-		goto(`/profile/${profileWithArticles.id}`);
+		void openProfile(profileWithArticles.id);
 	}
 
+	/**
+	 * Refreshes the channel: the scraper scrolls its video list up to
+	 * `scrollLimit` unique videos and the missing ones are captured in
+	 * `metadata` mode (analysed when they are opened).
+	 */
 	async function handleRefresh() {
 		if (isProfileRunning) return;
-		const profileUrl = getProfileUrl(profileWithArticles.name);
-		await urlRouter(profileUrl, {
-			forceRunTasks: true,
-			routine: 'fromUrl',
-			runnerOptions: { videosAmount: 3, profileId: profileWithArticles.id }
-		});
+		try {
+			await scrapStore.fetchMissingProfileVideos(profileWithArticles.id, { scroll: true });
+		} catch (error) {
+			console.error('Failed to refresh profile', error);
+		}
 		articleCacheStore.invalidateProfiles();
-		await articleCacheStore.fetchProfilesWithArticles({ force: true });
+		await (isDomain ? articleCacheStore.refreshDomains() : articleCacheStore.refreshProfiles());
 	}
 
-	async function handleNavigateToArticle(article: ArticleWithTasks) {
+	async function handleNavigateToArticle(article: ArticleRecord) {
 		if (!article.url) return;
 		viewState.currentProfileId = profileWithArticles.id;
 		if (article.url.startsWith('raw-')) {
@@ -74,162 +57,92 @@
 			goto(`/youtube/${encodeURIComponent(article.url)}`);
 		}
 	}
+
+	function handleArticleHoverEnter(article: ArticleRecord) {
+		viewState.hoveredArticleUrl = article.url ?? null;
+		viewState.hoveredPictureSrc = article.thumbnailSrc ?? null;
+	}
+
+	function handleArticleHoverLeave() {
+		viewState.hoveredArticleUrl = null;
+	}
 </script>
 
-{#snippet articleThumb(article: ArticleWithTasks)}
-	<button
-		type="button"
-		class="img-button"
-		onclick={() => handleNavigateToArticle(article)}
-		onmouseenter={() => {
-			viewState.hoveredArticleUrl = article.url ?? null;
-			viewState.hoveredPictureSrc = article.thumbnailSrc ?? null;
-		}}
-		onmouseleave={() => {
-			viewState.hoveredArticleUrl = null;
-		}}
-		aria-label="View article"
-	>
-		<div class="thumbnail-container">
-			{#if !article.viewed}
-				<span class="unread-dot"></span>
-			{/if}
-			<Tooltip content={article.title ?? ''}>
-				{#if article.thumbnailSrc}
-					<img
-						src={article.thumbnailSrc}
-						alt="Article"
-						class="mini-img"
-						style={`view-transition-name: vt-main-image-${toVTName(article.url ?? '')}`}
+<EntityCard
+	{articles}
+	columns={layout.columns}
+	rows={gridRows}
+	unread={true}
+	loading={isProfileRunning}
+	onArticleClick={handleNavigateToArticle}
+	onArticleHoverEnter={handleArticleHoverEnter}
+	onArticleHoverLeave={handleArticleHoverLeave}
+>
+	{#snippet header()}
+		{#if showTitle}
+			<div class="title-row">
+				<h2 class="category-title">{profileWithArticles.name}</h2>
+				<button
+					type="button"
+					class="refresh-btn"
+					onclick={handleRefresh}
+					disabled={isProfileRunning}
+					aria-label={`Refresh ${profileWithArticles.name}`}
+					title="Refresh"
+				>
+					{#if isProfileRunning}
+						<span class="spin"><Icon name="Loader2" /></span>
+					{:else}
+						<Icon name="RefreshCw" />
+					{/if}
+				</button>
+			</div>
+		{/if}
+		<div class="identity-row">
+			{#if profileWithArticles.profilePictureSrc}
+				<div class="img-button">
+					<ProfileThumb
+						src={profileWithArticles.profilePictureSrc}
+						tooltip={profileWithArticles.name}
+						profileId={profileWithArticles.id}
+						ariaLabel="View profile"
+						size={32}
+						onClick={goToprofile}
+						onMouseEnter={() => {
+							if (!isDomain) {
+								viewState.hoveredProfileName = profileWithArticles.name;
+							}
+							viewState.hoveredProfileId = profileWithArticles.id;
+						}}
+						onMouseLeave={() => {
+							viewState.hoveredProfileName = null;
+							viewState.hoveredProfileId = null;
+						}}
 					/>
-				{:else}
-					<div class="mini-img-fallback" title={article.title ?? ''}>
-						{article.title?.slice(0, 45).concat('...') ?? ''}
-					</div>
-				{/if}
-			</Tooltip>
+				</div>
+			{/if}
+			<button
+				class="profile-name"
+				type="button"
+				onclick={goToprofile}
+				title={profileWithArticles.name}
+			>
+				{profileWithArticles.name}
+			</button>
 		</div>
-	</button>
-{/snippet}
-
-<div class="category-container">
-	<div class="category-widget" class:fill={isGrid}>
-		<Card loading={isProfileRunning}>
-			{#if showTitle}
-				<div class="title-row">
-					<h2 class="category-title">{profileWithArticles.name}</h2>
-					<div class="actions">
-						<button
-							type="button"
-							class="refresh-btn"
-							onclick={handleRefresh}
-							disabled={isProfileRunning}
-							aria-label={`Refresh ${profileWithArticles.name}`}
-							title="Refresh"
-						>
-							{#if isProfileRunning}
-								<Icon name="Loader2" class="spin" />
-							{:else}
-								<Icon name="RefreshCw" />
-							{/if}
-						</button>
-					</div>
-				</div>
-			{/if}
-			{#if profileWithArticles.profilePictureSrc || articles.length}
-				<div class="img-flex" class:fill={isGrid}>
-					{#if profileWithArticles.profilePictureSrc}
-						<div class="avatar-container">
-							<button
-								class="img-button"
-								type="button"
-								onclick={goToprofile}
-								aria-label="View article"
-							>
-								<img
-									src={profileWithArticles.profilePictureSrc}
-									alt={profileWithArticles.name}
-									class="profile-avatar"
-									onmouseenter={() => {
-										if (!isDomain) {
-											viewState.hoveredProfileName = profileWithArticles.name;
-										}
-										viewState.hoveredProfileId = profileWithArticles.id;
-									}}
-									onmouseleave={() => {
-										viewState.hoveredProfileName = null;
-										viewState.hoveredProfileId = null;
-									}}
-								/>
-							</button>
-						</div>
-					{/if}
-					{#if visibleArticles.length}
-						{#if isGrid}
-							<div class="strip-wrap article-grid">
-								{#each visibleArticles as article (article.url)}
-									{@render articleThumb(article)}
-								{/each}
-							</div>
-						{:else}
-							<div class="strip-wrap">
-								<WheelStage fadeEdges gap={16} scrollSpeed={6}>
-									{#each visibleArticles as article (article.url)}
-										{@render articleThumb(article)}
-									{/each}
-								</WheelStage>
-							</div>
-						{/if}
-					{/if}
-				</div>
-			{/if}
-		</Card>
-	</div>
-</div>
+		<!-- Sibling of the avatar/name buttons (a <button> cannot nest in a
+		     <button>); anchored to the card's top-right corner. -->
+		{#if profileWithArticles.favoritedAt}
+			<ProfileFavoriteButton
+				profileId={profileWithArticles.id}
+				size={16}
+				className="profile-star"
+			/>
+		{/if}
+	{/snippet}
+</EntityCard>
 
 <style>
-	.category-container {
-	}
-
-	.thumbnail-container {
-		position: relative;
-		display: inline-flex;
-	}
-
-	.unread-dot {
-		position: absolute;
-		top: 0px;
-		right: -5px;
-		width: 10px;
-		height: 10px;
-		border-radius: 50%;
-		background: var(--primary-color);
-		z-index: 10;
-	}
-
-	.category-widget {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		box-sizing: border-box;
-		padding: 1px;
-		width: 100%;
-	}
-
-	/* Column layout: Card fills the row height and the article grid takes the rest */
-	.category-widget.fill {
-		height: 100%;
-	}
-
-	.category-widget.fill .img-flex {
-		flex: 1 1 auto;
-		min-height: 0;
-	}
-
-	.category-widget.fill .strip-wrap {
-		align-self: stretch;
-	}
-
 	.title-row {
 		display: flex;
 		justify-content: space-between;
@@ -241,10 +154,10 @@
 		font-size: 0.5rem;
 	}
 
-	.actions {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
+	.category-title {
+		margin: 0;
+		font-size: inherit;
+		font-weight: inherit;
 	}
 
 	.refresh-btn {
@@ -263,52 +176,6 @@
 		cursor: not-allowed;
 	}
 
-	.img-flex {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		gap: 1rem;
-		min-width: 0;
-		transition: all 0.25s ease;
-		width: 100%;
-	}
-
-	.strip-wrap {
-		flex: 1 1 auto;
-		min-width: 0;
-	}
-
-	/* Grid mode: thumbnails flow in two columns filling the card */
-	.strip-wrap.article-grid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		grid-auto-rows: 4rem;
-		align-content: start;
-		gap: 0.75rem;
-		min-height: 0;
-		overflow: hidden;
-	}
-
-	.strip-wrap.article-grid .mini-img,
-	.strip-wrap.article-grid .mini-img-fallback {
-		width: 100%;
-	}
-
-	.strip-wrap.article-grid .img-button {
-		min-width: 0;
-	}
-
-	.strip-wrap.article-grid .thumbnail-container {
-		width: 100%;
-	}
-
-	.avatar-container {
-		display: flex;
-		position: relative;
-		align-items: center;
-		min-width: 50px;
-	}
-
 	.img-button {
 		display: flex;
 		flex-shrink: 0;
@@ -321,75 +188,61 @@
 		padding: 0;
 	}
 
-	.img-button:hover {
-		transform: scale(1.02);
-		z-index: 20;
-	}
-
-	.mini-img {
-		display: block;
-		border-radius: var(--radius-md);
-		width: 5rem;
-		height: 4rem;
-		object-fit: cover;
-	}
-
-	.mini-img-fallback {
-		display: -webkit-box;
-		justify-content: center;
+	.identity-row {
+		display: flex;
 		align-items: center;
-		border-radius: var(--radius-lg);
-		width: 5rem;
-		height: 4rem;
-		padding: 0.25rem;
-		background: rgba(255, 255, 255, 0.05);
-		color: rgba(255, 255, 255, 0.75);
-		font-size: 0.65rem;
-		line-height: 1.1;
-		text-align: left;
-		overflow: hidden;
-		-webkit-line-clamp: 4;
-		-webkit-box-orient: vertical;
-		line-clamp: 4;
+		justify-content: center;
+		gap: 0.6rem;
+		max-width: 100%;
+		min-width: 0;
+		padding: 0.5rem 0;
 	}
 
-	.profile-avatar {
-		flex-shrink: 0;
-		transition: transform 0.1s;
-		margin-right: 0.5rem;
-		border-radius: 100%;
-		width: 3rem;
-		height: 3rem;
-		object-fit: cover;
-	}
-
-	.profile-avatar:hover {
-		transform: scale(1.1);
-		z-index: 20;
-	}
-
-	.collapse-toggle:hover {
-		transform: scale(1.1);
-		background: rgba(255, 255, 255, 0.2);
-	}
-
-	.collapse-toggle {
+	.profile-name {
 		all: unset;
-		display: inline-flex;
-		position: absolute;
-		right: -13px;
-		justify-content: center;
-		align-items: center;
-		transition:
-			background-color 0.15s ease,
-			transform 0.15s ease;
+		overflow: hidden;
 		cursor: pointer;
-		border-radius: 999px;
-		padding: 0.1rem;
+		color: rgba(255, 255, 255, 0.825);
+		font-size: 0.85rem;
+		line-height: 1.1;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		font-weight: bold;
+	}
+
+	.profile-name:hover {
+		color: var(--primary-color);
+	}
+
+	/* Star at the card's top-right corner, hidden until the card is hovered
+	   unless it is already favorited (mirrors ArticleItem's .article-star).
+	   The positioned ancestor is Card's `.widget`, so it hugs the corner. */
+	.profile-star {
+		position: absolute;
+		top: 0.25rem;
+		right: 0.25rem;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0;
+		background: none;
+		border: none;
+		cursor: pointer;
+		line-height: 0;
+		z-index: 9;
+		opacity: 0;
+		transition:
+			opacity 0.15s,
+			transform 0.15s;
 	}
 
 	.spin {
+		display: inline-flex;
 		animation: spin 1s linear infinite;
+	}
+
+	.spin :global(svg) {
+		display: block;
 	}
 
 	@keyframes spin {

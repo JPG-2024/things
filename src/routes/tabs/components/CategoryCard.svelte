@@ -1,17 +1,14 @@
 <script lang="ts">
-	import Card from '@/components/Card.svelte';
+	import EntityCard from '@/components/EntityCard.svelte';
 	import CategoryItem from '@/components/CategoryItem.svelte';
-	import ArticleItem from '@/components/ArticleItem/ArticleItem.svelte';
-	// Wheel cards show the latest ARTICLE_COUNT_PER_CATEGORY articles only;
-	// catalog paging happens on the wheel (card) level, not inside the card.
-	import { CATEGORY_ARTICLE_THUMBNAIL_HEIGHT, CATEGORY_ARTICLE_THUMBNAIL_WIDTH } from '@/constants';
-	import type { ArticleWithTasks, CategoryWithArticles } from '@/stores/webStore';
+	import { viewState } from '@/stores/viewStore.svelte';
+	import type { ArticleRecord, CategoryWithArticles } from '@/stores/webStore';
 
 	interface Props {
 		category: CategoryWithArticles;
 		onCategoryClick: (category: CategoryWithArticles) => void;
-		onArticleClick: (article: ArticleWithTasks) => void;
-		onArticleHoverEnter: (article: ArticleWithTasks) => void;
+		onArticleClick: (article: ArticleRecord) => void;
+		onArticleHoverEnter: (article: ArticleRecord) => void;
 		onArticleHoverLeave: () => void;
 	}
 
@@ -23,56 +20,48 @@
 		onArticleHoverLeave
 	}: Props = $props();
 
-	const articles = $derived(category.articles);
+	const layout = $derived(viewState.cardLayout.categories);
 </script>
 
-<div class="category-card">
-	<Card>
-		<button type="button" class="category-header" onclick={() => onCategoryClick(category)}>
-			<CategoryItem value={category.categoryName} />
-		</button>
-		{#if articles.length > 0}
-			<div class="article-grid">
-				{#each articles as article (article.url)}
-					<ArticleItem
-						{article}
-						thumbnailOnly
-						thumbnailWidth={CATEGORY_ARTICLE_THUMBNAIL_WIDTH}
-						thumbnailHeight={CATEGORY_ARTICLE_THUMBNAIL_HEIGHT}
-						onClick={onArticleClick}
-						onHoverEnter={onArticleHoverEnter}
-						onHoverLeave={onArticleHoverLeave}
-					/>
-				{/each}
-			</div>
-		{:else}
-			<div class="category-empty">No articles</div>
-		{/if}
-	</Card>
-</div>
+{#snippet categoryHeader()}
+	<button type="button" class="category-header" onclick={() => onCategoryClick(category)}>
+		<CategoryItem value={category.categoryName} />
+	</button>
+{/snippet}
+
+{#snippet emptyState()}
+	<div class="category-empty">No articles</div>
+{/snippet}
+
+<EntityCard
+	articles={category.articles}
+	columns={layout.columns}
+	rows={layout.rows}
+	header={categoryHeader}
+	empty={emptyState}
+	{onArticleClick}
+	{onArticleHoverEnter}
+	{onArticleHoverLeave}
+/>
 
 <style>
-	.category-card {
-		width: 100%;
-		min-width: 0;
-	}
-
 	.category-header {
 		all: unset;
 		cursor: pointer;
-		display: block;
+		display: flex;
+		justify-content: center;
+		align-items: center;
 		width: 100%;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
 		box-sizing: border-box;
-		padding-bottom: 10px;
+		padding: 0.5rem 0;
 	}
 
-	.article-grid {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 0.5rem;
-		align-content: start;
-		width: 100%;
-		min-height: 0;
+	.category-header:hover {
+		opacity: 0.8;
 	}
 
 	.category-empty {

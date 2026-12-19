@@ -5,18 +5,71 @@ import {
 	buildSpeechParams,
 	sanitizeForTTS,
 	parseSSE,
+	fetchVoiceProfiles,
+	fetchVoiceChunks,
 	type Voice,
 	type VoiceProfile
 } from '@/lib/utils/ttsService';
+import {
+	phononAvailable as probePhononAvailable,
+	listPhononVoices,
+	unloadPhonon
+} from '@/lib/utils/phononService';
+import { fetchLibraCatalog, LIBRA_STYLES, type LibraPace } from '@/lib/utils/libraService';
 import { splitTextIntoChunksMeta } from '@/lib/utils/splitText';
 import { translateText } from '@/lib/utils/inference/translation';
+import { errorStore } from '@/stores/errorStore.svelte';
+import { loadingStore } from '@/stores/loadingStore.svelte';
+import type { WheelSelection } from '@/types/tts.types';
 
 export interface TTSRefConfig {
 	refAudioFilename: string;
 	refText: string;
 }
 
+/**
+ * A content block currently on screen that can be spoken (e.g. a mounted
+ * `MarkdownRenderer`). The text is read through a getter at press time, not
+ * captured at registration, so streamed content stays current.
+ */
+export interface TTSTextTarget {
+	id: string;
+	getText: () => string;
+}
+
 export interface TTSConfig extends TTSRefConfig {
+	/**
+	 * Synthesis engine: the external omnivoice HTTP service (default), the
+	 * on-device Phonon checkpoint behind Tauri (`phonon_tts.rs`) or the Libra
+	 * HTTP service (fixed voices, same port/key as omnivoice). Part of
+	 * `configSig`, so flipping it rebuilds the whole playlist — generated
+	 * blobs are from the other engine and must not mix.
+	 */
+	engine: 'omnivoice' | 'phonon' | 'libra';
+	/** Registered Phonon voice name; '' = the checkpoint's default voice. */
+	phononVoice: string;
+	/** Phonon flow temperature (0–1). */
+	phononTemperature: number;
+	/** Libra fixed voice name (`nina`, `sofia`, …); validated against /voices. */
+	libraVoice: string;
+	/** Libra style ('' = engine default); one of `LIBRA_STYLES`. */
+	libraStyle: string;
+	/** Libra pace ('' = engine default); Libra only knows slow/fast. */
+	libraPace: LibraPace;
+	/** Libra language code or `auto`; defaults to the app language. */
+	libraLang: string;
+	/** Libra seed; 0 = no fixed seed (variation between runs). */
+	libraSeed: number;
+	/** Libra generation temperature (0, 2]. */
+	libraTemperature: number;
+	/** Libra pause between sentences inserted by the engine (0–5 s). */
+	libraGap: number;
+	/**
+	 * Voice-design instruct (restricted backend vocabulary). '' = voice
+	 * cloning through reference audio. Changing it is part of `configSig`,
+	 * so it rebuilds the whole playlist.
+	 */
+	instruct?: string;
 	numStep: number;
 	denoise: boolean;
 	guidanceScale: number;
@@ -41,6 +94,23 @@ class TTSState {
 	errorMessage = $state('');
 	durationSeconds = $state<number | null>(null);
 
+	/* ------------------------------------------------------------------ */
+	/* On-screen text targets (blocks under the pointer, e.g. MarkdownRenderer) */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Every registered text block. Components register themselves in `onMount`
+	 * and unregister on teardown, so this list tracks what is actually mounted.
+	 */
+	targets = $state<TTSTextTarget[]>([]);
+	/** Id of the block currently under the pointer (see `ttsTargetTracker`). */
+	hoveredTargetId = $state<string | null>(null);
+	private _nextTargetId = 0;
+
+	hoveredTarget = $derived(
+		this.targets.find((target) => target.id === this.hoveredTargetId) ?? null
+	);
+
 	textContents = $state<string[]>([]);
 	isGenerating = $state(false);
 	blobs = $state<Blob[]>([]);
@@ -54,14 +124,31 @@ class TTSState {
 	private _nextChunkIndex = 0;
 	private _generationSession = 0;
 	private _generationTimes: number[] = [];
-	private _chunkVoiceIndices: number[] = [];
+	private _chunkVoiceIndices = $state<number[]>([]);
 	private readonly _MAX_TRACKED_TIMES = 5;
+	/**
+	 * Conservative fallback used before any chunk has been measured, so the
+	 * first prefetch already gets a real margin on slow backends instead of
+	 * only `MIN_PREBUFFER`.
+	 */
+	private readonly _DEFAULT_GENERATION_TIME = 8;
 
 	language = $derived(viewState.language);
 	config = $state<TTSConfig>({
 		refAudioFilename: '042dee8a-d68d-4419-941b-eff42003d10e_0.mp3',
 		refText:
 			' Tenemos una novedad de un laboratorio de inteligencia artificial japonés llamado Sakana,  que acaba de lanzar algo conocido como Sakan…',
+		engine: 'omnivoice',
+		phononVoice: '',
+		phononTemperature: 0.3,
+		libraVoice: 'nina',
+		libraStyle: '',
+		libraPace: '',
+		libraLang: 'es',
+		libraSeed: 0,
+		libraTemperature: 1.0,
+		libraGap: 0.3,
+		instruct: '',
 		numStep: 16,
 		denoise: true,
 		guidanceScale: 2.0,
@@ -80,6 +167,17 @@ class TTSState {
 	 */
 	configSig = $derived(
 		JSON.stringify({
+			engine: this.config.engine,
+			phononVoice: this.config.phononVoice,
+			phononTemperature: this.config.phononTemperature,
+			libraVoice: this.config.libraVoice,
+			libraStyle: this.config.libraStyle,
+			libraPace: this.config.libraPace,
+			libraLang: this.config.libraLang,
+			libraSeed: this.config.libraSeed,
+			libraTemperature: this.config.libraTemperature,
+			libraGap: this.config.libraGap,
+			instruct: this.config.instruct,
 			numStep: this.config.numStep,
 			denoise: this.config.denoise,
 			guidanceScale: this.config.guidanceScale,
@@ -100,11 +198,48 @@ class TTSState {
 	private generatedConfigSig = $state('');
 
 	pauseSettings = $state({ minGapMs: 0.4, maxGapMs: 1, betweenParagraphs: 1.5 });
+	/** Ducking volume for the floating YouTube player while TTS is playing (0–30). */
+	volumeWhileTTS = $state(2);
+	/** Auto-minimize the floating YouTube player while TTS is playing. */
+	autoMinimizeWhileTTS = $state(true);
+	/**
+	 * Seconds into the current chunk's playback before the next chunk's
+	 * generation is requested. Spreads requests out so the backend isn't hit
+	 * back-to-back (rate limits). The underrun path still requests
+	 * immediately, so a chunk shorter than this never stalls.
+	 */
+	prefetchDelaySeconds = $state(4);
+	/** Duration (ms) of the YouTube-player volume fade when ducking/restoring. 0 = instant. */
+	volumeFadeMs = $state(400);
 	private _chunkEndsParagraph: boolean[] = [];
 
 	get averageGenerationTime(): number {
-		if (this._generationTimes.length === 0) return 0;
+		if (this._generationTimes.length === 0) return this._DEFAULT_GENERATION_TIME;
 		return this._generationTimes.reduce((a, b) => a + b, 0) / this._generationTimes.length;
+	}
+
+	/**
+	 * Tracks how long a chunk took to synthesize and logs it next to the audio
+	 * duration it produced. When generation is consistently slower than the
+	 * audio it yields, the pipeline has a structural deficit: no prefetch lead
+	 * can hide the gap, and the fix belongs in chunking/`numStep` instead.
+	 */
+	private _recordGenerationTime(genSeconds: number, audioSeconds: number | null): void {
+		this._generationTimes.push(genSeconds);
+		if (this._generationTimes.length > this._MAX_TRACKED_TIMES) {
+			this._generationTimes.shift();
+		}
+
+		const audio =
+			audioSeconds === null || Number.isNaN(audioSeconds) || audioSeconds <= 0
+				? null
+				: audioSeconds;
+		const ratio = audio === null ? null : genSeconds / audio;
+		console.debug(
+			`[TTS] chunk generated in ${genSeconds.toFixed(2)}s` +
+				(audio === null ? '' : ` for ${audio.toFixed(2)}s of audio`) +
+				(ratio === null ? '' : ` (ratio ${ratio.toFixed(2)})`)
+		);
 	}
 
 	get chunkEndsParagraph(): readonly boolean[] {
@@ -118,6 +253,15 @@ class TTSState {
 		const min = Math.min(minGapMs, maxGapMs);
 		const max = Math.max(minGapMs, maxGapMs);
 		return min + Math.random() * (max - min);
+	}
+
+	/**
+	 * Voice-chunk index used to synthesize a playlist chunk: 0-based into
+	 * `voiceChunks`, `-1` when the default/config reference was used, `null`
+	 * when the playlist doesn't cover that index.
+	 */
+	voiceChunkIndexAt(playlistIndex: number): number | null {
+		return this._chunkVoiceIndices[playlistIndex] ?? null;
 	}
 
 	sentenceGapMs(): number {
@@ -146,6 +290,26 @@ class TTSState {
 	addVoiceLoading = $state(false);
 	private abortController: AbortController | null = null;
 
+	/**
+	 * Registers an on-screen text block as a TTS candidate and returns the id
+	 * the pointer tracker matches against (`data-tts-target`).
+	 */
+	registerTarget(getText: () => string): string {
+		const id = `t${++this._nextTargetId}`;
+		this.targets = [...this.targets, { id, getText }];
+		return id;
+	}
+
+	unregisterTarget(id: string): void {
+		this.targets = this.targets.filter((target) => target.id !== id);
+		if (this.hoveredTargetId === id) this.hoveredTargetId = null;
+	}
+
+	setHoveredTarget(id: string | null): void {
+		if (this.hoveredTargetId === id) return;
+		this.hoveredTargetId = id;
+	}
+
 	setTextContents(contents: string[]): void {
 		this.textContents = contents;
 	}
@@ -166,6 +330,241 @@ class TTSState {
 			this.config.refAudioFilename = chunks[0].audio_file;
 			this.config.refText = chunks[0].text_reference;
 		}
+	}
+
+	/** Authoritative voice-profile list (BOOT-2b: consolidated voice state). */
+	voiceProfiles = $state<VoiceProfile[]>([]);
+
+	/* ------------------------------------------------------------------ */
+	/* Phonon (on-device engine)                                           */
+	/* ------------------------------------------------------------------ */
+
+	/**
+	 * Whether this build compiled the `phonon` cargo feature. Probed once at
+	 * boot; while `null` the engine switch renders optimistically enabled and
+	 * corrects itself when the probe lands. A build without the feature never
+	 * offers Phonon (the commands would error).
+	 */
+	phononAvailable = $state<boolean | null>(null);
+	/** Registered voices of the local checkpoint; loaded lazily on first use. */
+	phononVoices = $state<string[]>([]);
+	phononVoicesLoading = $state(false);
+	/** Model directory the voice list was loaded from (reload on change). */
+	private _phononVoicesDir = '';
+
+	/**
+	 * Boot probe for the engine switch (Q24). Must never throw: outside Tauri
+	 * (plain browser dev) there is no IPC and Phonon reports unavailable.
+	 */
+	async initPhonon(): Promise<void> {
+		this.phononAvailable = await probePhononAvailable();
+		if (!this.phononAvailable && this.config.engine === 'phonon') {
+			// Persisted engine from a build without the feature: fall back so
+			// playback isn't stuck on commands that always error.
+			this.config.engine = 'omnivoice';
+		}
+		if (this.config.engine === 'libra') {
+			// Boot with Libra persisted: the modal's dropdowns need the catalog
+			// even if setEngine never ran this session.
+			void this.loadLibraCatalog();
+		}
+	}
+
+	/**
+	 * Loads the checkpoint's voice names, paying the one-time model load.
+	 * Cached per directory: switching the model dir in TTS settings invalidates it.
+	 */
+	async loadPhononVoices(force = false): Promise<void> {
+		const dir = viewState.phononModelsDir.trim();
+		// No checkpoint picked yet: nothing to list, and invoking with an empty
+		// path would surface a spurious "not a directory" error.
+		if (!dir) {
+			this.clearPhononVoices();
+			return;
+		}
+		if (!force && this._phononVoicesDir === dir && this.phononVoices.length > 0) return;
+		this.phononVoicesLoading = true;
+		try {
+			const voices = await listPhononVoices();
+			this.phononVoices = voices;
+			this._phononVoicesDir = dir;
+			// Silently drop a persisted voice the new checkpoint doesn't carry,
+			// mirroring setVoiceChunks with a vanished reference chunk.
+			if (this.config.phononVoice && !voices.includes(this.config.phononVoice)) {
+				this.config.phononVoice = '';
+			}
+			this.errorMessage = '';
+		} catch (err) {
+			this.phononVoices = [];
+			this._phononVoicesDir = '';
+			this.errorMessage = err instanceof Error ? err.message : 'Failed to load Phonon voices';
+		} finally {
+			this.phononVoicesLoading = false;
+		}
+	}
+
+	/** Drops the cached voice list when the checkpoint path is cleared. */
+	clearPhononVoices(): void {
+		this.phononVoices = [];
+		this._phononVoicesDir = '';
+		this.config.phononVoice = '';
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Libra (HTTP engine, fixed voices)                                   */
+	/* ------------------------------------------------------------------ */
+
+	/** Fixed voices reported by `/voices`; loaded lazily on first use. */
+	libraVoices = $state<string[]>([]);
+	/** Styles reported by `/styles`, with the documented list as fallback. */
+	libraStyles = $state<string[]>([...LIBRA_STYLES]);
+	/** ISO codes reported by `/languages` (choices exclude `auto`). */
+	libraLanguages = $state<string[]>([]);
+	libraCatalogLoading = $state(false);
+	/** Last catalog fetch error; the modal shows it as a hint. */
+	libraCatalogError = $state('');
+
+	/**
+	 * Loads the engine's voice/style/language lists. Fetched on first use
+	 * (switch to Libra or boot with Libra persisted) instead of at boot, since
+	 * the service is not running while omnivoice is up.
+	 */
+	async loadLibraCatalog(force = false): Promise<void> {
+		if (this.libraCatalogLoading) return;
+		if (!force && this.libraVoices.length > 0 && this.libraLanguages.length > 0) return;
+		this.libraCatalogLoading = true;
+		this.libraCatalogError = '';
+		try {
+			const catalog = await fetchLibraCatalog();
+			this.libraVoices = catalog.voices;
+			this.libraStyles = catalog.styles;
+			this.libraLanguages = catalog.languages;
+			// Silently drop a persisted choice the engine no longer offers,
+			// mirroring setVoiceChunks with a vanished reference chunk.
+			if (catalog.voices.length > 0 && !catalog.voices.includes(this.config.libraVoice)) {
+				this.config.libraVoice = catalog.voices[0];
+			}
+			if (this.config.libraStyle && !catalog.styles.includes(this.config.libraStyle)) {
+				this.config.libraStyle = '';
+			}
+			if (
+				this.config.libraLang !== 'auto' &&
+				catalog.languages.length > 0 &&
+				!catalog.languages.includes(this.config.libraLang)
+			) {
+				this.config.libraLang = 'auto';
+			}
+		} catch (err) {
+			this.libraCatalogError = err instanceof Error ? err.message : 'Failed to load Libra voices';
+		} finally {
+			this.libraCatalogLoading = false;
+		}
+	}
+
+	/**
+	 * Flips the synthesis engine. On switch-off it drops the resident model
+	 * (fire-and-forget: the next Phonon request lazy-loads again). The caller
+	 * owns the playlist rebuild — `engine` is in `configSig`, so the existing
+	 * regeneration effect handles it like any synth-param change.
+	 */
+	setEngine(engine: 'omnivoice' | 'phonon' | 'libra'): void {
+		if (this.config.engine === engine) return;
+		this.config.engine = engine;
+		if (engine === 'phonon') {
+			void this.loadPhononVoices();
+		} else {
+			void unloadPhonon();
+		}
+		if (engine === 'libra') {
+			void this.loadLibraCatalog();
+		}
+	}
+
+	/** Fetches the chunk list of a profile into `voiceChunks`/`config` refs. */
+	async loadVoiceChunksForProfile(profileId: string, silent = false): Promise<void> {
+		try {
+			this.setVoiceChunks(await fetchVoiceChunks(profileId, silent));
+		} catch (err) {
+			if (silent) {
+				console.warn('[TTS] Failed to load voice chunks', err);
+				return;
+			}
+			this.errorMessage = err instanceof Error ? err.message : 'Failed to load voice chunks';
+		}
+	}
+
+	/** Boot loader: silent fetch + activate the persisted/first profile. */
+	async initVoiceProfiles(force = false): Promise<void> {
+		try {
+			this.voiceProfiles = await fetchVoiceProfiles({ silent: true, force });
+			const resolvedId = this.resolveProfileId(this.voiceProfiles);
+			const match = this.voiceProfiles.find((p) => p.id === resolvedId);
+			if (match) {
+				this.selectedProfileId = match.id;
+				this.namePrefix = match.name_prefix;
+				await this.loadVoiceChunksForProfile(match.id, true);
+			}
+		} catch (err) {
+			console.warn('[TTS] Failed to load voices', err);
+		}
+	}
+
+	/** Applies a wheel selection to the synthesis config and pending chunks. */
+	async handleVoiceWheelChange(sel: WheelSelection): Promise<void> {
+		const profile = this.voiceProfiles.find((p) => p.id === sel.profileId);
+		if (profile) {
+			this.selectedProfileId = profile.id;
+			this.namePrefix = profile.name_prefix;
+			await this.loadVoiceChunksForProfile(profile.id);
+			const firstChunk = this.voiceChunks[0];
+			if (firstChunk) {
+				this.config.refAudioFilename = firstChunk.audio_file;
+				this.config.refText = firstChunk.text_reference;
+			}
+		}
+
+		this.config.randomChunk = sel.randomChunk;
+		this.config.numStep = sel.synthParams.numStep;
+		this.config.guidanceScale = sel.synthParams.guidanceScale;
+		this.config.speed = sel.synthParams.speed;
+		this.config.splitLevel = sel.synthParams.splitLevel;
+
+		this.pauseSettings.minGapMs = sel.pauseSettings.minGapMs;
+		this.pauseSettings.maxGapMs = sel.pauseSettings.maxGapMs;
+		this.pauseSettings.betweenParagraphs = sel.pauseSettings.betweenParagraphs;
+
+		if (sel.audioFile && sel.audioFile !== this.voiceChunks[0]?.audio_file) {
+			const picked = this.voiceChunks.find((c) => c.audio_file === sel.audioFile);
+			if (picked) {
+				this.config.refAudioFilename = picked.audio_file;
+				this.config.refText = picked.text_reference;
+			}
+		}
+
+		// Apply the new voice only to chunks that haven't been generated yet,
+		// so a profile switch while paused doesn't force a full rebuild.
+		this.applyVoiceSelectionToPending(sel.randomChunk, sel.audioFile);
+	}
+
+	/** Wheel selection while generating/playing: swap refs on pending chunks only. */
+	handleLiveVoiceWheelChange(sel: WheelSelection): void {
+		const isActive = this.isGenerating || this.isPlaying;
+		if (!isActive) {
+			void this.handleVoiceWheelChange(sel);
+			return;
+		}
+
+		const profile = this.voiceProfiles.find((p) => p.id === sel.profileId);
+		if (profile && profile.id !== this.selectedProfileId) {
+			this.selectedProfileId = profile.id;
+			this.namePrefix = profile.name_prefix;
+			void this.loadVoiceChunksForProfile(profile.id).then(() => {
+				this.applyVoiceSelectionToPending(sel.randomChunk, sel.audioFile);
+			});
+			return;
+		}
+
+		this.applyVoiceSelectionToPending(sel.randomChunk, sel.audioFile);
 	}
 
 	/**
@@ -193,7 +592,6 @@ class TTSState {
 		this.generatedId = '';
 		this.generatedConfigSig = '';
 		this._chunkRefs = [];
-		this._generationTimes = [];
 	}
 
 	releaseBlobs(): void {
@@ -234,7 +632,6 @@ class TTSState {
 		this.generatedId = '';
 		this.generatedConfigSig = '';
 		this._chunkRefs = [];
-		this._generationTimes = [];
 		if (clearTextContents) {
 			this.textContents = [];
 		}
@@ -360,7 +757,16 @@ class TTSState {
 		const abort = new AbortController();
 		this._generationAbort = abort;
 
+		const loadingId = `tts:${id}`;
+		loadingStore.start(loadingId, {
+			source: 'frontend',
+			module: 'tts',
+			label: 'Generating speech',
+			progress: { done: 0, total: allChunks.length }
+		});
+
 		try {
+			const genStart = performance.now();
 			const res = await generateSpeech(
 				buildSpeechParams(
 					this.config,
@@ -370,8 +776,10 @@ class TTSState {
 				),
 				abort.signal
 			);
+			const genElapsed = (performance.now() - genStart) / 1000;
 
 			if (this._generationSession !== session) {
+				loadingStore.remove(loadingId);
 				return;
 			}
 
@@ -379,21 +787,28 @@ class TTSState {
 				throw new Error('Generated audio is empty (0 bytes)');
 			}
 
+			this._recordGenerationTime(genElapsed, res.durationSeconds);
 			this.blobs.push(res.blob);
 			this.chunksGenerated = 1;
 			this.lastVoiceChunkIndex = this._chunkVoiceIndices[0];
 			this.generatedId = id;
 			this.generatedConfigSig = this.configSig;
 			this.isPlaying = true;
+			// The first blob is the gate: playback starts here and the rest of
+			// the chunks generate ambiently while it plays.
+			loadingStore.finish(loadingId);
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') {
+				loadingStore.remove(loadingId);
 				return;
 			}
 			if (this._generationSession !== session) {
+				loadingStore.remove(loadingId);
 				return;
 			}
 			this.errorMessage = err instanceof Error ? err.message : 'Failed to generate TTS audio';
 			this.isGenerating = false;
+			loadingStore.fail(loadingId, this.errorMessage);
 			console.error('[TTS] Generation error:', err);
 		} finally {
 			if (this._generationAbort === abort) {
@@ -458,10 +873,6 @@ class TTSState {
 				abort.signal
 			);
 			const genElapsed = (performance.now() - genStart) / 1000;
-			this._generationTimes.push(genElapsed);
-			if (this._generationTimes.length > this._MAX_TRACKED_TIMES) {
-				this._generationTimes.shift();
-			}
 
 			if (this._generationSession !== session) {
 				return false;
@@ -471,6 +882,7 @@ class TTSState {
 				throw new Error('Generated audio is empty (0 bytes)');
 			}
 
+			this._recordGenerationTime(genElapsed, res.durationSeconds);
 			this.blobs.push(res.blob);
 			this.chunksGenerated = i + 1;
 			this.lastVoiceChunkIndex = this._chunkVoiceIndices[i];
@@ -499,6 +911,7 @@ class TTSState {
 
 	cleanup(): void {
 		this.fullReset();
+		this._generationTimes = [];
 		if (this.abortController) {
 			this.abortController.abort();
 			this.abortController = null;
@@ -533,6 +946,13 @@ class TTSState {
 		const controller = new AbortController();
 		this.abortController = controller;
 
+		loadingStore.start('voice:add', {
+			source: 'backend',
+			module: 'tts',
+			label: this.videoUrl || 'new voice',
+			message: 'starting…'
+		});
+
 		try {
 			const response = await addVoice(
 				{
@@ -556,20 +976,31 @@ class TTSState {
 				if (event === 'done') {
 					this.addVoiceStatus = 'done';
 					this.addVoiceMessage = 'Voice added';
+					loadingStore.finish('voice:add');
 				} else if (event === 'downloading' || event === 'transcribing' || event === 'chunking') {
 					this.addVoiceStatus = event;
 					this.addVoiceMessage = this.addVoiceStageMessage(event, data);
+					let progress: { done: number; total: number } | null = null;
+					if (event === 'chunking' && typeof data === 'object' && data !== null) {
+						const { current, total } = data as { current?: unknown; total?: unknown };
+						if (typeof current === 'number' && typeof total === 'number') {
+							progress = { done: current, total };
+						}
+					}
+					loadingStore.update('voice:add', { message: this.addVoiceMessage, progress });
 				}
 				viewState.subStatus = event;
 			}
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') {
+				loadingStore.remove('voice:add');
 				return;
 			}
 			const message = err instanceof Error ? err.message : 'Failed to add voice';
 			this.errorMessage = message;
 			this.addVoiceStatus = 'error';
 			this.addVoiceMessage = message;
+			loadingStore.fail('voice:add', message);
 			console.error('[SSE] Error:', err);
 		} finally {
 			this.addVoiceLoading = false;
@@ -580,3 +1011,16 @@ class TTSState {
 }
 
 export const ttsState = new TTSState();
+
+// Central TTS error reporting: every site that writes `errorMessage` (the
+// former mini-strip toast's only source) reaches the error center through
+// this watcher, so the ~20 write sites needed no edits. `log: false`: the
+// write sites already log the error on their own, and reporting must not
+// duplicate it.
+$effect.root(() => {
+	$effect(() => {
+		const message = ttsState.errorMessage;
+		if (!message) return;
+		errorStore.report(message, { feature: 'tts', userMessage: message, log: false });
+	});
+});

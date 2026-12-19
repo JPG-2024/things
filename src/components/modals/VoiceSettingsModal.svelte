@@ -1,31 +1,52 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
-	import { fade, scale } from 'svelte/transition';
+	import { open } from '@tauri-apps/plugin-dialog';
 	import {
 		deleteVoiceChunk,
+		generateSpeech,
 		getImage,
 		type Voice,
 		type VoiceProfile
 	} from '@/lib/utils/ttsService';
+	import { validatePhononCheckpoint } from '@/lib/utils/phononService';
 	import { startSystemRecording, stopSystemRecording } from '@/lib/utils/systemAudioRecorder';
+	import { playerStore } from '@/stores/playerStore.svelte';
 	import { viewState } from '@/stores/viewStore.svelte';
 	import { ttsState } from '@/stores/ttsStore.svelte';
 	import Icon from '@/components/Icon.svelte';
+	import Modal from '@/components/Modal.svelte';
 	import Button from '@/components/inputs/Button.component.svelte';
-	import Dropdown from '@/components/inputs/Dropdown.component.svelte';
+	import SearchDropdown from '@/components/inputs/SearchDropdown.component.svelte';
+	import PhononVoiceDropdown from '@/components/inputs/PhononVoiceDropdown.svelte';
 	import Input from '@/components/inputs/Input.component.svelte';
+	import TextField from '@/components/inputs/fields/TextField.component.svelte';
 	import LoadingLine from '@/components/LoadingLine.svelte';
 	import RangeSelector from '@/components/inputs/RangeSelector.svelte';
 	import ToggleIcon from '@/components/ToggleIcon.svelte';
 	import Spacer from '@/components/Spacer.component.svelte';
+	import MiniProfilePicker from '@/components/TTSPlayer/MiniProfilePicker.svelte';
 	import type { PauseSettings, SynthParams } from '@/types/tts.types';
+
+	const ENGINE_OPTIONS = [
+		{ label: 'Omnivoice (service)', value: 'omnivoice' },
+		{ label: 'Libra (fixed voices)', value: 'libra' },
+		{ label: 'Phonon (on-device)', value: 'phonon' }
+	];
+
+	const engineOptions = $derived(
+		ttsState.phononAvailable === false
+			? ENGINE_OPTIONS.filter((option) => option.value !== 'phonon')
+			: ENGINE_OPTIONS
+	);
 
 	interface SettingsValue {
 		audioFile: string;
 		randomChunk: boolean;
 		synthParams: SynthParams;
 		pauseSettings: PauseSettings;
+		/** Committed instruct string; undefined when the section is hidden. */
+		instruct?: string;
 	}
 
 	interface Props {
@@ -37,6 +58,13 @@
 		synthParams: SynthParams;
 		pauseSettings: PauseSettings;
 		showPauses?: boolean;
+		/**
+		 * Committed voice-design instruct string ('' = cloned voice). Only
+		 * read when `showVoiceDesign` is true.
+		 */
+		instruct?: string;
+		/** Enables the Voice design section (cloned voice vs instruct synthesis). */
+		showVoiceDesign?: boolean;
 		onChange: (value: SettingsValue) => void;
 		onClose: () => void;
 		onChunksChanged?: () => void;
@@ -44,6 +72,8 @@
 		management?: boolean;
 		profiles?: VoiceProfile[];
 		selectedProfileId?: string;
+		/** Applies a voice-profile selection immediately; the modal stays open. */
+		onSelectProfile?: (profileId: string) => void | Promise<void>;
 		onAddVoice?: () => void | Promise<void>;
 		onSaveProfile?: (profileId: string, name: string, image: string) => Promise<boolean>;
 		onDeleteProfile?: (profileId: string) => Promise<boolean>;
@@ -63,12 +93,15 @@
 		synthParams,
 		pauseSettings,
 		showPauses = true,
+		instruct = '',
+		showVoiceDesign = false,
 		onChange,
 		onClose,
 		onChunksChanged,
 		management = false,
 		profiles = [],
 		selectedProfileId = '',
+		onSelectProfile,
 		onAddVoice,
 		onSaveProfile,
 		onDeleteProfile,
@@ -85,34 +118,25 @@
 
 	const NEW_PROFILE_VALUE = '__new__';
 
-	// Decorative bat art, kept out of the template so whitespace/indentation
-	// are preserved exactly. Trailing spaces are trimmed per line to avoid
-	// phantom horizontal scroll.
-	const ASCII_ART = [
-		'                                  #%**#+',
-		'                                 =%    %.',
-		'                                 %=    *+',
-		'                                =%     .%',
-		'                   .+**=        #=      *+        .+**=',
-		'                  .##**#=      -%       .%       .##**#+',
-		'                  #+   +#      *+   ==   #+      **   -%',
-		'                 ##     %.    .%   =##=  -%      %-    *#',
-		'                +#      *+    +*   #==#   #=    +#      ##',
-		'                %.      -%    %.  -%  %-  =%    #=       %=',
-		'               #+   .    #=  +#   *+  +*   %=  -%    .   -%',
-		'              ##   ###   +#  %=   %.  .%   =%  *+   ###   ##',
-		'        +****%#   +# #+   %.=%   +*    *+   %= %.  +# #+   #%****+',
-		'       ##****=    %. =%   #-%=   %-    -%   =%-#   %= .%    =****##',
-		'      .*        -#*   %=  ==#   =#      #=   #==  =%   +#-        *.',
-		'       *%******#%=    +#        %=      =%        #+    =%#*****#%*',
-		'        .+*****=       %.      =%        %=      .%       =*****+.',
-		'                       *+      #=        =%      +*',
-		'                       -%     =%          %=     %-',
-		'                        #=    #=          =#    =#',
-		'                        =#   -%            %-   #=',
-		'                         ##**#=            =#**##',
-		'                          =**=              =**='
-	].join('\n');
+	// Restricted instruct vocabulary accepted by the TTS container; anything
+	// else is rejected, so the string is composed from these tokens only.
+	const DESIGN_GENDERS = ['male', 'female'] as const;
+	const DESIGN_AGES = ['child', 'teenager', 'young adult', 'middle-aged', 'elderly'] as const;
+	const DESIGN_PITCHES = [
+		'very low pitch',
+		'low pitch',
+		'moderate pitch',
+		'high pitch',
+		'very high pitch'
+	] as const;
+
+	const CLONE_MODE_VALUE = 'cloned';
+	const DESIGN_MODE_VALUE = 'design';
+	const VOICE_MODE_OPTIONS = [
+		{ label: 'Cloned (reference audio)', value: CLONE_MODE_VALUE },
+		{ label: 'Designed (instruct)', value: DESIGN_MODE_VALUE }
+	];
+	const DESIGN_NONE_VALUE = '';
 
 	let draftAudioFile = $state('');
 	let draftRandomChunk = $state(false);
@@ -130,6 +154,25 @@
 	let hoveredChunkName = $state<string | null>(null);
 	let wasOpen = $state(false);
 
+	// Libra seed is edited as text and committed on blur, so a mid-typing
+	// empty/invalid value doesn't snap the field back to `0`.
+	let draftLibraSeed = $state('0');
+
+	// Phonon checkpoint directory (draft; committed only after validation).
+	let draftPhononDir = $state('');
+	let phononDirStatus = $state<{ valid: boolean; error?: string } | null>(null);
+
+	// Voice design state (draft; committed through snapshot()/onChange).
+	let draftInstructEnabled = $state(false);
+	let draftGender = $state('');
+	let draftAge = $state('');
+	let draftPitch = $state('');
+	let draftWhisper = $state(false);
+	let testLoading = $state(false);
+	let testUrl = $state('');
+	let testError = $state('');
+	let testAbort: AbortController | null = null;
+
 	// Voice management state (moved from MiniProfilePicker).
 	let manageView = $state<'buttons' | 'add' | 'edit' | 'record'>('buttons');
 	let editTargetId = $state('');
@@ -146,17 +189,20 @@
 	let saveTargetProfileId = $state(NEW_PROFILE_VALUE);
 	let saveNamePrefix = $state('');
 	let saveImageSrc = $state('');
+	let profileFilter = $state('');
 
 	function snapshot(): SettingsValue {
 		return {
 			audioFile: draftAudioFile,
 			randomChunk: draftRandomChunk,
 			synthParams: { ...draftSynthParams },
-			pauseSettings: { ...draftPauseSettings }
+			pauseSettings: { ...draftPauseSettings },
+			instruct: showVoiceDesign ? (draftInstructEnabled ? composeInstruct() : '') : undefined
 		};
 	}
 
 	function applyAndClose() {
+		if (ttsState.config.engine === 'libra') commitLibraSeed();
 		onChange(snapshot());
 		onClose();
 	}
@@ -164,7 +210,163 @@
 	async function handleClose() {
 		if (isRecording) await stopRecording(true);
 		revokeRecordedUrl();
+		cleanupTestAudio();
 		applyAndClose();
+	}
+
+	async function pickPhononDir() {
+		try {
+			const selected = await open({ directory: true, multiple: false });
+			if (typeof selected === 'string' && selected.trim()) {
+				draftPhononDir = selected.trim();
+				await commitPhononDir();
+			}
+		} catch (error) {
+			phononDirStatus = {
+				valid: false,
+				error: error instanceof Error ? error.message : String(error)
+			};
+		}
+	}
+
+	/**
+	 * Validates the draft path and commits it only when it is a real
+	 * checkpoint, so a half-typed path is never persisted. A successful
+	 * commit re-lists the voices, which also drops a persisted voice name
+	 * the new checkpoint doesn't carry.
+	 */
+	async function commitPhononDir() {
+		const dir = draftPhononDir.trim();
+		draftPhononDir = dir;
+		if (!dir) {
+			viewState.phononModelsDir = '';
+			ttsState.clearPhononVoices();
+			phononDirStatus = null;
+			return;
+		}
+		try {
+			await validatePhononCheckpoint(dir);
+			viewState.phononModelsDir = dir;
+			phononDirStatus = { valid: true };
+			void ttsState.loadPhononVoices();
+		} catch (error) {
+			phononDirStatus = {
+				valid: false,
+				error: error instanceof Error ? error.message : String(error)
+			};
+		}
+	}
+
+	function composeInstruct(): string {
+		return [draftGender, draftAge, draftPitch, draftWhisper ? 'whisper' : '']
+			.filter(Boolean)
+			.join(', ');
+	}
+
+	function handleVoiceModeChange(value: string) {
+		const enabled = value === DESIGN_MODE_VALUE;
+		if (enabled && !composeInstruct()) {
+			// Sensible defaults so the design mode is immediately valid; the
+			// user adjusts from here.
+			draftGender = 'female';
+			draftAge = 'young adult';
+			draftPitch = 'moderate pitch';
+		}
+		draftInstructEnabled = enabled;
+	}
+
+	function designSampleText(): string {
+		return viewState.language.toLowerCase().startsWith('es')
+			? 'Hola, así suena esta voz diseñada.'
+			: 'Hello, this is how the designed voice sounds.';
+	}
+
+	function libraSampleText(): string {
+		const lang =
+			ttsState.config.libraLang === 'auto' ? viewState.language : ttsState.config.libraLang;
+		return lang.toLowerCase().startsWith('es')
+			? 'Hola, así suena esta voz de Libra.'
+			: 'Hello, this is how the Libra voice sounds.';
+	}
+
+	function revokeTestUrl() {
+		if (testUrl) {
+			URL.revokeObjectURL(testUrl);
+			testUrl = '';
+		}
+		testError = '';
+	}
+
+	function cleanupTestAudio() {
+		testAbort?.abort();
+		testAbort = null;
+		revokeTestUrl();
+		testLoading = false;
+	}
+
+	async function runVoiceTest(generate: (signal: AbortSignal) => Promise<{ blob: Blob }>) {
+		if (testLoading) return;
+
+		testAbort?.abort();
+		const abort = new AbortController();
+		testAbort = abort;
+		testLoading = true;
+		testError = '';
+		revokeTestUrl();
+		try {
+			const res = await generate(abort.signal);
+			if (res.blob.size === 0) {
+				throw new Error('Generated audio is empty (0 bytes)');
+			}
+			testUrl = URL.createObjectURL(res.blob);
+			await new Audio(testUrl).play().catch(() => {});
+		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+			testError = err instanceof Error ? err.message : 'Failed to generate speech';
+		} finally {
+			if (testAbort === abort) {
+				testAbort = null;
+			}
+			testLoading = false;
+		}
+	}
+
+	async function testDesignVoice() {
+		const instructValue = composeInstruct();
+		if (!instructValue) return;
+		await runVoiceTest((signal) =>
+			generateSpeech(
+				{ text: designSampleText(), instruct: instructValue, speed: draftSynthParams.speed },
+				signal
+			)
+		);
+	}
+
+	async function testLibraVoice() {
+		// The Libra branch of `generateSpeech` reads every parameter from
+		// `ttsState.config`, so only the sample text is passed here.
+		await runVoiceTest((signal) =>
+			generateSpeech({ text: libraSampleText(), speed: ttsState.config.speed }, signal)
+		);
+	}
+
+	function handleEngineChange(value: string) {
+		// The test clip belongs to the engine that produced it.
+		cleanupTestAudio();
+		ttsState.setEngine(value === 'phonon' ? 'phonon' : value === 'libra' ? 'libra' : 'omnivoice');
+	}
+
+	function randomizeLibraSeed() {
+		const seed = Math.floor(Math.random() * 1_000_000) + 1;
+		draftLibraSeed = String(seed);
+		ttsState.config.libraSeed = seed;
+	}
+
+	/** Commits the seed text field on blur, when the number is already valid. */
+	function commitLibraSeed() {
+		const seed = Number.parseInt(draftLibraSeed, 10);
+		ttsState.config.libraSeed = Number.isFinite(seed) && seed > 0 ? seed : 0;
+		draftLibraSeed = String(ttsState.config.libraSeed);
 	}
 
 	$effect(() => {
@@ -176,6 +378,23 @@
 			hoveredChunkName = null;
 			manageView = 'buttons';
 			recordingSaved = false;
+			profileFilter = '';
+			const tokens = instruct ? instruct.split(',').map((t) => t.trim()) : [];
+			draftInstructEnabled = tokens.length > 0;
+			draftGender = tokens.find((t) => (DESIGN_GENDERS as readonly string[]).includes(t)) ?? '';
+			draftAge = tokens.find((t) => (DESIGN_AGES as readonly string[]).includes(t)) ?? '';
+			draftPitch = tokens.find((t) => (DESIGN_PITCHES as readonly string[]).includes(t)) ?? '';
+			draftWhisper = tokens.includes('whisper');
+			draftPhononDir = viewState.phononModelsDir;
+			phononDirStatus = null;
+			draftLibraSeed = String(ttsState.config.libraSeed);
+			if (ttsState.config.engine === 'phonon') {
+				// Boot with a persisted phonon engine: the dropdown needs the
+				// voice list even if setEngine never ran this session.
+				void ttsState.loadPhononVoices();
+			} else if (ttsState.config.engine === 'libra') {
+				void ttsState.loadLibraCatalog();
+			}
 		}
 		wasOpen = show;
 	});
@@ -183,9 +402,10 @@
 	// Ensure an in-progress recording is discarded if the modal is closed from
 	// the outside (the component stays mounted, so onDestroy alone is not enough).
 	$effect(() => {
-		if (!show && isRecording) {
-			void stopRecording(true);
+		if (!show) {
+			if (isRecording) void stopRecording(true);
 			revokeRecordedUrl();
+			cleanupTestAudio();
 		}
 	});
 
@@ -217,6 +437,7 @@
 		hoveredChunkName = null;
 		if (isRecording) void stopRecording(true);
 		revokeRecordedUrl();
+		cleanupTestAudio();
 	});
 
 	function pickChunk(index: number) {
@@ -432,7 +653,6 @@
 		},
 		() => ({
 			enabled: show,
-			ignoreInputs: true,
 			stopPropagation: true,
 			preventDefault: true
 		})
@@ -445,34 +665,94 @@
 	}));
 </script>
 
-{#if show}
-	<div
-		class="settings-backdrop"
-		role="presentation"
-		onclick={handleClose}
-		transition:fade={{ duration: 180 }}
-	>
-		<div
-			class="settings-modal"
-			role="dialog"
-			aria-label={title}
-			tabindex="-1"
-			transition:scale={{ start: 0.85, duration: 180 }}
-			onclick={(e) => e.stopPropagation()}
-		>
-			<button class="close-btn" type="button" aria-label="Close settings" onclick={handleClose}>
-				×
-			</button>
+<Modal
+	{show}
+	onClose={() => void handleClose()}
+	ariaLabel={title}
+	maxWidth="900px"
+	closeOnEscape={false}
+>
+	<div class="voice-settings">
+		<h2>
+			<Icon name="AudioWaveform" size={30} color={viewState.primaryColor} />
+			{title}
+		</h2>
 
-			<div class="ascii-header">
-				<!-- <pre class="ascii-art" aria-hidden="true">{ASCII_ART}</pre> -->
-				<p class="ascii-caption">{title}</p>
-			</div>
+		<div class="config-column">
+			<Spacer title="TTS" icon="SlidersHorizontal" defaultOpen={true}>
+				<div class="tts-sections">
+					<h3 class="tts-section-title">Engine</h3>
+					<SearchDropdown
+						capitalize={false}
+						label="Synthesis engine"
+						options={engineOptions}
+						value={ttsState.config.engine}
+						disabled={ttsState.phononAvailable === null}
+						onChange={handleEngineChange}
+					/>
+					{#if ttsState.phononAvailable === false}
+						<p class="hint">
+							Phonon is not compiled into this build. Rebuild with the <code>phonon</code> feature to
+							enable it.
+						</p>
+					{:else if ttsState.config.engine === 'phonon'}
+						<TextField
+							label="Model directory"
+							placeholder="/path/to/phonon-checkpoint"
+							bind:value={draftPhononDir}
+							tooltip="Hand-downloaded Phonon checkpoint (config.json, tokenizer.json and model weights)."
+							onBlur={() => void commitPhononDir()}
+						>
+							{#snippet suffix()}
+								<Button onClick={() => void pickPhononDir()} icon="FolderOpen">Browse</Button>
+							{/snippet}
+						</TextField>
+						{#if phononDirStatus}
+							<p
+								class="voice-status"
+								class:done={phononDirStatus.valid}
+								class:error={!phononDirStatus.valid}
+							>
+								{phononDirStatus.valid
+									? '✓ Valid checkpoint directory'
+									: `✗ ${phononDirStatus.error}`}
+							</p>
+						{/if}
+						<p class="hint">
+							{viewState.phononModelsDir
+								? 'Synthesis runs on this local checkpoint.'
+								: 'Set a checkpoint directory to enable on-device synthesis. It must contain config.json, tokenizer.json and model weights.'}
+						</p>
+					{/if}
 
-			<div class="config-column">
-				{#if management}
-					<Spacer title="Voices" icon="Users" defaultOpen={false}>
+					{#if ttsState.config.engine === 'phonon'}
+						<h3 class="tts-section-title">Voice</h3>
+						{#if ttsState.phononVoicesLoading}
+							<p class="voice-hint">Loading checkpoint voices…</p>
+						{:else if ttsState.phononVoices.length === 0}
+							<p class="voice-hint">
+								No registered voices in this checkpoint; synthesis runs unconditioned.
+							</p>
+						{:else}
+							<PhononVoiceDropdown
+								value={ttsState.config.phononVoice}
+								onChange={(v) => (ttsState.config.phononVoice = v)}
+							/>
+						{/if}
+					{:else if management && ttsState.config.engine === 'omnivoice'}
+						<h3 class="tts-section-title">Voice</h3>
 						{#if manageView === 'buttons'}
+							{#if profiles.length > 0}
+								<MiniProfilePicker
+									variant="inline"
+									bind:filter={profileFilter}
+									{profiles}
+									{selectedProfileId}
+									onPick={(profile) => void onSelectProfile?.(profile.id)}
+								/>
+							{:else}
+								<p class="voice-hint">No voices yet. Add or record one below.</p>
+							{/if}
 							<div class="voice-manage">
 								<Button icon="Mic" onClick={openRecordPanel}>Record</Button>
 								<Button icon="UserRoundPlus" onClick={openAddPanel}>Add voice</Button>
@@ -639,7 +919,8 @@
 								{#if recordedUrl}
 									<audio class="voice-record-preview" controls src={recordedUrl}></audio>
 									<div class="voice-record-save">
-										<Dropdown
+										<SearchDropdown
+											capitalize={false}
 											label="Save to profile"
 											options={[
 												{ label: 'New profile', value: NEW_PROFILE_VALUE },
@@ -677,173 +958,403 @@
 								{/if}
 							</div>
 						{/if}
-					</Spacer>
-				{/if}
+					{/if}
 
-				<Spacer title="Chunk" icon="Podcast" defaultOpen={false}>
-					<div class="row">
-						<ToggleIcon name="Shuffle" bind:checked={draftRandomChunk} label="Random chunk" />
-					</div>
-					{#if !draftRandomChunk && chunks.length > 0}
-						<div class="chunk-buttons">
-							{#each chunks as voice, i (voice.name)}
-								<button
-									type="button"
-									class="chunk-btn"
-									class:selected={voice.audio_file === draftAudioFile}
-									class:hovered={voice.name === hoveredChunkName}
-									onclick={() => pickChunk(i)}
-									onmouseenter={() => (hoveredChunkName = voice.name)}
-									onmouseleave={() => (hoveredChunkName = null)}
-									aria-label="Chunk {i + 1}"
-								>
-									{i + 1}
-								</button>
-							{/each}
+					{#if ttsState.config.engine === 'libra'}
+						<h3 class="tts-section-title">Libra voice</h3>
+						{#if ttsState.libraCatalogLoading}
+							<p class="voice-hint">Loading Libra voices…</p>
+						{:else if ttsState.libraCatalogError}
+							<p class="voice-status error">
+								✗ {ttsState.libraCatalogError}
+							</p>
+							<p class="voice-hint">Start the Libra engine (./run.sh libra) to load its voices.</p>
+						{:else if ttsState.libraVoices.length === 0}
+							<p class="voice-hint">
+								The engine returned no voices. Check that <code>/voices</code> responds on the configured
+								TTS URL.
+							</p>
+						{/if}
+						<div class="tts-grid-2">
+							<SearchDropdown
+								capitalize={false}
+								label="Voice"
+								options={ttsState.libraVoices.map((v) => ({ label: v, value: v }))}
+								value={ttsState.config.libraVoice}
+								onChange={(v) => (ttsState.config.libraVoice = v)}
+							/>
+							<SearchDropdown
+								capitalize={false}
+								label="Style"
+								options={[
+									{ label: '—', value: '' },
+									...ttsState.libraStyles.map((s) => ({ label: s, value: s }))
+								]}
+								value={ttsState.config.libraStyle}
+								onChange={(v) => (ttsState.config.libraStyle = v)}
+							/>
+							<SearchDropdown
+								capitalize={false}
+								label="Pace"
+								options={[
+									{ label: '—', value: '' },
+									{ label: 'slow', value: 'slow' },
+									{ label: 'fast', value: 'fast' }
+								]}
+								value={ttsState.config.libraPace}
+								onChange={(v) =>
+									(ttsState.config.libraPace = v === 'slow' || v === 'fast' ? v : '')}
+							/>
+							<SearchDropdown
+								capitalize={false}
+								label="Language"
+								options={[
+									{ label: 'auto', value: 'auto' },
+									...ttsState.libraLanguages.map((l) => ({ label: l, value: l }))
+								]}
+								value={ttsState.config.libraLang}
+								onChange={(v) => (ttsState.config.libraLang = v)}
+							/>
 						</div>
-						{#if hoveredChunkName}
-							<p class="hint">Press <kbd>D</kbd> to delete the hovered chunk</p>
+						<TextField
+							label="Seed"
+							type="number"
+							placeholder="0 = random"
+							bind:value={draftLibraSeed}
+							tooltip="Fixed seed = same text produces identical audio. 0 = variation between runs."
+							onBlur={commitLibraSeed}
+						>
+							{#snippet suffix()}
+								<Button icon="Dices" onClick={randomizeLibraSeed}>Random</Button>
+							{/snippet}
+						</TextField>
+						<div class="voice-form-actions">
+							<Button
+								disabled={testLoading || !ttsState.config.libraVoice}
+								onClick={() => void testLibraVoice()}
+							>
+								{testLoading ? 'Generating…' : 'Test voice'}
+							</Button>
+						</div>
+						{#if testError}
+							<p class="voice-status error">{testError}</p>
+						{/if}
+						{#if testUrl}
+							<audio class="voice-record-preview" controls src={testUrl}></audio>
 						{/if}
 					{/if}
-				</Spacer>
 
-				<Spacer title="Synthesis" icon="SlidersHorizontal" defaultOpen={false}>
-					<RangeSelector
-						id="settings-numStep"
-						label="Num Steps"
-						value={draftSynthParams.numStep}
-						min={1}
-						max={64}
-						step={1}
-						format={(v) => v.toString()}
-						onChange={(v) => (draftSynthParams.numStep = v)}
-					/>
-					<RangeSelector
-						id="settings-guidanceScale"
-						label="Guidance Scale"
-						value={draftSynthParams.guidanceScale}
-						min={0}
-						max={5}
-						step={0.5}
-						format={(v) => v.toFixed(1)}
-						onChange={(v) => (draftSynthParams.guidanceScale = v)}
-					/>
-					<RangeSelector
-						id="settings-speed"
-						label="Speed"
-						value={draftSynthParams.speed}
-						min={0.25}
-						max={2}
-						step={0.05}
-						format={(v) => v.toFixed(2)}
-						onChange={(v) => (draftSynthParams.speed = v)}
-					/>
-					<Dropdown
-						label="Chunk split level"
-						options={SPLIT_OPTIONS}
-						value={String(draftSynthParams.splitLevel)}
-						onChange={(v) => (draftSynthParams.splitLevel = Number(v) as 0 | 1 | 2 | 3)}
-					/>
-				</Spacer>
+					{#if showVoiceDesign && ttsState.config.engine === 'omnivoice'}
+						<h3 class="tts-section-title">Voice design</h3>
+						<SearchDropdown
+							capitalize={false}
+							label="Voice mode"
+							options={VOICE_MODE_OPTIONS}
+							value={draftInstructEnabled ? DESIGN_MODE_VALUE : CLONE_MODE_VALUE}
+							onChange={handleVoiceModeChange}
+						/>
+						{#if draftInstructEnabled}
+							<div class="voice-grid-2">
+								<SearchDropdown
+									capitalize={false}
+									label="Gender"
+									options={[
+										{ label: '—', value: DESIGN_NONE_VALUE },
+										...DESIGN_GENDERS.map((g) => ({ label: g, value: g }))
+									]}
+									value={draftGender}
+									onChange={(v) => (draftGender = v)}
+								/>
+								<SearchDropdown
+									capitalize={false}
+									label="Age"
+									options={[
+										{ label: '—', value: DESIGN_NONE_VALUE },
+										...DESIGN_AGES.map((a) => ({ label: a, value: a }))
+									]}
+									value={draftAge}
+									onChange={(v) => (draftAge = v)}
+								/>
+							</div>
+							<SearchDropdown
+								capitalize={false}
+								label="Pitch"
+								options={[
+									{ label: '—', value: DESIGN_NONE_VALUE },
+									...DESIGN_PITCHES.map((p) => ({ label: p, value: p }))
+								]}
+								value={draftPitch}
+								onChange={(v) => (draftPitch = v)}
+							/>
+							<div class="row">
+								<ToggleIcon name="Ear" bind:checked={draftWhisper} label="Whisper" />
+							</div>
+							<p class="hint">
+								Instruct: {composeInstruct() || 'select at least one trait'}
+							</p>
+							<div class="voice-form-actions">
+								<Button disabled={testLoading || !composeInstruct()} onClick={testDesignVoice}>
+									{testLoading ? 'Generating…' : 'Test voice'}
+								</Button>
+							</div>
+							{#if testError}
+								<p class="voice-status error">{testError}</p>
+							{/if}
+							{#if testUrl}
+								<audio class="voice-record-preview" controls src={testUrl}></audio>
+							{/if}
+						{/if}
+					{/if}
 
-				{#if showPauses}
-					<Spacer title="Pauses" icon="Timer" defaultOpen={false}>
+					{#if !draftInstructEnabled && ttsState.config.engine === 'omnivoice'}
+						<h3 class="tts-section-title">Chunk</h3>
+						<div class="row">
+							<ToggleIcon name="Shuffle" bind:checked={draftRandomChunk} label="Random chunk" />
+						</div>
+						{#if !draftRandomChunk && chunks.length > 0}
+							<div class="chunk-buttons">
+								{#each chunks as voice, i (voice.name)}
+									<button
+										type="button"
+										class="chunk-btn"
+										class:selected={voice.audio_file === draftAudioFile}
+										class:hovered={voice.name === hoveredChunkName}
+										onclick={() => pickChunk(i)}
+										onmouseenter={() => (hoveredChunkName = voice.name)}
+										onmouseleave={() => (hoveredChunkName = null)}
+										aria-label="Chunk {i + 1}"
+									>
+										{i + 1}
+									</button>
+								{/each}
+							</div>
+							{#if hoveredChunkName}
+								<p class="hint">Press <kbd>D</kbd> to delete the hovered chunk</p>
+							{/if}
+						{/if}
+					{/if}
+
+					<h3 class="tts-section-title">Synthesis</h3>
+					<div class="tts-grid-2">
+						{#if ttsState.config.engine === 'phonon'}
+							<!-- Phonon's SpeechOptions: temperature only. Speed and the
+									 diffusion knobs are omnivoice-only (hidden, not mutated). -->
+							<RangeSelector
+								id="settings-phononTemperature"
+								label="Temperature"
+								value={ttsState.config.phononTemperature}
+								min={0}
+								max={1}
+								step={0.05}
+								format={(v) => v.toFixed(2)}
+								onChange={(v) => (ttsState.config.phononTemperature = v)}
+							/>
+						{:else if ttsState.config.engine === 'libra'}
+							<!-- Libra reads its parameters straight from ttsState.config
+									 (like the Phonon branch); speed does not exist there. -->
+							<RangeSelector
+								id="settings-libraTemperature"
+								label="Temperature"
+								value={ttsState.config.libraTemperature}
+								min={0.1}
+								max={2}
+								step={0.05}
+								format={(v) => v.toFixed(2)}
+								onChange={(v) => (ttsState.config.libraTemperature = v)}
+							/>
+							<RangeSelector
+								id="settings-libraGap"
+								label="Gap between sentences (s)"
+								value={ttsState.config.libraGap}
+								min={0}
+								max={5}
+								step={0.1}
+								format={(v) => v.toFixed(1)}
+								onChange={(v) => (ttsState.config.libraGap = v)}
+							/>
+						{:else}
+							{#if !draftInstructEnabled}
+								<RangeSelector
+									id="settings-numStep"
+									label="Num Steps"
+									value={draftSynthParams.numStep}
+									min={1}
+									max={64}
+									step={1}
+									format={(v) => v.toString()}
+									onChange={(v) => (draftSynthParams.numStep = v)}
+								/>
+								<RangeSelector
+									id="settings-guidanceScale"
+									label="Guidance Scale"
+									value={draftSynthParams.guidanceScale}
+									min={0}
+									max={5}
+									step={0.5}
+									format={(v) => v.toFixed(1)}
+									onChange={(v) => (draftSynthParams.guidanceScale = v)}
+								/>
+							{/if}
+							<RangeSelector
+								id="settings-speed"
+								label="Speed"
+								value={draftSynthParams.speed}
+								min={0.25}
+								max={2}
+								step={0.05}
+								format={(v) => v.toFixed(2)}
+								onChange={(v) => (draftSynthParams.speed = v)}
+							/>
+						{/if}
+						<SearchDropdown
+							capitalize={false}
+							label="Chunk split level"
+							options={SPLIT_OPTIONS}
+							value={String(draftSynthParams.splitLevel)}
+							onChange={(v) => (draftSynthParams.splitLevel = Number(v) as 0 | 1 | 2 | 3)}
+						/>
+					</div>
+					{#if showPauses}
+						<h3 class="tts-section-title">Pauses</h3>
+						<div class="tts-grid-2">
+							<RangeSelector
+								id="settings-minGapMs"
+								label="Min gap between sentences (s)"
+								value={draftPauseSettings.minGapMs}
+								min={0}
+								max={1}
+								step={0.01}
+								format={(v) => v.toFixed(2)}
+								onChange={(v) => (draftPauseSettings.minGapMs = v)}
+							/>
+							<RangeSelector
+								id="settings-maxGapMs"
+								label="Max gap between sentences (s)"
+								value={draftPauseSettings.maxGapMs}
+								min={0}
+								max={1}
+								step={0.01}
+								format={(v) => v.toFixed(2)}
+								onChange={(v) => (draftPauseSettings.maxGapMs = v)}
+							/>
+							<RangeSelector
+								id="settings-betweenParagraphs"
+								label="Pause between paragraphs (s)"
+								value={draftPauseSettings.betweenParagraphs}
+								min={0}
+								max={2}
+								step={0.01}
+								format={(v) => v.toFixed(2)}
+								onChange={(v) => (draftPauseSettings.betweenParagraphs = v)}
+							/>
+						</div>
+					{/if}
+				</div>
+			</Spacer>
+
+			{#if management}
+				<Spacer title="Playback" icon="Volume2" defaultOpen={true}>
+					<div class="tts-grid-2">
 						<RangeSelector
-							id="settings-minGapMs"
-							label="Min gap between sentences (s)"
-							value={draftPauseSettings.minGapMs}
+							id="settings-prefetchDelay"
+							label="Generation delay (s)"
+							bind:value={ttsState.prefetchDelaySeconds}
 							min={0}
-							max={1}
-							step={0.01}
-							format={(v) => v.toFixed(2)}
-							onChange={(v) => (draftPauseSettings.minGapMs = v)}
+							max={15}
+							step={0.5}
+							format={(v) => v.toFixed(1)}
 						/>
 						<RangeSelector
-							id="settings-maxGapMs"
-							label="Max gap between sentences (s)"
-							value={draftPauseSettings.maxGapMs}
+							id="settings-playerVolume"
+							label="YouTube volume (%)"
+							bind:value={playerStore.volume}
 							min={0}
-							max={1}
-							step={0.01}
-							format={(v) => v.toFixed(2)}
-							onChange={(v) => (draftPauseSettings.maxGapMs = v)}
+							max={100}
+							step={1}
+							format={(v) => v.toString()}
 						/>
 						<RangeSelector
-							id="settings-betweenParagraphs"
-							label="Pause between paragraphs (s)"
-							value={draftPauseSettings.betweenParagraphs}
+							id="settings-duckVolume"
+							label="YouTube volume while TTS (%)"
+							bind:value={ttsState.volumeWhileTTS}
 							min={0}
-							max={2}
-							step={0.01}
-							format={(v) => v.toFixed(2)}
-							onChange={(v) => (draftPauseSettings.betweenParagraphs = v)}
+							max={30}
+							step={1}
+							format={(v) => v.toString()}
 						/>
-					</Spacer>
-				{/if}
-			</div>
+						<RangeSelector
+							id="settings-volumeFade"
+							label="Volume fade (ms)"
+							bind:value={ttsState.volumeFadeMs}
+							min={0}
+							max={2000}
+							step={50}
+							format={(v) => v.toString()}
+						/>
+						<RangeSelector
+							id="settings-hoverCollapseDelay"
+							label="Collapse delay (ms)"
+							bind:value={playerStore.hoverCollapseDelayMs}
+							min={0}
+							max={10000}
+							step={50}
+							format={(v) => v.toString()}
+						/>
+						<RangeSelector
+							id="settings-hoverExpandDelay"
+							label="Expand delay (ms)"
+							bind:value={playerStore.hoverExpandDelayMs}
+							min={0}
+							max={10000}
+							step={50}
+							format={(v) => v.toString()}
+						/>
+					</div>
+					<div class="row">
+						<ToggleIcon
+							name="Minimize2"
+							bind:checked={ttsState.autoMinimizeWhileTTS}
+							label="Auto-minimize while TTS"
+						/>
+					</div>
+					<div class="row">
+						<ToggleIcon
+							name="Shuffle"
+							bind:checked={playerStore.autoShuffleOnEnd}
+							label="Auto-shuffle when video ends"
+						/>
+					</div>
+				</Spacer>
+			{/if}
 		</div>
 	</div>
-{/if}
+</Modal>
 
 <style>
-	.settings-backdrop {
-		position: fixed;
-		inset: 0;
-		display: flex;
-		justify-content: center;
-		align-items: center;
-		background: rgba(0, 0, 0, 0.92);
-		backdrop-filter: blur(24px);
-		-webkit-backdrop-filter: blur(24px);
-		z-index: 100000;
-	}
-
-	.settings-modal {
-		position: relative;
-		width: 100%;
-		max-width: 460px;
-		max-height: 92vh;
-		overflow-y: auto;
-		background: rgba(14, 14, 14, 0.98);
-		border: 1px solid rgba(255, 255, 255, 0.08);
-		border-radius: var(--radius-lg);
-		padding: 2rem 1.5rem 2rem;
+	/* Content wrapper inside Modal: caps the dialog height so only
+	 * .config-column scrolls and the header stays pinned. Modal provides the
+	 * backdrop, close button, transitions, and the inline-size container for
+	 * the @container grid rules below (it caps at 900px via maxWidth).
+	 * The height must fit inside Modal's own 90vh cap (border-box: minus its
+	 * 2x2px border), otherwise .modal starts scrolling too and drags the
+	 * pinned header and close button along. */
+	.voice-settings {
 		display: flex;
 		flex-direction: column;
 		align-items: stretch;
-		gap: 1.25rem;
-		color: white;
-		box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+		overflow: hidden;
+		gap: 2rem;
+		padding-top: 1.5rem;
 	}
 
-	.ascii-header {
+	h2 {
+		margin: 0 0 0.5rem 0;
+		font-size: 1.1rem;
+		color: var(--primary-color);
 		display: flex;
-		flex-direction: column;
+		gap: 1rem;
 		align-items: center;
-		gap: 0.35rem;
-	}
-
-	.ascii-caption {
-		font-family: var(--font-secondary);
-		margin: 0;
-		font-size: 1.2rem;
-		color: var(--primary-color);
-		opacity: 0.3;
-		padding: 1rem 0;
-		letter-spacing: 0.02em;
-	}
-
-	.ascii-art {
-		margin: 0 auto;
-		font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-		font-size: 0.4rem;
-		line-height: 0.7;
-		white-space: pre;
-		color: var(--primary-color);
-		opacity: 0.2;
-		max-width: 100%;
-		overflow-x: auto;
-		user-select: none;
+		padding: 0 1.5rem;
 	}
 
 	.config-column {
@@ -851,28 +1362,47 @@
 		flex-direction: column;
 		gap: 1.5rem;
 		width: 100%;
+		min-height: 0;
 	}
 
-	.close-btn {
-		position: absolute;
-		top: 0.6rem;
-		right: 0.9rem;
-		background: none;
-		border: none;
-		font-size: 1.6rem;
-		cursor: pointer;
-		color: white;
-		width: 2rem;
-		height: 2rem;
+	.tts-sections {
 		display: flex;
-		align-items: center;
-		justify-content: center;
-		border-radius: var(--radius-sm);
-		transition: background-color 0.2s;
+		flex-direction: column;
+		gap: 1rem;
 	}
 
-	.close-btn:hover {
-		background-color: rgba(255, 255, 255, 0.1);
+	.tts-section-title {
+		padding-top: 1.25rem;
+		border-top: 1px solid rgba(255, 255, 255, 0.08);
+		font-size: 0.8rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		text-transform: uppercase;
+		opacity: 0.7;
+	}
+
+	.tts-section-title:first-child {
+		margin-top: 0;
+		padding-top: 0;
+		border-top: none;
+	}
+
+	.tts-grid-2 {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 1.25rem 2.2rem;
+		align-items: start;
+	}
+
+	/* A lone/odd trailing control fills the row instead of leaving a hole. */
+	.tts-grid-2 > :global(:last-child:nth-child(odd)) {
+		grid-column: 1 / -1;
+	}
+
+	@container (max-width: 600px) {
+		.tts-grid-2 {
+			grid-template-columns: 1fr;
+		}
 	}
 
 	.row {
@@ -928,6 +1458,7 @@
 		gap: 0.75rem;
 		align-items: center;
 		justify-content: center;
+		margin-top: 2rem;
 	}
 
 	.voice-form {

@@ -1,83 +1,93 @@
-import type { LlamaChatCompletionsRequest } from '@/lib/utils/inference/llama-completions';
-import type { MultiFieldSpec } from '@/lib/utils/gbnf';
+/**
+ * Contracts of the window processors of the article runner: the summary
+ * (the persisted analytic).
+ */
 
-export type ProcessorType =
-	| 'summarize'
-	| 'extraction'
-	| 'translate'
-	| 'custom'
-	| 'multi'
-	| 'analysisTopic';
+import type { AnalysisEntity } from '@/types/articleAnalysis.types';
 
-export type CombineMode = 'llm' | 'join' | 'dedupe';
-
-export type MultiChunkData = { summary: string[]; keywords: string[]; topics: string[] };
-export type MultiFinal = { summary: string; keywords: string[]; topics: string[] };
-
-export type TopicSection = { topic: string; summary: string };
-
-export type AnalysisTopicChunkData = {
-	/**
-	 * Heading for the window's summary block, offered by the LLM. Optional:
-	 * chunks persisted before the field existed don't carry it, and the
-	 * OpenRouter path tolerates models that omit it (empty renders no heading).
-	 */
-	title?: string;
-	/**
-	 * One-paragraph summary of the whole window. Optional like `title`; the
-	 * final summary falls back to the window's stitched topic summaries.
-	 */
-	summary?: string;
-	topics: string[];
-	keywords: string[];
-	sections: TopicSection[];
-};
-
-export type AnalysisTopicFinal = {
+/** Result of summarizing one window. */
+export interface WindowSummaryChunkData {
 	summary: string;
-	keywords: string[];
-	topics: string[];
-	sections: TopicSection[];
-};
+	/** Short label of the window summary; absent when the title call failed. */
+	title?: string;
+}
 
-export interface ChunkProcessorConfig {
-	model: string;
-	userMessage?: string;
-	finalUserMessage?: string;
-	extractorConfig?: { count: number; description: string };
-	targetLang?: string;
-	customSystemMsg?: string;
+/** Result of merging every window summary. */
+export interface WindowSummaryFinal {
+	summary: string;
+	/** Article-level named entities extracted from the joined window summaries. */
+	entities: AnalysisEntity[];
+}
+
+/** Configuration of the window-summary processor. */
+export interface WindowSummaryProcessorConfig {
+	/** Model to use for the summarization calls. */
+	model?: string;
+	/** Extra completion options merged into every call. */
 	completionOptions?: Record<string, unknown>;
-	combineMode?: CombineMode;
-	multiFields?: MultiFieldSpec[];
-	localFinal?: boolean;
-	topicCount?: number;
-	keywordCount?: number;
-	topicWordCount?: number;
 }
 
-export interface ChunkProcessor {
-	processChunk: (chunk: string, index: number) => Promise<string[]>;
-	combineChunks: (results: string[], rawChunks: string[]) => Promise<string | string[]>;
-}
-
-export interface MultiChunkProcessor {
-	processChunk: (chunk: string, index: number) => Promise<MultiChunkData>;
-	combineChunks: (results: MultiChunkData[], rawChunks: string[]) => Promise<MultiFinal>;
-}
-
-export interface AnalysisTopicChunkProcessor {
-	processChunk: (chunk: string, index: number) => Promise<AnalysisTopicChunkData>;
+/** The window-summary processor. */
+export interface WindowSummaryProcessor {
+	/** Summarizes one window. */
+	processChunk: (chunk: string, index: number) => Promise<WindowSummaryChunkData>;
+	/** Merges the window summaries into one summary; the final call streams. */
 	combineChunks: (
-		results: AnalysisTopicChunkData[],
-		rawChunks: string[]
-	) => Promise<AnalysisTopicFinal>;
+		results: WindowSummaryChunkData[],
+		options?: CombineOptions
+	) => Promise<WindowSummaryFinal>;
 }
 
-export type AnyChunkProcessor = ChunkProcessor | MultiChunkProcessor | AnalysisTopicChunkProcessor;
+/** Options that apply to one merge call. */
+export interface CombineOptions {
+	signal?: AbortSignal;
+	/** Receives each token of the final, streamed call. */
+	onToken?: (token: string) => void;
+	/** Receives the article entities once extraction finishes. */
+	onEntities?: (entities: AnalysisEntity[]) => void;
+}
 
-export interface ProcessorDef {
-	type: ProcessorType;
-	defaults: Partial<ChunkProcessorConfig>;
-	build: (config: ChunkProcessorConfig) => AnyChunkProcessor;
+export interface WindowSummaryProcessorDef {
+	type: 'windowSummary';
+	build: (config: WindowSummaryProcessorConfig) => WindowSummaryProcessor;
+}
+
+/** One chapter fed to the chapter-summary processor. */
+export interface ChapterSummaryInput {
+	title: string;
+	text: string;
+}
+
+/** Result of summarizing one chapter. */
+export interface ChapterSummaryChunkData {
+	summary: string;
+}
+
+/** Result of merging every chapter summary. */
+export interface ChapterSummaryFinal {
+	summary: string;
+}
+
+/** Configuration of the chapter-summary processor. */
+export interface ChapterSummaryProcessorConfig {
+	/** Model to use for the summarization calls. */
+	model?: string;
+	/** Extra completion options merged into every call. */
+	completionOptions?: Record<string, unknown>;
+}
+
+/** The chapter-summary processor. */
+export interface ChapterSummaryProcessor {
+	/** Summarizes one chapter briefly. */
+	processChapter: (chapter: ChapterSummaryInput, index: number) => Promise<ChapterSummaryChunkData>;
+	/** Merges the chapter summaries into the final summary; the call streams. */
+	combineChapters: (
+		results: ChapterSummaryChunkData[],
+		options?: CombineOptions
+	) => Promise<ChapterSummaryFinal>;
+}
+
+export interface ChapterSummaryProcessorDef {
+	type: 'chapterSummary';
+	build: (config: ChapterSummaryProcessorConfig) => ChapterSummaryProcessor;
 }

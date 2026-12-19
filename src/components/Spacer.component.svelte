@@ -13,6 +13,10 @@
 		opened?: boolean;
 		forcedClosed?: boolean;
 		showOnlyContent?: boolean;
+		/** Rendered in place of `children` while the accordion is closed. */
+		collapsedSlot?: Snippet;
+		/** Rendered on the right side of the accordion header. */
+		actionsSlot?: Snippet;
 		children?: Snippet;
 	};
 
@@ -25,6 +29,8 @@
 		opened = $bindable(),
 		forcedClosed = false,
 		showOnlyContent = false,
+		collapsedSlot,
+		actionsSlot,
 		children
 	}: Props = $props();
 
@@ -59,25 +65,36 @@
 	</div>
 {:else if titleSlot}
 	<div class="spacer-accordion">
-		<button class="spacer-header" onclick={toggle}>
-			<span class="collapse-icon">
-				<Icon
-					name="ChevronRight"
-					size={14}
-					class="chevron"
-					style={open
-						? 'transform: rotate(90deg); transition: transform 0.2s'
-						: 'transition: transform 0.2s'}
-				/>
-			</span>
-			{#if icon}
-				<Icon name={icon} size={16} />
+		<div class="spacer-header-row">
+			<button class="spacer-header" onclick={toggle}>
+				<span class="collapse-icon">
+					<Icon
+						name="ChevronRight"
+						size={20}
+						class="chevron"
+						style={open
+							? 'transform: rotate(90deg); transition: transform 0.2s'
+							: 'transition: transform 0.2s'}
+					/>
+				</span>
+				{#if icon}
+					<Icon name={icon} size={16} />
+				{/if}
+				{@render titleSlot()}
+			</button>
+			{#if actionsSlot}
+				<div class="spacer-header-actions">
+					{@render actionsSlot()}
+				</div>
 			{/if}
-			{@render titleSlot()}
-		</button>
+		</div>
 		{#if effectiveOpen}
 			<div class="spacer-content" transition:slide={{ axis: 'y', duration: 100 }}>
 				{@render children?.()}
+			</div>
+		{:else if collapsedSlot}
+			<div class="spacer-content spacer-collapsed" transition:slide={{ axis: 'y', duration: 100 }}>
+				{@render collapsedSlot()}
 			</div>
 		{/if}
 	</div>
@@ -93,8 +110,8 @@
 			{#if icon}
 				<Icon name={icon} size={16} />
 			{/if}
-			<LuminousText mode={effectiveOpen ? 'on' : 'off'}>
-				<span class="spacer-title">{title}</span>
+			<LuminousText mode="off">
+				{title}
 			</LuminousText>
 			<span class="collapse-icon">
 				<Icon
@@ -111,6 +128,10 @@
 		{#if effectiveOpen}
 			<div class="spacer-content" transition:slide={{ axis: 'y', duration: 100 }}>
 				{@render children?.()}
+			</div>
+		{:else if collapsedSlot}
+			<div class="spacer-content spacer-collapsed" transition:slide={{ axis: 'y', duration: 100 }}>
+				{@render collapsedSlot()}
 			</div>
 		{/if}
 	</div>
@@ -130,6 +151,21 @@
 		width: 100%;
 	}
 
+	.spacer-header-row {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 1rem;
+		width: 100%;
+	}
+
+	.spacer-header-actions {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		padding-inline: 1rem;
+	}
+
 	.spacer-header-centered {
 		display: flex;
 		align-items: center;
@@ -142,7 +178,7 @@
 	.separator-line {
 		flex: 1;
 		height: 2px;
-		background: rgba(255, 255, 255, 0.08);
+		background: var(--gray-800);
 	}
 
 	.spacer-header-centered > .separator-line:first-child {
@@ -169,23 +205,16 @@
 		transform: rotate(90deg);
 	}
 
-	.spacer-title {
-		font-family: var(--font-secondary);
-		color: rgba(255, 255, 255, 0.9);
-		font-weight: bold;
-		font-size: 0.8rem;
-		text-transform: capitalize;
-	}
-
 	.collapse-icon {
 		opacity: 0.5;
-	}
-
-	.spacer-header:hover .spacer-title {
 	}
 
 	.spacer-content {
 		width: 100%;
 		padding: 2rem 0;
+	}
+
+	.spacer-collapsed {
+		padding: 0.5rem 0;
 	}
 </style>

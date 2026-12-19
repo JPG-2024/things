@@ -10,13 +10,24 @@
 		disabled?: boolean;
 		type?: string;
 		min?: string;
+		max?: string;
+		step?: string;
 		label?: string;
 		labelPosition?: 'top' | 'inline';
 		search?: boolean;
 		autofocus?: boolean;
 		onChange?: (value: string) => void;
+		onFocus?: (value: string) => void;
+		onBlur?: (value: string) => void;
 		onEnter?: (value: string) => void;
-		onShiftEnter?: (value: string) => void;
+		onEscape?: (event: KeyboardEvent) => void;
+		/** Keep the typed value after Enter (commit-style search instead of send-and-clear). */
+		keepValueOnEnter?: boolean;
+		/**
+		 * Multi-URL fields: extract the links from pasted/dropped text and insert
+		 * them at the caret instead of letting the native paste replace the value.
+		 */
+		collectUrls?: boolean;
 	}
 
 	let {
@@ -26,16 +37,27 @@
 		disabled = false,
 		type = 'text',
 		min,
+		max,
+		step,
 		label,
 		labelPosition = 'top',
 		search = false,
 		autofocus = false,
 		onChange,
+		onFocus,
+		onBlur,
 		onEnter,
-		onShiftEnter
+		onEscape,
+		keepValueOnEnter = false,
+		collectUrls = false
 	}: Props = $props();
 
 	let inputEl = $state<HTMLInputElement | null>(null);
+
+	/** Programmatic focus (e.g. hotkey opens the search popover). */
+	export function focus() {
+		inputEl?.focus();
+	}
 
 	$effect(() => {
 		if (autofocus && inputEl && !disabled) {
@@ -54,21 +76,53 @@
 		}
 	}
 
-	function extractUrlFromHtml(html: string): string {
-		const hrefMatch = html.match(/href="([^"]+)"/);
-		if (hrefMatch) return hrefMatch[1];
-		const urlMatch = html.match(/https?:\/\/\S+/);
-		return urlMatch ? urlMatch[0] : html;
+	function handleBlur() {
+		onBlur?.(value);
+	}
+
+	function handleFocus() {
+		onFocus?.(value);
+	}
+
+	/** Extract every link found in pasted/dropped text (HTML or plain). */
+	function extractLinks(raw: string): string {
+		const hrefs = [...raw.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
+		if (hrefs.length > 0) return hrefs.join(' ');
+
+		const urls = raw.match(/https?:\/\/\S+/g);
+		return urls?.length ? urls.join(' ') : raw;
+	}
+
+	/** Insert text at the caret (or over the selection) instead of replacing the whole value. */
+	function insertText(text: string) {
+		const clean = text.replace(/\s+/g, ' ').trim();
+		if (!clean) return;
+
+		const current = value;
+		const start = inputEl?.selectionStart ?? current.length;
+		const end = inputEl?.selectionEnd ?? start;
+		const before = current.slice(0, start);
+		const after = current.slice(end);
+		const leadingSpace = before && !/\s$/.test(before) ? ' ' : '';
+		const trailingSpace = after && !/^\s/.test(after) ? ' ' : '';
+
+		value = `${before}${leadingSpace}${clean}${trailingSpace}${after}`;
+		onChange?.(value);
+
+		const caret = before.length + leadingSpace.length + clean.length;
+		queueMicrotask(() => inputEl?.setSelectionRange(caret, caret));
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape') {
+			onEscape?.(event);
+			return;
+		}
 		if (event.key === 'Enter') {
 			event.preventDefault();
-			if (event.shiftKey && onShiftEnter) {
-				onShiftEnter(value);
-			} else if (!event.shiftKey && onEnter) {
+			if (onEnter) {
 				onEnter(value);
-				value = '';
+				if (!keepValueOnEnter) value = '';
 			}
 		}
 	}
@@ -94,19 +148,16 @@
 		}
 
 		if (text) {
-			text = extractUrlFromHtml(text);
-			value = value ? `${value} ${text}` : text;
-			onChange?.(value);
+			insertText(extractLinks(text));
 		}
 	}
 
 	function handlePaste(event: ClipboardEvent) {
 		const raw = event.clipboardData?.getData('text/plain');
-		if (raw) {
-			const text = extractUrlFromHtml(raw);
-			value = value ? `${value} ${text}` : text;
-			onChange?.(value);
-		}
+		if (!raw) return;
+
+		event.preventDefault();
+		insertText(extractLinks(raw));
 	}
 </script>
 
@@ -121,13 +172,17 @@
 					class="text-input search-input"
 					{type}
 					{min}
+					{max}
+					{step}
 					bind:value
 					{placeholder}
 					{disabled}
 					oninput={handleInput}
+					onfocus={handleFocus}
+					onblur={handleBlur}
 					onkeydown={handleKeydown}
-					ondrop={handleDrop}
-					onpaste={handlePaste}
+					ondrop={collectUrls ? handleDrop : undefined}
+					onpaste={collectUrls ? handlePaste : undefined}
 				/>
 			</div>
 		{:else}
@@ -137,13 +192,17 @@
 				class="text-input"
 				{type}
 				{min}
+				{max}
+				{step}
 				bind:value
 				{placeholder}
 				{disabled}
 				oninput={handleInput}
+				onfocus={handleFocus}
+				onblur={handleBlur}
 				onkeydown={handleKeydown}
-				ondrop={handleDrop}
-				onpaste={handlePaste}
+				ondrop={collectUrls ? handleDrop : undefined}
+				onpaste={collectUrls ? handlePaste : undefined}
 			/>
 		{/if}
 	</Label>
@@ -156,13 +215,17 @@
 			class="text-input search-input"
 			{type}
 			{min}
+			{max}
+			{step}
 			bind:value
 			{placeholder}
 			{disabled}
 			oninput={handleInput}
+			onfocus={handleFocus}
+			onblur={handleBlur}
 			onkeydown={handleKeydown}
-			ondrop={handleDrop}
-			onpaste={handlePaste}
+			ondrop={collectUrls ? handleDrop : undefined}
+			onpaste={collectUrls ? handlePaste : undefined}
 			autocomplete="off"
 		/>
 	</div>
@@ -173,31 +236,33 @@
 		class="text-input"
 		{type}
 		{min}
+		{max}
+		{step}
 		bind:value
 		{placeholder}
 		{disabled}
 		oninput={handleInput}
+		onfocus={handleFocus}
+		onblur={handleBlur}
 		onkeydown={handleKeydown}
-		ondrop={handleDrop}
-		onpaste={handlePaste}
+		ondrop={collectUrls ? handleDrop : undefined}
+		onpaste={collectUrls ? handlePaste : undefined}
 	/>
 {/if}
 
 <style>
 	.text-input {
-		backdrop-filter: blur(8px);
 		box-sizing: border-box;
 		outline: none;
-		border: none;
 		border-radius: var(--radius-sm);
-		background: rgba(128, 128, 128, 0.15);
-		border: 1px solid rgb(19, 19, 19);
-		/* 		border-left: 1px solid rgb(118, 118, 118);
-		border-right: 1px solid rgb(118, 118, 118); */
+		background: transparent;
+		box-shadow: inset 0 12px 14px rgba(var(--primary-color), 0.5);
+		border: 1px solid rgba(255, 255, 255, 0.1);
 		padding: 0.16rem 1rem;
 		width: 100%;
 		color: inherit;
 		font-size: 1rem;
+		font-family: inherit;
 	}
 
 	.text-input::placeholder {
@@ -205,10 +270,8 @@
 	}
 
 	.text-input:focus {
-		/* box-shadow: inset 0 -1px 2px 0px var(--primary-color); */
+		box-shadow: inset 0 -1px 2px 0px var(--primary-color);
 		transition: all 0.3s ease;
-		border-left: 1px solid var(--primary-color);
-		border-right: 1px solid var(--primary-color);
 	}
 
 	.text-input:disabled {

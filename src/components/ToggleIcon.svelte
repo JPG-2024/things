@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Icon from './Icon.svelte';
-	import type { TooltipProps } from '@/components/Tooltip.svelte';
+	import type { TooltipOptions } from '@/lib/actions/tooltip';
 
 	interface Props {
 		name: string;
@@ -8,7 +8,7 @@
 		color?: string;
 		size?: number;
 		label?: string | null;
-		tooltipProps?: Omit<TooltipProps, 'children'>;
+		tooltipProps?: TooltipOptions;
 		onClick?: (event: MouseEvent) => void;
 		[key: string]: unknown;
 	}
@@ -16,7 +16,7 @@
 	let {
 		name,
 		checked = $bindable(false),
-		color = 'var(--primary-color)',
+		color = 'var(--bg-color)',
 		size,
 		label = null,
 		tooltipProps = undefined,
@@ -40,7 +40,7 @@
 		<Icon
 			{name}
 			{...props}
-			color={checked ? 'white' : 'var(--primary-color)'}
+			color={checked ? 'var(--primary-color)' : color}
 			{size}
 			{tooltipProps}
 		/>
@@ -64,30 +64,13 @@
 	.toggle-wrapper:focus {
 		outline: none;
 	}
-	.toggle-wrapper:hover :global(svg) {
-		color: white !important;
-	}
 	.icon-glow {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		background: transparent;
 		overflow: visible;
-		isolation: isolate;
-		will-change: filter;
-		transform: translateZ(0);
-		transition: filter 0.2s ease;
-		filter: none;
 		flex-shrink: 0;
-	}
-
-	.icon-glow:hover {
-		transform: scale(1.05);
-		transform: translateY(-1px);
-	}
-
-	.icon-glow.glow {
-		filter: var(--glow-sm) var(--glow-md) var(--glow-lg);
 	}
 	.icon-glow :global(svg) {
 		opacity: 1;
@@ -97,15 +80,11 @@
 		opacity: 0.6;
 	}
 	.label {
-		color: var(--primary-color);
+		color: white;
 		font-size: 0.875rem;
 		opacity: 0.5;
-		transition:
-			opacity 0.2s ease,
-			text-shadow 0.2s ease;
 	}
 	.label.glow {
 		opacity: 1;
-		text-shadow: var(--glow-text);
 	}
 </style>

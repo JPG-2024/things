@@ -9,7 +9,13 @@
 		onChange?: (v: boolean) => void;
 	};
 
-	let { id, label, labelPosition = 'inline', checked, onChange }: Props = $props();
+	let {
+		id,
+		label,
+		labelPosition = 'inline',
+		checked = $bindable(false),
+		onChange
+	}: Props = $props();
 
 	function onInput(e: Event) {
 		const target = e.target as HTMLInputElement;
@@ -58,7 +64,6 @@
 		padding: 8px 12px;
 		border-radius: var(--radius-md);
 		background-color: rgba(255, 255, 255, 0.02);
-		backdrop-filter: blur(4px);
 		cursor: pointer;
 	}
 

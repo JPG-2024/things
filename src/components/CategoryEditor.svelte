@@ -1,27 +1,25 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import type { Snippet } from 'svelte';
 	import { viewState } from '@/stores/viewStore.svelte';
-	import {
-		assignCategoriesToArticle,
-		getCategories,
-		saveCategory,
-		updateTaskDataById
-	} from '@/stores/webStore';
+	import { getCategories, saveCategory } from '@/stores/webStore';
 	import { slugifyCategoryId } from '@/lib/utils/categories';
-	import { syncCategoryEmbedding } from '@/lib/utils/categoryEmbeddings';
-	import { workflowManager } from '@/runners/workflowManager.svelte';
 	import CategoryItem from './CategoryItem.svelte';
 	import Icon from './Icon.svelte';
 	import SearchDropdown from './inputs/SearchDropdown.component.svelte';
 
 	interface Props {
-		articleUrl?: string | null;
-		runId?: string | null;
+		/** Currently selected category ids. Seeded into the pills on change. */
 		value?: string[];
+		/** Fires with the full next selection; persisting is the caller's job. */
 		onChange?: (ids: string[]) => void;
+		/** Extra control rendered inside every pill, after its label. */
+		pillActions?: Snippet<[id: string]>;
+		/** Extra controls rendered at the end of the pills row (before search). */
+		trailingActions?: Snippet;
 	}
 
-	let { articleUrl = null, runId = null, value = [], onChange }: Props = $props();
+	let { value = [], onChange, pillActions, trailingActions }: Props = $props();
 
 	let selectedIds = $state<string[]>([]);
 	let searchValue = $state('');
@@ -49,22 +47,16 @@
 		return ids.filter((id, i, arr) => arr.indexOf(id) === i);
 	}
 
-	async function persist(nextIds: string[]) {
-		selectedIds = nextIds;
-		onChange?.(nextIds);
-		if (!articleUrl) return;
-
-		await assignCategoriesToArticle({ articleUrl, categoryIds: dedupeIds(nextIds) });
-		await updateTaskDataById(articleUrl, 'category', nextIds);
-		if (runId) {
-			workflowManager.setTaskData(runId, 'category', nextIds);
-		}
+	/** Applies a new selection locally and hands it to the caller. */
+	function commit(nextIds: string[]) {
+		selectedIds = dedupeIds(nextIds);
+		onChange?.(selectedIds);
 	}
 
 	async function handleSelect(option: { value: string }) {
 		searchValue = '';
 		if (selectedIds.includes(option.value)) return;
-		await persist([...selectedIds, option.value]);
+		commit([...selectedIds, option.value]);
 	}
 
 	async function handleCreate(query: string) {
@@ -78,20 +70,15 @@
 			await saveCategory({ id, name });
 			await loadCategories();
 			category = viewState.categories.find((entry) => entry.id === id);
-			try {
-				await syncCategoryEmbedding({ id, name });
-			} catch (error) {
-				console.error(`Error indexing category "${id}" embedding:`, error);
-			}
 		}
 
 		const resolvedId = category?.id ?? id;
 		if (selectedIds.includes(resolvedId)) return;
-		await persist([...selectedIds, resolvedId]);
+		commit([...selectedIds, resolvedId]);
 	}
 
 	async function removeId(id: string) {
-		await persist(selectedIds.filter((entry) => entry !== id));
+		commit(selectedIds.filter((entry) => entry !== id));
 	}
 
 	$effect(() => {
@@ -108,21 +95,25 @@
 </script>
 
 <div class="category-editor">
+	{#if selectedIds.length === 0}
+		<span class="category-editor__title">Tags</span>
+	{/if}
+	{#if trailingActions}{@render trailingActions()}{/if}
 	<div class="category-pills">
 		{#each selectedIds as id (id)}
 			<span class="category-pill">
 				<CategoryItem value={categoryLabel(id)} />
+				{#if pillActions}{@render pillActions(id)}{/if}
 				<button
 					type="button"
 					class="remove-btn"
 					onclick={() => removeId(id)}
 					aria-label="Remove {categoryLabel(id)}"
 				>
-					<Icon name="Trash" size={12} />
+					<Icon name="Trash" size={15} />
 				</button>
 			</span>
 		{/each}
-
 		<div class="category-search">
 			<SearchDropdown
 				bind:value={searchValue}
@@ -133,10 +124,14 @@
 				createLabel={(query) => `Create "${query}"`}
 				onSelect={handleSelect}
 				onCreate={handleCreate}
-				triggerTooltip="add category"
 			>
 				{#snippet trigger()}
-					<Icon name="CirclePlus" size={18} />
+					<Icon
+						name="CirclePlus"
+						size={22}
+						color="var(--primary-color)"
+						tooltipProps={{ content: 'Add category' }}
+					/>
 				{/snippet}
 			</SearchDropdown>
 		</div>
@@ -146,16 +141,28 @@
 <style>
 	.category-editor {
 		display: flex;
-		flex-direction: column;
+		flex-direction: row;
+		align-items: center;
 		gap: 0.4rem;
-		width: 100%;
+		width: fit-content;
+		padding: 0.4rem 1.5rem;
+		border: 2px solid var(--gray-700);
+		border-radius: var(--radius-lg);
+		border-style: dashed;
+	}
+
+	.category-editor__title {
+		font-size: 0.7rem;
+		color: var(--gray-500);
+		padding-right: 5px;
 	}
 
 	.category-pills {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.4rem;
+		justify-content: center;
+		gap: 1.5rem;
 	}
 
 	.category-pill {
@@ -183,5 +190,16 @@
 
 	.category-search {
 		width: auto;
+		padding-top: 1px;
+	}
+
+	.add-label {
+		color: var(--bg-color);
+		font-size: 0.85rem;
+		line-height: 1;
+	}
+
+	.category-search :global(.trigger:hover .add-label) {
+		color: white;
 	}
 </style>

@@ -43,10 +43,9 @@
 	}
 
 	.emoji-string__text {
-		font-family: var(--font-secondary);
 		font-size: var(--emoji-string-font-size, 0.7rem);
 		line-height: 1.2;
-		color: var(--emoji-string-text-color, var(--gray-300));
+		color: var(--emoji-string-text-color, white);
 		font-weight: bold;
 		padding-top: 3px;
 	}
@@ -55,10 +54,7 @@
 		font-weight: bold;
 		text-decoration: underline;
 		color: var(--primary-color);
-		text-shadow:
-			0 0 5px color-mix(in srgb, var(--primary-color) 55%, transparent),
-			0 0 10px color-mix(in srgb, var(--primary-color) 40%, transparent),
-			0 0 15px color-mix(in srgb, white 40%, transparent);
+		text-shadow: var(--glow-text);
 		transition: text-shadow 0.2s ease;
 	}
 

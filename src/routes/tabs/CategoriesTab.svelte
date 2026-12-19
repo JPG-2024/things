@@ -1,32 +1,39 @@
 <script lang="ts">
+	import EmptyCard from '@/components/EmptyCard.svelte';
+	import EntityTab from '@/components/EntityTab.svelte';
 	import ProfileList from '@/components/ProfileList.svelte';
+	import CategoryRowList from '@/components/CategoryRowList.svelte';
 	import CategoryCard from './components/CategoryCard.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
-	import { CATEGORY_ARTICLE_COLUMN_WIDTH, TAB_PAGE_CONFIG } from '@/constants';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
-	import { viewState } from '@/stores/viewStore.svelte';
+	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { goto } from '$app/navigation';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
-	import type { ArticleWithTasks, CategoryWithArticles } from '@/stores/webStore';
+	import type { ArticleRecord, CategoryWithArticles } from '@/stores/webStore';
 	import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
 
 	const categoryItemTransition = tabAnimationStore.transitionFor('categories');
 
 	$effect(() => {
 		const onlyArticlesAfter = viewState.onlyArticlesAfter;
+		const card = viewState.cardLayout.categories;
+		const categoryIds = articleFilters.ids('categories');
 		void articleCacheStore.fetchCategoriesWithArticles({
-			categoryIds: [],
+			// Explicit ids: the store fetches one page per chosen category and
+			// stops catalog paging. Empty list = full catalog as before.
+			categoryIds,
+			card,
 			createdAtFrom: new Date(onlyArticlesAfter).getTime()
 		});
 	});
 
-	function handleArticleClick(article: ArticleWithTasks) {
+	function handleArticleClick(article: ArticleRecord) {
 		if (!article.url) return;
 		urlRouter(article.url);
 		goto(`/youtube/${encodeURIComponent(article.url)}`);
 	}
 
-	function handleArticleHoverEnter(article: ArticleWithTasks) {
+	function handleArticleHoverEnter(article: ArticleRecord) {
 		viewState.hoveredArticleUrl = article.url ?? null;
 		viewState.hoveredPictureSrc = article.thumbnailSrc ?? null;
 	}
@@ -44,64 +51,56 @@
 	const visibleCategories = $derived(articleCacheStore.categoriesWithArticles);
 </script>
 
-<ProfileList
-	items={visibleCategories}
-	itemTransition={categoryItemTransition}
-	columns
-	columnWidth={CATEGORY_ARTICLE_COLUMN_WIDTH}
-	rowsPerColumn={TAB_PAGE_CONFIG.categories.rowsPerColumn}
-	key={(category) => category.categoryId}
->
-	{#snippet row(category)}
-		<CategoryCard
-			{category}
-			onCategoryClick={handleCategoryClick}
-			onArticleClick={handleArticleClick}
-			onArticleHoverEnter={handleArticleHoverEnter}
-			onArticleHoverLeave={handleArticleHoverLeave}
-		/>
-	{/snippet}
-	{#snippet sentinel()}
+<EntityTab bind:layout={viewState.categoriesListLayout}>
+	{#if viewState.categoriesListLayout === 'row'}
+		<div class="entity-tab__row-content">
+			<CategoryRowList
+				items={visibleCategories}
+				itemTransition={categoryItemTransition}
+				onCategoryClick={handleCategoryClick}
+				hasMore={articleCacheStore.hasMoreCategories}
+				loading={articleCacheStore.loadingCategories}
+				onLoadMore={() => articleCacheStore.loadMoreCategories()}
+			/>
+		</div>
 		{#if articleCacheStore.hasMoreCategories && visibleCategories.length > 0}
 			<LoadMoreSentinel
 				onLoadMore={() => articleCacheStore.loadMoreCategories()}
 				disabled={articleCacheStore.loadingCategories}
 			/>
 		{/if}
-	{/snippet}
-</ProfileList>
-{#if visibleCategories.length === 0}
-	{#if articleCacheStore.loadingCategories}
-		<div class="empty-profiles-container"></div>
 	{:else}
-		<div class="empty-profiles-container">
-			<div class="empty-profiles-pill">No categories</div>
-		</div>
+		<ProfileList
+			items={visibleCategories}
+			itemTransition={categoryItemTransition}
+			key={(category) => category.categoryId}
+		>
+			{#snippet row(category)}
+				<CategoryCard
+					{category}
+					onCategoryClick={handleCategoryClick}
+					onArticleClick={handleArticleClick}
+					onArticleHoverEnter={handleArticleHoverEnter}
+					onArticleHoverLeave={handleArticleHoverLeave}
+				/>
+			{/snippet}
+			{#snippet sentinel()}
+				{#if articleCacheStore.hasMoreCategories && visibleCategories.length > 0}
+					<LoadMoreSentinel
+						onLoadMore={() => articleCacheStore.loadMoreCategories()}
+						disabled={articleCacheStore.loadingCategories}
+					/>
+				{/if}
+			{/snippet}
+		</ProfileList>
 	{/if}
-{/if}
+	{#if visibleCategories.length === 0}
+		<EmptyCard message="No categories" loading={articleCacheStore.loadingCategories} fillHeight />
+	{/if}
+</EntityTab>
 
 <style>
-	.empty-profiles-container {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		width: 100%;
-		height: 100%;
-	}
-
-	.empty-profiles-pill {
-		opacity: 0.6;
-		transition: opacity 0.15s;
-		border: 1px dashed var(--primary-color);
-		border-radius: var(--radius-lg);
-		padding: 7px 20px;
-		color: var(--primary-color);
-		font-weight: bold;
-		font-size: 0.88rem;
-		line-height: 1.2;
-	}
-
-	.empty-profiles-pill:hover {
-		opacity: 1;
+	.entity-tab__row-content {
+		min-width: 0;
 	}
 </style>

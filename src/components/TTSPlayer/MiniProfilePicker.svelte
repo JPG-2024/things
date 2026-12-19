@@ -18,6 +18,8 @@
 		onAction?: () => void;
 		/** Opens the synthesis settings modal for the current context. */
 		onSettings?: () => void;
+		/** `inline` fits the picker inside a settings panel instead of the overlay. */
+		variant?: 'overlay' | 'inline';
 	}
 
 	let {
@@ -30,8 +32,11 @@
 		actionIcon = 'X',
 		actionLabel = 'Close picker',
 		onAction,
-		onSettings
+		onSettings,
+		variant = 'overlay'
 	}: Props = $props();
+
+	const inline = $derived(variant === 'inline');
 
 	const filteredProfiles = $derived(
 		filter.trim() === ''
@@ -53,22 +58,17 @@
 	}
 </script>
 
-<div class="mini-picker" transition:fly={{ duration: 200, y: 40 }}>
+<div
+	class="mini-picker"
+	class:mini-picker--inline={inline}
+	transition:fly={{ duration: 200, y: 40 }}
+>
 	<div class="mini-picker__header">
 		{#if label}
 			<span class="mini-picker__label">{label}</span>
 		{/if}
 		<div class="mini-picker__filter">
-			<Input
-				search={true}
-				bind:value={filter}
-				{placeholder}
-				autofocus={true}
-				onEnter={() => {
-					const first = filteredProfiles[0];
-					if (first) onPick(first);
-				}}
-			/>
+			<Input search={true} bind:value={filter} {placeholder} autofocus={true} />
 		</div>
 		{#if onSettings}
 			<button
@@ -103,7 +103,7 @@
 	{#if filteredProfiles.length === 0}
 		<p class="mini-picker__empty">No matching voices</p>
 	{:else}
-		<WheelStage gap={12} scrollSpeed={10}>
+		<WheelStage gap={12} scrollSpeed={10} rows={2} fadeWithMask>
 			{#each filteredProfiles as profile (profile.id)}
 				{@const isSelected = profile.id === selectedProfileId}
 				<button
@@ -142,7 +142,6 @@
 	.mini-picker {
 		display: flex;
 		flex-direction: column;
-		gap: 0.6rem;
 		width: 100%;
 		align-items: center;
 	}
@@ -150,9 +149,20 @@
 	.mini-picker__header {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: 1rem;
 		width: 50%;
 		min-width: 340px;
+		padding: 1.5rem;
+	}
+
+	.mini-picker--inline .mini-picker__header {
+		width: 100%;
+		min-width: 0;
+		padding: 0 0 0.75rem 0;
+	}
+
+	.mini-picker--inline .mini-picker__empty {
+		padding: 0.25rem 0;
 	}
 
 	.mini-picker__label {
@@ -232,7 +242,7 @@
 	}
 
 	.mini-picker__profile.selected .mini-picker__avatar-wrap {
-		box-shadow: 0 0 0 2px var(--primary-color);
+		/* box-shadow: 0 0 0 2px var(--primary-color); */
 	}
 
 	.mini-picker__avatar {

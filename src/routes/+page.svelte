@@ -3,77 +3,111 @@
 	import Icon from '@/components/Icon.svelte';
 	import LuminousText from '@/components/LuminousText.svelte';
 	import { readClipboardAndHandle } from '@/lib/utils/clipboard';
-	import { getProfileUrl } from '@/lib/utils/youtube';
-	import { profileRunner } from '@/runners/youtube/profileVideosRunner';
-	import { viewState, drawersState, voiceSettingsState } from '@/stores/viewStore.svelte';
-	import type { RawSearchResult } from '@/stores/viewStore.svelte';
+	import {
+		viewState,
+		drawersState,
+		voiceSettingsState,
+		articleFilters,
+		PROFILE_ARTICLE_TABS
+	} from '@/stores/viewStore.svelte';
+	import type { AiProvider, RawSearchResult } from '@/stores/viewStore.svelte';
 	import { tabAnimationStore } from '@/stores/tabAnimationStore.svelte';
+	import type { ProfileArticleTabId } from '@/stores/tabAnimationStore.svelte';
+	import { ttsState } from '@/stores/ttsStore.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
+	import { scrapStore } from '@/stores/scrapStore.svelte';
+	import { loadingStore } from '@/stores/loadingStore.svelte';
+	import { selectedArticlesStore } from '@/stores/selectedArticlesStore.svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import {
 		deleteProfileById,
 		getCategories,
 		mapArticlesFromRecords,
+		searchArticlesByKeywords,
 		type WebStoreArticleRecord
 	} from '@/stores/webStore';
-	import { generateTTSfromArticleURL } from '@/lib/utils/tts';
-	import { ensureAudioContext } from '@/lib/audioContextManager';
 	import ToggleIcon from '@/components/ToggleIcon.svelte';
-	import Tooltip from '@/components/Tooltip.svelte';
-	import Toolbar from '@/components/Toolbar.svelte';
+	import ClipboardChatIcon from '@/components/ClipboardChatIcon.svelte';
+	import { promptState } from '@/stores/promptStore.svelte';
+	import AppTopbar from '@/components/layout/AppTopbar.svelte';
 	import ToolbarDivider from '@/components/ToolbarDivider.svelte';
 	import { startLlamaHealthPolling } from '@/lib/utils/llamaHealth';
+	import { startExternalServicesHealthPolling } from '@/lib/utils/externalServicesHealth';
+	import { tooltip } from '@/lib/actions/tooltip';
 	import ProfileArticleTabs from '@/components/ProfileArticleTabs.svelte';
-	import TabHeader from '@/components/TabHeader.svelte';
+	import ArticleFiltersSidebar from '@/components/ArticleFiltersSidebar.svelte';
 	import Input from '@/components/inputs/Input.component.svelte';
 
-	import { autoHide } from '@/lib/actions/autoHide';
 	import ProfilesTab from './tabs/ProfilesTab.svelte';
 	import CategoriesTab from './tabs/CategoriesTab.svelte';
 	import ArticlesTab from './tabs/ArticlesTab.svelte';
+	import RawTab from './tabs/RawTab.svelte';
+	import MusicTab from './tabs/MusicTab.svelte';
 	import DomainsTab from './tabs/DomainsTab.svelte';
 
-	function rgbToHex(rgb: string): string {
-		const match = rgb.match(/\d+/g);
-		if (!match || match.length < 3) return '#fae4c0';
-		const r = parseInt(match[0]);
-		const g = parseInt(match[1]);
-		const b = parseInt(match[2]);
-		return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+	let searchInput = $state<{ focus: () => void } | null>(null);
+
+	// Focus the page search whenever the filters panel opens (F, icon, typing).
+	$effect(() => {
+		if (articleFilters.filtersPanelVisible) searchInput?.focus();
+	});
+
+	// Manual emptying of the search input rolls back the facets and results it
+	// drove. Kept on the input handler (not a draft effect) so programmatic
+	// clears, such as clicking a category, do not wipe the selected facet.
+	function handleSearchInputChange(value: string) {
+		if (value.trim()) return;
+		articleFilters.clearAll();
+		articleFilters.filtersPanelVisible = false;
 	}
 
-	function handleColorChange(e: Event) {
-		const hex = (e.target as HTMLInputElement).value;
-		const r = parseInt(hex.slice(1, 3), 16);
-		const g = parseInt(hex.slice(3, 5), 16);
-		const b = parseInt(hex.slice(5, 7), 16);
-		viewState.primaryColor = `rgb(${r}, ${g}, ${b})`;
+	// The global Escape hotkey ignores inputs while the panel is closed, so
+	// the search input handles that case itself. With the panel open the global
+	// hotkey still owns "clear filters + close" (it does not ignore inputs).
+	function handleSearchEscape(event: KeyboardEvent) {
+		if (articleFilters.filtersPanelVisible) return;
+		event.preventDefault();
+		event.stopPropagation();
+		if (selectedArticlesStore.selectedUrls.size > 0) {
+			selectedArticlesStore.clear();
+			return;
+		}
+		void articleFilters.openFiltersPanel();
 	}
 
-	function handleBgColorChange(e: Event) {
-		const hex = (e.target as HTMLInputElement).value;
-		const r = parseInt(hex.slice(1, 3), 16);
-		const g = parseInt(hex.slice(3, 5), 16);
-		const b = parseInt(hex.slice(5, 7), 16);
-		viewState.backgroundColor = `rgb(${r}, ${g}, ${b})`;
-	}
+	// Run tokens, not render state: they only feed guard comparisons and the
+	// cancel invoke, never the template.
+	let rawSearchRunSeq = 0;
+	let activeRawSearchRunId = 0;
 
-	function llamaServiceTooltip(
-		name: 'inference' | 'embeddings',
-		label: string,
-		up: boolean
-	): string {
-		const status = viewState.llamaServersStatus.find((entry) => entry.name === name);
-		if (status?.error) return `${label}: ${status.error}`;
-		return `${label} ${up ? 'online' : 'offline'}`;
-	}
-
-	let toolbarEl = $state<HTMLDivElement>();
-
-	async function handleRawSearch(pattern: string) {
+	async function handleRawSearch(pattern: string, force = false) {
 		const trimmed = pattern.trim();
-		if (trimmed.length < 4) return;
+		if (trimmed.length < 3) return;
+		// Single-flight: the committed filter change re-runs this via the
+		// debounced effect ~1 s after the direct call. Skip the re-run when the
+		// same pattern already has results on screen; the button passes
+		// `force` to refresh. Checking `rawSearchResults` (not just the
+		// pattern) lets a cleared search (results = null) run again.
+		if (
+			!force &&
+			trimmed === viewState.rawSearchLastPattern &&
+			viewState.rawSearchResults !== null
+		) {
+			return;
+		}
+		viewState.rawSearchLastPattern = trimmed;
 		viewState.rawSearchLoading = true;
+		const runId = ++rawSearchRunSeq;
+		activeRawSearchRunId = runId;
+		// Per-run id: a stale in-flight run and a fresh one can overlap after a
+		// clear, and a fixed id would let the old finish delete the new entry.
+		const loadingId = `search:raw-content:${runId}`;
+		loadingStore.start(loadingId, {
+			source: 'frontend',
+			module: 'db',
+			label: `raw content: ${trimmed}`,
+			message: 'Searching raw content…'
+		});
 		try {
 			const results = await invoke<
 				Array<{
@@ -85,8 +119,15 @@
 				}>
 			>('search_raw_content', {
 				pattern: trimmed,
-				contextChars: viewState.rawSearchContextChars
+				contextChars: viewState.rawSearchContextChars,
+				runId
 			});
+
+			// One guard covers "superseded" and "cleared": any newer run (or a
+			// filter clear) bumps rawSearchRunSeq. The equality check below is
+			// defense in depth.
+			if (runId !== rawSearchRunSeq) return;
+			if (trimmed !== viewState.unifiedFilter.trim()) return;
 
 			const articles = await mapArticlesFromRecords(results.map((r) => r.article));
 			const articleByUrl = new Map(articles.map((article) => [article.url ?? '', article]));
@@ -103,15 +144,28 @@
 			viewState.rawSearchResults = mapped;
 		} catch (error) {
 			console.warn('[raw-search] error', error);
-			viewState.rawSearchResults = [];
+			loadingStore.fail(loadingId, error instanceof Error ? error.message : String(error));
+			if (runId !== rawSearchRunSeq) return;
+			if (trimmed === viewState.unifiedFilter.trim()) viewState.rawSearchResults = [];
 		} finally {
-			viewState.rawSearchLoading = false;
+			loadingStore.finish(loadingId);
+			// Only the run that is still current may flip the flag: a late
+			// `finally` from a superseded run must not clear the loading state
+			// of the run that replaced it.
+			if (runId === rawSearchRunSeq) viewState.rawSearchLoading = false;
 		}
 	}
 
 	$effect(() => {
 		if (viewState.unifiedFilter.trim().length < 4) {
 			viewState.rawSearchResults = null;
+			// Auto-cancel the in-flight scan. `rawSearchLoading` is untouched on
+			// purpose: the cancelled run returns in milliseconds and its own
+			// `finally` clears it (its runId is still current — no new run
+			// started).
+			if (viewState.rawSearchLoading && activeRawSearchRunId) {
+				void invoke('cancel_raw_search', { runId: activeRawSearchRunId });
+			}
 		}
 	});
 
@@ -122,33 +176,85 @@
 		return () => clearTimeout(timeout);
 	});
 
+	const KEYWORD_SEARCH_DEBOUNCE_MS = 250;
+	const MIN_KEYWORD_SEARCH_CHARS = 2;
+	let keywordSearchGeneration = 0;
+
+	async function runKeywordSearch(
+		generation: number,
+		query: string,
+		profileIds: string[],
+		domainIds: string[],
+		categoryIds: string[],
+		favorite: boolean | undefined
+	) {
+		viewState.keywordSearchLoading = true;
+		try {
+			const articles = await searchArticlesByKeywords({
+				query,
+				profileIds,
+				domainIds,
+				categoryIds,
+				favorite
+			});
+			if (generation !== keywordSearchGeneration) return;
+			viewState.keywordSearchResults = articles;
+		} catch (error) {
+			console.warn('[keyword-search] error', error);
+			if (generation !== keywordSearchGeneration) return;
+			viewState.keywordSearchResults = [];
+		} finally {
+			if (generation === keywordSearchGeneration) viewState.keywordSearchLoading = false;
+		}
+	}
+
+	$effect(() => {
+		const query = viewState.unifiedFilterDraft.trim();
+		const profileIds = articleFilters.ids('profiles');
+		const domainIds = articleFilters.ids('domains');
+		const categoryIds = articleFilters.ids('categories');
+		const favorite = viewState.onlyFavorites ? true : undefined;
+
+		const generation = ++keywordSearchGeneration;
+		if (query.length < MIN_KEYWORD_SEARCH_CHARS) {
+			viewState.keywordSearchResults = null;
+			viewState.keywordSearchLoading = false;
+			return;
+		}
+
+		const timeout = setTimeout(() => {
+			void runKeywordSearch(generation, query, profileIds, domainIds, categoryIds, favorite);
+		}, KEYWORD_SEARCH_DEBOUNCE_MS);
+		return () => clearTimeout(timeout);
+	});
+
+	// Typing reopens the filters panel. The guard keeps mount and manual opens
+	// (F) with an empty input untouched; manual emptying is handled by the
+	// input's onChange so programmatic clears do not wipe selected facets.
+	let filterInputHadText = false;
+	$effect(() => {
+		const hasText = viewState.unifiedFilterDraft.trim().length > 0;
+		if (hasText === filterInputHadText) return;
+		filterInputHadText = hasText;
+		if (!hasText) return;
+		// A clear landing while the panel warms up must not resurrect it.
+		void articleFilters.openFiltersPanel().then(() => {
+			if (!viewState.unifiedFilterDraft.trim()) articleFilters.filtersPanelVisible = false;
+		});
+	});
+
 	async function handleDeleteProfile(profileId: string) {
 		const result = await deleteProfileById(profileId);
 		if (result.success) {
-			if (viewState.activeArticleProfileId === profileId) {
-				viewState.activeArticleProfileId = null;
-			}
-			articleCacheStore.invalidateProfiles();
-			await articleCacheStore.fetchProfilesWithArticles({ force: true });
+			articleFilters.removeById(profileId);
+			articleCacheStore.removeProfile(profileId);
+			await Promise.all([articleCacheStore.refreshProfiles(), articleCacheStore.refreshDomains()]);
 		}
 	}
 
 	async function handleTitleClick() {
 		await readClipboardAndHandle();
 	}
-
-	const sHotkey = createHotkey(
-		'S',
-		async () => {
-			if (!viewState.hoveredArticleUrl) return;
-			void ensureAudioContext();
-			await generateTTSfromArticleURL(viewState.hoveredArticleUrl);
-		},
-		() => ({
-			enabled: viewState.hoveredArticleUrl !== null,
-			ignoreInputs: true
-		})
-	);
 
 	const pHotkey = createHotkey(
 		'P',
@@ -158,12 +264,13 @@
 				(p) => p.name === viewState.hoveredProfileName
 			);
 			if (!profile) return;
-			const profileUrl = getProfileUrl(viewState.hoveredProfileName);
-			await profileRunner(profileUrl, {
-				options: { videosAmount: 1, scrollTimes: 1 }
-			});
+			try {
+				await scrapStore.fetchMissingProfileVideos(profile.id, { maxVideos: 1 });
+			} catch (error) {
+				console.error('Failed to fetch profile videos', error);
+			}
 			articleCacheStore.invalidateProfiles();
-			await articleCacheStore.fetchProfilesWithArticles({ force: true });
+			await articleCacheStore.refreshProfiles();
 		},
 		() => ({
 			enabled: viewState.hoveredProfileName !== null,
@@ -183,36 +290,53 @@
 		})
 	);
 
-	const TAB_ORDER = ['profiles', 'domains', 'categories', 'articles'] as const;
+	// Visual tab order: derived from PROFILE_ARTICLE_TABS so the hotkeys always
+	// match the rendered icon order (ArrowRight moves to the tab on its right,
+	// ArrowLeft to the one on its left). TTS owns the plain arrows while
+	// playback is active (seek), and overlays own them otherwise, so the
+	// switch stays disabled then.
+	const TAB_ORDER: ProfileArticleTabId[] = PROFILE_ARTICLE_TABS.map((tab) => tab.id);
+
+	function switchTab(delta: 1 | -1) {
+		const currentIndex = TAB_ORDER.indexOf(viewState.activeProfileArticleTab);
+		const next = TAB_ORDER[currentIndex + delta];
+		if (!next) return;
+		tabAnimationStore.recordTabChange(next);
+		viewState.activeProfileArticleTab = next;
+	}
 
 	const leftHotkey = createHotkey(
-		'Alt+ArrowLeft',
-		() => {
-			const currentIndex = TAB_ORDER.indexOf(viewState.activeProfileArticleTab);
-			if (currentIndex < TAB_ORDER.length - 1) {
-				const next = TAB_ORDER[currentIndex + 1];
-				tabAnimationStore.recordTabChange(next);
-				viewState.activeProfileArticleTab = next;
-			}
-		},
-		{ ignoreInputs: true, stopPropagation: true, preventDefault: true }
+		'ArrowLeft',
+		() => switchTab(-1),
+		() => ({
+			enabled: !viewState.overlayOpen && !ttsState.isPlaying && !ttsState.isPaused,
+			ignoreInputs: true,
+			stopPropagation: true,
+			preventDefault: true
+		})
 	);
 
 	const rightHotkey = createHotkey(
-		'Alt+ArrowRight',
-		() => {
-			const currentIndex = TAB_ORDER.indexOf(viewState.activeProfileArticleTab);
-			if (currentIndex > 0) {
-				const next = TAB_ORDER[currentIndex - 1];
-				tabAnimationStore.recordTabChange(next);
-				viewState.activeProfileArticleTab = next;
-			}
-		},
-		{ ignoreInputs: true, stopPropagation: true, preventDefault: true }
+		'ArrowRight',
+		() => switchTab(1),
+		() => ({
+			enabled: !viewState.overlayOpen && !ttsState.isPlaying && !ttsState.isPaused,
+			ignoreInputs: true,
+			stopPropagation: true,
+			preventDefault: true
+		})
 	);
 
+	// Global health polling: the flags it writes into `viewState` are rendered
+	// by the Settings modal's Services block, so it runs here (always mounted)
+	// instead of only while the modal is open.
 	$effect(() => {
-		return startLlamaHealthPolling();
+		const stopLlama = startLlamaHealthPolling();
+		const stopExternal = startExternalServicesHealthPolling();
+		return () => {
+			stopLlama();
+			stopExternal();
+		};
 	});
 
 	$effect(() => {
@@ -222,33 +346,49 @@
 	});
 </script>
 
-<div
-	bind:this={toolbarEl}
-	class="dashboard-toolbar-container"
-	use:autoHide={{ scrollContainerId: 'dashboard-content' }}
->
-	<div class="toolbar-row page-topbar">
-		<Toolbar layout="grid" iconSize={18}>
-			<div class="toolbar-left">
-				<LuminousText
-					mode="random"
-					size="1.6rem"
-					onclick={handleTitleClick}
-					aria-label="Paste clipboard URL"
+<AppTopbar layout="dashboard">
+	{#snippet left()}
+		<div class="dashboard-title">
+			<LuminousText
+				mode="random"
+				size="1.4rem"
+				glowOpacity={0.5}
+				onclick={handleTitleClick}
+				aria-label="Paste clipboard URL"
+			>
+				Things
+			</LuminousText>
+		</div>
+		<div class="dashboard-search">
+			<Input
+				type="text"
+				bind:this={searchInput}
+				bind:value={viewState.unifiedFilterDraft}
+				search
+				keepValueOnEnter
+				onChange={handleSearchInputChange}
+				onEnter={() => viewState.commitUnifiedFilter()}
+				onEscape={handleSearchEscape}
+				onFocus={() => void articleFilters.openFiltersPanel()}
+			/>
+			{#if articleFilters.hasClearable}
+				<button
+					type="button"
+					class="filters-trigger"
+					onclick={() => articleFilters.clearAll()}
+					aria-label="Clear article filters"
+					use:tooltip={{ content: 'Clear filters {shift+x}' }}
 				>
-					Things
-				</LuminousText>
-			</div>
-			<div class="toolbar-center">
-				<Input
-					type="text"
-					bind:value={viewState.unifiedFilter}
-					search
-					onShiftEnter={handleRawSearch}
-				/>
-			</div>
-			<div class="toolbar-actions">
-				<!-- 	<button
+					<Icon name="FunnelX" />
+				</button>
+			{/if}
+		</div>
+	{/snippet}
+	{#snippet center()}
+		<ProfileArticleTabs />
+	{/snippet}
+	{#snippet right()}
+		<!-- 	<button
 		type="button"
 		class="settings-trigger"
 		onclick={() => (viewState.collapseProfiles = !viewState.collapseProfiles)}
@@ -256,164 +396,123 @@
 	>
 		<Icon name="ChevronRight" />
 	</button> -->
-				<button type="button" class="settings-trigger" aria-label="Toggle auto speech">
-					<ToggleIcon
-						name="Speech"
-						bind:checked={viewState.autoSpeechEnabled}
-						tooltipProps={{ content: 'auto start voice' }}
-					/>
-				</button>
-				<button type="button" class="settings-trigger" aria-label="Translate to current language">
-					<ToggleIcon
-						name="Languages"
-						bind:checked={viewState.forceLanguageEnabled}
-						tooltipProps={{ content: 'translate to current language' }}
-					/>
-				</button>
+		<button type="button" class="settings-trigger" aria-label="Toggle auto speech">
+			<ToggleIcon
+				name="Speech"
+				bind:checked={viewState.autoSpeechEnabled}
+				tooltipProps={{ content: 'auto start voice' }}
+			/>
+		</button>
+		<button type="button" class="settings-trigger" aria-label="Translate to current language">
+			<ToggleIcon
+				name="Languages"
+				bind:checked={viewState.forceLanguageEnabled}
+				tooltipProps={{ content: 'translate to current language' }}
+			/>
+		</button>
 
-				<button type="button" class="settings-trigger" aria-label="Toggle clipboard TTS">
-					<ToggleIcon
-						name="MessageSquareText"
-						bind:checked={viewState.clipboardTtsEnabled}
-						tooltipProps={{ content: 'read copied text' }}
-					/>
-				</button>
-				<!-- 	<button type="button" class="settings-trigger" aria-label="Toggle show all articles">
-		<ToggleIcon name="Library" bind:checked={viewState.showOnlyRawArticles} size={18} />
-	</button> -->
-				<ToolbarDivider />
-				<button type="button" class="settings-trigger" aria-label="Toggle embeddings generation">
-					<ToggleIcon
-						name="FileDigit"
-						bind:checked={viewState.embeddingsEnabled}
-						tooltipProps={{ content: 'generate embeddings' }}
-					/>
-				</button>
-				<ToolbarDivider />
-				<!-- 					<button
-						type="button"
-						class="settings-trigger"
-						onclick={() => drawersState.open('downloads')}
-						aria-label="Open downloads"
-					>
-						<Icon name="ListMusic" size={18} />
-					</button>
-				<ToolbarDivider /> -->
-				<button
-					type="button"
-					class="settings-trigger"
-					onclick={() => voiceSettingsState.openTts()}
-					aria-label="Open settings"
-				>
-					<Icon name="AudioWaveform" />
-				</button>
+		<button type="button" class="settings-trigger" aria-label="Toggle read copied text">
+			<ToggleIcon
+				name="MessageSquareText"
+				bind:checked={viewState.clipboardTtsEnabled}
+				tooltipProps={{ content: 'read copied text' }}
+			/>
+		</button>
+		<button type="button" class="settings-trigger" aria-label="Toggle capture only on paste">
+			<ToggleIcon
+				name="File"
+				bind:checked={viewState.captureOnlyOnPaste}
+				tooltipProps={{ content: 'capture only (no analysis)' }}
+			/>
+		</button>
+		<ClipboardChatIcon
+			icon="BookOpenText"
+			tooltip="explain clipboard for speech"
+			contextLabel="clipboard"
+			systemPrompt={promptState.resolve('agentExplainSystem')}
+			userPrompt={promptState.resolve('agentExplainUser')}
+			hotkey="E"
+		/>
+		<ToolbarDivider />
+		<button type="button" class="settings-trigger" aria-label="Toggle embeddings generation">
+			<ToggleIcon
+				name="FileDigit"
+				bind:checked={viewState.embeddingsEnabled}
+				tooltipProps={{ content: 'generate embeddings' }}
+			/>
+		</button>
+		<ToolbarDivider />
+		<button
+			type="button"
+			class="settings-trigger"
+			onclick={() => drawersState.open('downloads')}
+			aria-label="Open downloads"
+		>
+			<Icon name="ListMusic" size={18} />
+		</button>
+		<ToolbarDivider />
+		<button
+			type="button"
+			class="settings-trigger"
+			onclick={() => voiceSettingsState.openTts()}
+			aria-label="Open settings"
+		>
+			<Icon name="AudioWaveform" size={25} />
+		</button>
 
-				<button
-					type="button"
-					class="settings-trigger"
-					onclick={() => drawersState.open('settings')}
-					aria-label="Open settings"
-				>
-					<Icon name="Cog" />
-				</button>
+		<button
+			type="button"
+			class="settings-trigger"
+			onclick={() => drawersState.open('settings')}
+			aria-label="Open settings"
+		>
+			<Icon name="SlidersHorizontal" size={25} />
+		</button>
+	{/snippet}
+</AppTopbar>
 
-				<ToolbarDivider />
-
-				<Tooltip
-					content={llamaServiceTooltip(
-						'inference',
-						'Inference service',
-						viewState.inferenceServiceUp
-					)}
-				>
-					<span
-						class="embeddings-health"
-						class:up={viewState.inferenceServiceUp}
-						role="status"
-						aria-label="Inference service status"
-					></span>
-				</Tooltip>
-				<Tooltip
-					content={llamaServiceTooltip(
-						'embeddings',
-						'Embeddings service',
-						viewState.embeddingsServiceUp
-					)}
-				>
-					<span
-						class="embeddings-health"
-						class:up={viewState.embeddingsServiceUp}
-						role="status"
-						aria-label="Embeddings service status"
-					></span>
-				</Tooltip>
-				<Tooltip content="Change primary color">
-					<label class="color-dot-trigger" aria-label="Change primary color">
-						<span class="color-dot" style:background-color={viewState.primaryColor}></span>
-						<input
-							type="color"
-							class="color-picker-input"
-							value={rgbToHex(viewState.primaryColor)}
-							oninput={handleColorChange}
-						/>
-					</label>
-				</Tooltip>
-				<label class="color-dot-trigger" aria-label="Change background color">
-					<span class="color-dot" style:background-color={viewState.backgroundColor}></span>
-					<input
-						type="color"
-						class="color-picker-input"
-						value={rgbToHex(viewState.backgroundColor)}
-						oninput={handleBgColorChange}
-					/>
-				</label>
-			</div>
-		</Toolbar>
-	</div>
-	<div class="toolbar-row tabs-row">
-		<ProfileArticleTabs />
-	</div>
-	{#if viewState.activeProfileArticleTab !== 'articles'}
-		<div class="toolbar-row tab-header-row">
-			<TabHeader />
+<div class="dashboard-container" class:filters-open={articleFilters.filtersPanelVisible}>
+	{#if articleFilters.filtersPanelVisible}
+		<div class="filters-sidebar-slot">
+			<ArticleFiltersSidebar />
 		</div>
 	{/if}
-</div>
-
-<div class="dashboard-container">
-	<div
-		id="dashboard-content"
-		class="dashboard-content"
-		class:has-tab-header={viewState.activeProfileArticleTab !== 'articles'}
-	>
-		{#if viewState.activeProfileArticleTab === 'profiles'}
-			<ProfilesTab />
-		{:else if viewState.activeProfileArticleTab === 'domains'}
-			<DomainsTab />
-		{:else if viewState.activeProfileArticleTab === 'categories'}
-			<CategoriesTab />
-		{:else}
-			<ArticlesTab />
-		{/if}
+	<div id="dashboard-content" class="dashboard-content" class:snap-on={viewState.gridSnapEnabled}>
+		<div class="dashboard-content__inner page-content">
+			{#if viewState.activeProfileArticleTab === 'profiles'}
+				<ProfilesTab />
+			{:else if viewState.activeProfileArticleTab === 'domains'}
+				<DomainsTab />
+			{:else if viewState.activeProfileArticleTab === 'music'}
+				<MusicTab />
+			{:else if viewState.activeProfileArticleTab === 'categories'}
+				<CategoriesTab />
+			{:else if viewState.activeProfileArticleTab === 'raw'}
+				<RawTab />
+			{:else}
+				<ArticlesTab />
+			{/if}
+		</div>
 	</div>
 </div>
 
 <style>
-	.page-topbar {
-		padding: 1rem 0;
-	}
-
-	.toolbar-actions {
+	.dashboard-title {
 		display: flex;
 		align-items: center;
-		justify-self: end;
-	}
-
-	.toolbar-left {
-		display: flex;
-		align-items: center;
-		gap: 2rem;
+		grid-area: title;
 		justify-self: start;
+	}
+
+	.dashboard-search {
+		--search-width: clamp(120px, 14vw, 200px);
+		display: flex;
+		align-items: center;
+		grid-area: search;
+		width: var(--search-width);
+		min-width: 0;
+		flex-shrink: 1;
+		gap: 0.3rem;
 	}
 
 	.settings-trigger {
@@ -426,138 +525,107 @@
 		flex-shrink: 0;
 	}
 
-	.embeddings-health {
-		width: 9px;
-		height: 9px;
-		border-radius: 50%;
-		margin: 0 0.4rem;
-		flex-shrink: 0;
-		background: rgb(255, 140, 109);
-		box-shadow: 0 0 6px rgb(255, 140, 109);
-		transition:
-			background 0.2s,
-			box-shadow 0.2s;
-	}
-
-	.embeddings-health.up {
-		background: rgb(120, 220, 140);
-		box-shadow: 0 0 6px rgb(120, 220, 140);
-	}
-
 	.dashboard-container {
+		/* One minmax(0, 1fr) row gives `.dashboard-content` a definite height,
+		   so its `overflow-y: auto` actually scrolls the article list (and
+		   anchors ArticleList's sticky rail) instead of being clipped by this
+		   box's `overflow: hidden`. With the filters panel open the same grid
+		   splits into a filter column on the left and the results/content
+		   column on the right. */
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
-
-		width: 100%;
-		height: 100vh;
+		grid-template-rows: minmax(0, 1fr);
+		/* Full-bleed: span the viewport (main insets its children by the page
+		   gutter) while `.dashboard-content` re-applies the gutter to the
+		   article grid. */
+		max-width: 100%;
+		align-self: stretch;
+		/* margin-inline: calc(var(--page-gutter-x) * -1); */
+		/* In flow under the header: main is a 100vh flex column, so this fills
+		   the height left by the toolbar. */
+		flex: 1 1 0%;
+		min-height: 0;
 		overflow: hidden;
+		/* 		background-image: linear-gradient(
+			-30deg,
+			rgba(0, 0, 0) 50%,
+			color-mix(in srgb, var(--primary-color) 9%, black)
+		); */
+	}
+
+	.dashboard-container.filters-open {
+		grid-template-columns: clamp(18rem, 24vw, 26rem) minmax(0, 1fr);
+	}
+
+	.filters-sidebar-slot {
+		min-width: 0;
+		min-height: 0;
+		overflow: hidden;
+		background: var(--toolbar-gradient);
 	}
 
 	.dashboard-content {
+		min-width: 0;
+		min-height: 0;
 		overflow-y: auto;
-		padding-top: 7rem;
+
+		padding-inline: var(--page-gutter-x);
 	}
 
-	.dashboard-content.has-tab-header {
-		padding-top: 16.75rem;
+	.dashboard-content__inner {
+		min-width: 0;
 	}
 
-	.dashboard-toolbar-container {
-		position: fixed;
-		top: 0;
-		right: 0;
-		left: 0;
-		z-index: 10;
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		width: 100%;
-		margin: 0 auto;
-		padding: 0.2rem 2rem 2rem;
-		background: linear-gradient(
-			color-mix(in srgb, var(--primary-color), black 92%),
-			rgba(9, 9, 9, 1),
-			rgba(9, 9, 9, 1),
-			transparent
-		);
-		opacity: 1;
-		transition:
-			transform 250ms ease-out,
-			opacity 250ms ease-out,
-			height 250ms ease-out,
-			padding 250ms ease-out;
+	/* Opt-in row snapping of the entity grid (Settings → Cards → Grid). The
+	   grid rows are static while scrolling, so their snap points never move.
+	   `proximity`, not `mandatory`: rows differ in height and a row taller
+	   than the viewport would trap the scroll otherwise. */
+	.dashboard-content.snap-on {
+		scroll-snap-type: y proximity;
 	}
 
-	.toolbar-row {
-		display: flex;
-		align-items: center;
-		width: 100%;
+	/* Below ~1200px the header tracks are rearranged by AppTopbar; only the
+	   search needs to stretch on this side. */
+	@media (max-width: 1200px) {
+		.dashboard-search {
+			width: 100%;
+		}
 	}
 
-	.tabs-row {
-		justify-content: center;
+	/* Even narrower: the search drops to its own row as it did before, while
+	   the tabs stay on the last row. */
+	@media (max-width: 1000px) {
+		.dashboard-search {
+			max-width: 40rem;
+			margin-inline: auto;
+		}
 	}
 
-	.toolbar-center {
-		display: flex;
-		align-items: center;
-		justify-self: center;
-		width: 340px;
-		padding: 0 1rem;
+	@media (max-width: 700px) {
+		.dashboard-search {
+			max-width: none;
+		}
 	}
 
-	.filters-row {
-		justify-content: center;
-		gap: 1.5rem;
+	/* Search input stretches to fill the center slot next to the filter icon. */
+	.dashboard-search :global(.search-wrapper) {
+		flex: 1;
 	}
 
-	.dashboard-toolbar-container:global(.hidden) {
-		transform: translateY(-100%);
-		opacity: 0;
-		pointer-events: none;
-		height: 0;
-		padding-top: 0;
-		padding-bottom: 0;
-		overflow: hidden;
-	}
-
-	.color-dot-trigger {
+	.filters-trigger {
 		all: unset;
-		position: relative;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		cursor: pointer;
-		padding: 0.45rem;
+		padding: 0.35rem;
 		flex-shrink: 0;
+		/* Only mounted while a facet is active, so it is always "lit". The
+		   shadow snaps on hover: animating `filter` repaints every frame. */
+		filter: drop-shadow(0 0 6px var(--primary-color));
 	}
 
-	.color-dot {
-		display: block;
-		width: 15px;
-		height: 15px;
-		flex-shrink: 0;
-		border-radius: 50%;
-		border: 1px solid color-mix(in srgb, var(--primary-color) 60%, transparent);
-		box-shadow: 0 0 6px color-mix(in srgb, var(--primary-color) 35%, transparent);
-		transition:
-			box-shadow 0.15s,
-			transform 0.15s;
-	}
-
-	.color-dot-trigger:hover .color-dot {
-		box-shadow: 0 0 10px color-mix(in srgb, var(--primary-color) 60%, transparent);
-		transform: scale(1.05);
-	}
-
-	.color-picker-input {
-		position: absolute;
-		inset: 0;
-		opacity: 0;
-		width: 100%;
-		height: 100%;
-		cursor: pointer;
-		border: none;
-		padding: 0;
+	.filters-trigger:hover {
+		filter: drop-shadow(0 0 10px var(--primary-color));
 	}
 </style>

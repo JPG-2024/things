@@ -10,6 +10,7 @@
 		"dialog:default",
 		"opener:default",
 		"store:default",
+		"log:default",
 		{
 			"identifier": "http:default",
 			"allow": [
@@ -19,7 +20,8 @@
 				{ "url": "http://127.0.0.1:8000/*" },
 				{ "url": "http://192.168.0.103:8001/*" },
 				{ "url": "http://192.168.0.103:8083/*" },
-				{ "url": "https://i.ytimg.com/*" }
+				{ "url": "https://i.ytimg.com/*" },
+				{ "url": "https://opencode.ai/inference/*" }
 			]
 		}
 	]

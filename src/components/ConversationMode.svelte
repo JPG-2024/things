@@ -12,6 +12,7 @@
 	} from '@/lib/utils/inference/chat-completions-provider';
 	import { ttsState } from '@/stores/ttsStore.svelte';
 	import { drawersState, viewState } from '@/stores/viewStore.svelte';
+	import { cloneAgent, resolveAgentSystemPrompt } from '@/runners/agent/definitions';
 	import {
 		getAudioContext,
 		ensureAudioContext,
@@ -166,13 +167,10 @@
 			return;
 		}
 
-		const extraPrompt = viewState.conversationExtraUserPrompt.trim();
-		const finalText = extraPrompt ? `${extraPrompt}\n${text.trim()}` : text.trim();
-
 		const userMsg: ConvMessage = {
 			id: generateId(),
 			role: 'user',
-			content: finalText
+			content: text.trim()
 		};
 		messages.push(userMsg);
 		void scrollToBottom();
@@ -193,8 +191,14 @@
 		messages.push(assistantMsg);
 		void scrollToBottom();
 
+		// The transcribed sentence is sent as-is: the agent's prompt is the only
+		// instruction layer of the voice mode.
+		const agent = cloneAgent(viewState.activeChatAgent);
 		const historyForApi: LlamaChatMessage[] = [
-			{ role: 'system', content: viewState.conversationSystemPrompt }
+			{
+				role: 'system',
+				content: resolveAgentSystemPrompt(agent)
+			}
 		];
 		for (const m of messages) {
 			if (m.id === assistantId) break;
@@ -208,11 +212,11 @@
 				{
 					model: 'llama-server',
 					messages: historyForApi,
-					temperature: viewState.conversationTemperature,
-					max_completion_tokens: viewState.conversationMaxTokens,
-					top_p: viewState.conversationTopP,
-					frequency_penalty: viewState.conversationFrequencyPenalty,
-					presence_penalty: viewState.conversationPresencePenalty
+					temperature: agent.sampling.temperature,
+					max_completion_tokens: agent.sampling.maxTokens,
+					top_p: agent.sampling.topP,
+					frequency_penalty: agent.sampling.frequencyPenalty,
+					presence_penalty: agent.sampling.presencePenalty
 				},
 				{
 					signal: abortController.signal,

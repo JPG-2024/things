@@ -1,6 +1,12 @@
 {
 	"version": 1,
 	"skills": {
+		"analyze": {
+			"source": "softspark/ai-toolkit",
+			"sourceType": "github",
+			"skillPath": "app/skills/analyze/SKILL.md",
+			"computedHash": "55aaa68f21c0b4ee6e276ead61e542ed30333c821bea6f045af9c31756aed2e0"
+		},
 		"grill-me": {
 			"source": "mattpocock/skills",
 			"sourceType": "github",

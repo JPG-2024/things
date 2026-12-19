@@ -1,19 +1,20 @@
 <script lang="ts">
 	import Card from '@/components/Card.svelte';
 	import Icon from '@/components/Icon.svelte';
-	import { viewState } from '@/stores/viewStore.svelte';
+	import ProfileThumb from '@/components/ProfileThumb.svelte';
+	import { viewState, articleFilters } from '@/stores/viewStore.svelte';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
-	import { navigate, toVTName } from '@/lib/utils/url';
+	import { navigate, openProfile, toVTName } from '@/lib/utils/url';
+	import { VIEW_TRANSITIONS_ENABLED } from '@/lib/utils/vtNames';
 	import {
 		deleteProfileById,
 		getArticlesWithoutProfile,
 		getProfiles,
-		type ArticleWithTasks,
+		type ArticleRecord,
 		type ArticleProfile
 	} from '@/stores/webStore';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { onMount } from 'svelte';
-	import { goto } from '$app/navigation';
 
 	interface Props {
 		categoryId: string;
@@ -24,7 +25,7 @@
 
 	let { categoryId, name = '', showTitle = false, onDeleted }: Props = $props();
 
-	let articles = $state<ArticleWithTasks[]>([]);
+	let articles = $state<ArticleRecord[]>([]);
 	let profile = $state<ArticleProfile | null>(null);
 	let isLoading = $state(false);
 	let isDeleting = $state(false);
@@ -56,7 +57,7 @@
 		loadData();
 	}
 
-	async function handleNavigateToArticle(article: ArticleWithTasks) {
+	async function handleNavigateToArticle(article: ArticleRecord) {
 		if (!article.url) return;
 		viewState.currentProfileId = categoryId;
 		await urlRouter(article.url);
@@ -64,7 +65,7 @@
 	}
 
 	function handleNavigateToProfile() {
-		goto(`/profile/${categoryId}`);
+		void openProfile(categoryId);
 	}
 
 	async function handleDeleteProfile() {
@@ -73,10 +74,8 @@
 		try {
 			const result = await deleteProfileById(categoryId);
 			if (result.success) {
-				if (viewState.activeArticleProfileId === categoryId) {
-					viewState.activeArticleProfileId = null;
-				}
-				articleCacheStore.invalidate();
+				articleFilters.removeById(categoryId);
+				articleCacheStore.removeProfile(categoryId);
 				await onDeleted?.(categoryId);
 			}
 		} finally {
@@ -117,19 +116,17 @@
 		{#if articles.length}
 			<div class="img-flex">
 				{#if profile?.profilePictureSrc}
-					<button
-						type="button"
-						class="avatar-button"
-						onclick={handleNavigateToProfile}
-						aria-label={`View all articles from ${name}`}
-					>
-						<img
+					<div class="avatar-button">
+						<ProfileThumb
 							src={profile.profilePictureSrc}
 							alt={name}
-							class="profile-avatar"
-							style={`view-transition-name: vt-profile-${toVTName(categoryId)}`}
+							tooltip={name}
+							profileId={categoryId}
+							ariaLabel={`View all articles from ${name}`}
+							size={50}
+							onClick={handleNavigateToProfile}
 						/>
-					</button>
+					</div>
 				{/if}
 				{#each articles as article (article.url)}
 					<button
@@ -142,7 +139,9 @@
 							src={article.thumbnailSrc}
 							alt="Article"
 							class="mini-img"
-							style={`view-transition-name: vt-main-image-${toVTName(article.url ?? '')}`}
+							style={VIEW_TRANSITIONS_ENABLED
+								? `view-transition-name: vt-main-image-${toVTName(article.url ?? '')}`
+								: undefined}
 						/>
 					</button>
 				{/each}
@@ -248,24 +247,14 @@
 		display: block;
 	}
 
-	.profile-avatar {
-		width: 50px;
-		height: 50px;
-		border-radius: 100%;
-		object-fit: cover;
-		flex-shrink: 0;
-		margin-right: 0.5rem;
-	}
-
 	.avatar-button {
-		all: unset;
-		cursor: pointer;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
 		border-radius: 50%;
 		transition: transform 0.2s;
 		min-width: 100px;
+		margin-right: 0.5rem;
 	}
 
 	.avatar-button:hover {

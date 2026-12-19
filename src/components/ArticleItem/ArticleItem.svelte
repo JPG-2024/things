@@ -1,22 +1,51 @@
 <script lang="ts">
-	import type { ArticleWithTasks } from '@/stores/webStore';
+	import { page } from '$app/state';
+	import { openProfile } from '@/lib/utils/url';
+	import type { ArticleRecord } from '@/stores/webStore';
 	import { viewState } from '@/stores/viewStore.svelte';
 	import type { ArticleContentMode, LayoutKey, RawSearchMatch } from '@/stores/viewStore.svelte';
+	import Icon from '@/components/Icon.svelte';
+	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import ArticleItemRow from './ArticleItemRow.svelte';
-	import ArticleItemGrid3 from './ArticleItemGrid3.svelte';
 	import ArticleItemGrid from './ArticleItemGrid.svelte';
+	import { ARTICLE_THUMBNAIL_SIZES, type ArticleThumbnailSize } from '@/constants';
+	import { playerStore } from '@/stores/playerStore.svelte';
 
 	interface Props {
-		article: ArticleWithTasks;
+		article: ArticleRecord;
 		contentMode?: ArticleContentMode;
 		thumbnailOnly?: boolean;
+		/** Fixed preset for the thumbnail box; `fill` keeps it fluid (16:9, 100% wide). */
+		thumbnailSize?: ArticleThumbnailSize;
 		thumbnailWidth?: number;
 		thumbnailHeight?: number;
+		/** Shows the unread dot over the thumbnail. */
+		unread?: boolean;
+		/** Tooltip content shown when hovering the thumbnail. */
+		tooltip?: string | null;
 		layoutKey?: LayoutKey;
-		marked?: boolean;
+		selected?: boolean;
 		matchSnippet?: RawSearchMatch;
-		onClick: (article: ArticleWithTasks) => void;
-		onHoverEnter: (article: ArticleWithTasks) => void;
+		/**
+		 * Renders the favorite star at the card's top-right corner. Opt-in so
+		 * star-less surfaces (EntityCard previews) keep the plain button root.
+		 */
+		showFavorite?: boolean;
+		/**
+		 * Renders the profile/domain thumb at the card's corner; with a profile
+		 * on the record the thumb opens the profile page (the raw-text fallback
+		 * shows the same icon the Topbar uses in postview). Opt-in so non-list
+		 * surfaces (EntityCard previews) keep the plain card.
+		 */
+		showProfileThumb?: boolean;
+		/** Current favorite state; a saved favorite keeps the star visible. */
+		favorite?: boolean;
+		/** Fired by the star button; wiring lives with the caller. */
+		onToggleFavorite?: (article: ArticleRecord) => void;
+		/** Keeps the YouTube play affordance visible without hover. */
+		showPlayAlways?: boolean;
+		onClick: (article: ArticleRecord) => void;
+		onHoverEnter: (article: ArticleRecord) => void;
 		onHoverLeave: () => void;
 	}
 
@@ -24,116 +53,186 @@
 		article,
 		contentMode = undefined,
 		thumbnailOnly = false,
+		thumbnailSize = undefined,
 		thumbnailWidth = undefined,
 		thumbnailHeight = undefined,
+		unread = false,
+		tooltip = null,
 		layoutKey,
-		marked = false,
+		selected = false,
 		matchSnippet = undefined,
+		showFavorite = false,
+		showProfileThumb = false,
+		favorite = false,
+		onToggleFavorite = undefined,
+		showPlayAlways = false,
 		onClick,
 		onHoverEnter,
 		onHoverLeave
 	}: Props = $props();
 
 	const isRowMode = $derived(layoutKey === 'row');
-	const isFixedThumb = $derived(thumbnailWidth !== undefined && thumbnailHeight !== undefined);
+	const presetSize = $derived(
+		thumbnailSize && thumbnailSize !== 'fill' ? ARTICLE_THUMBNAIL_SIZES[thumbnailSize] : undefined
+	);
+
+	const resolvedThumbnailWidth = $derived(thumbnailWidth ?? presetSize?.width);
+	const resolvedThumbnailHeight = $derived(thumbnailHeight ?? presetSize?.height);
+	const isFixedThumb = $derived(
+		resolvedThumbnailWidth !== undefined && resolvedThumbnailHeight !== undefined
+	);
 
 	// Category previews force thumbnail-only; otherwise the grid-wide preference
 	// (cycled from the masonry toolbar) decides what is rendered.
 	const mode = $derived(
 		contentMode ?? (thumbnailOnly ? 'thumbnail' : viewState.masonryArticlesContentMode)
 	);
-	// Text follows the content mode: `both` (row, grid-3) and `title` always show
-	// text, `thumbnail` (grid) shows only the thumbnail slot. In grid-3 `both` with
-	// no image the text renders alone; in row the empty placeholder sits beside it.
+	// Text follows the content mode: `both` (row) and `title` always show text,
+	// `thumbnail` (grid) shows only the thumbnail slot. In row the empty
+	// placeholder sits beside the text.
 	const showThumbnail = $derived(mode !== 'title');
-	const showText = $derived(mode !== 'thumbnail');
+	const showText = $derived(mode !== 'thumbnail' || matchSnippet !== undefined);
 
-	const categories = $derived(
-		(article.persistedTasks?.find((t) => t.id === 'category')?.data as string[] | undefined) ?? []
+	// The profile page's topbar already names and shows the profile, so the
+	// card's corner attribution (avatar or raw-text badge) is redundant on
+	// /profile/* — every other surface keeps it.
+	const onProfileRoute = $derived(page.route.id === '/profile/[profileId]');
+
+	// The corner block paints when there is something to show: the avatar, or
+	// the raw-text fallback badge for `raw-` articles.
+	const hasCornerThumb = $derived(!!article.profilePictureSrc || !!article.url?.startsWith('raw-'));
+	const showCornerThumb = $derived(showProfileThumb && !onProfileRoute && hasCornerThumb);
+	// Rows carry the id in both fields (`profileId` is mapped from `profile`),
+	// so either one identifies the profile the corner thumb opens.
+	const profileThumbId = $derived(article.profileId ?? article.profile ?? null);
+	// Raw articles (and rows missing the picture) keep the corner decorative:
+	// no invisible focusable button is ever created.
+	const openableCorner = $derived(
+		showCornerThumb && profileThumbId !== null && !!article.profilePictureSrc
 	);
 
-	function shuffle<T>(list: T[]): T[] {
-		const copy = [...list];
-		for (let i = copy.length - 1; i > 0; i--) {
-			const j = Math.floor(Math.random() * (i + 1));
-			[copy[i], copy[j]] = [copy[j], copy[i]];
-		}
-		return copy;
+	/** The corner thumb opens the profile page. It hangs off the card as a
+	 *  sibling (the star's pattern), so the click never reaches the card's
+	 *  own `handleCardClick`. */
+	function handleProfileClick(): void {
+		if (!profileThumbId) return;
+		void openProfile(profileThumbId);
 	}
 
-	const someTopics = $derived.by(() => {
-		const task = article.persistedTasks?.find((t) => t.id === 'analysis');
-		const data = task?.data as unknown;
-		if (Array.isArray(data)) {
-			return data.filter((q): q is string => typeof q === 'string');
-		}
-		if (!data || typeof data !== 'object') return [];
-		const topics = (data as Record<string, unknown>).topics;
-		if (Array.isArray(topics)) {
-			return topics.filter((q): q is string => typeof q === 'string');
-		}
-		return [];
-	});
+	// Title rendered below the thumbnail. Only the ArticleList thumbnail-only
+	// mode opts in: EntityCard passes `thumbnailOnly` for its small preview
+	// grids and stays caption-less. Without an image the placeholder already
+	// shows the title, so the label is skipped there. The tooltip is dropped
+	// here so hovering does not show the same title twice.
+	const showThumbnailTitle = $derived(
+		!thumbnailOnly && mode === 'thumbnail' && showThumbnail && !showText && !!article.thumbnailSrc
+	);
 
-	// shuffled picks are memoized per article+question-count so unrelated article
-	// object updates (store refreshes) don't re-shuffle and re-wrap the pills. It
-	// lives in the shell (not ArticleTopics) so switching layout/content mode —
-	// which remounts the layout subtree — does not pick a new pair.
-	let randomTopicsKey = '';
-	let randomTopicsMemo: string[] = [];
-	const randomTopics = $derived.by(() => {
-		const key = `${article.url ?? ''}:${someTopics.length}`;
-		if (key !== randomTopicsKey) {
-			randomTopicsKey = key;
-			randomTopicsMemo = shuffle(someTopics).slice(0, 2);
+	// El título se ofrece como tooltip cuando la tarjeta oculta el texto (modo
+	// thumbnail), salvo que un caller pase un tooltip explícito. Centralizado aquí
+	// para que todos los layouts y páginas que usan ArticleItem lo hereden.
+	const resolvedTooltip = $derived(
+		tooltip ?? (showThumbnail && !showText && !showThumbnailTitle ? (article.title ?? null) : null)
+	);
+
+	/** Shift+click plays the article straight in the floating player, skipping
+	 * the reading view (the article stays unread). Only YouTube URLs have a
+	 * player; on anything else the modifier is a no-op. Plain click is
+	 * untouched and goes through the caller's `onClick`. */
+	function handleCardClick(event: MouseEvent): void {
+		if (event.shiftKey) {
+			// Non-video URLs are a no-op, matching the old early return.
+			playerStore.openFromUrl(article.url, article.thumbnailSrc);
+			return;
 		}
-		return randomTopicsMemo;
-	});
+		onClick(article);
+	}
 </script>
 
-<button
-	type="button"
-	class="article-card {layoutKey ?? ''}"
-	class:marked-for-delete={marked}
-	class:fixed-thumb-card={isFixedThumb}
-	style={isFixedThumb
-		? `--fixed-thumb-w: ${thumbnailWidth}px; --fixed-thumb-h: ${thumbnailHeight}px;`
-		: undefined}
-	onclick={() => onClick(article)}
-	onmouseenter={() => onHoverEnter(article)}
-	onmouseleave={onHoverLeave}
-	aria-label="View article"
->
-	{#if isRowMode}
-		<ArticleItemRow
-			{article}
-			{categories}
-			{showThumbnail}
-			{showText}
-			{matchSnippet}
-			topics={randomTopics}
-		/>
-	{:else if layoutKey === 'grid-3'}
-		<ArticleItemGrid3
-			{article}
-			{categories}
-			{showThumbnail}
-			{showText}
-			topics={randomTopics}
-			{matchSnippet}
-		/>
-	{:else}
-		<ArticleItemGrid
-			{article}
-			{categories}
-			{showThumbnail}
-			{showText}
-			{isFixedThumb}
-			topics={randomTopics}
-			{matchSnippet}
-		/>
-	{/if}
-</button>
+{#snippet cardButton()}
+	<button
+		type="button"
+		class="article-card {layoutKey ?? ''}"
+		class:selected
+		class:fixed-thumb-card={isFixedThumb}
+		style={isFixedThumb ? `--fixed-thumb-w: ${resolvedThumbnailWidth}px;` : undefined}
+		onclick={handleCardClick}
+		onmouseenter={() => onHoverEnter(article)}
+		onmouseleave={onHoverLeave}
+		aria-label="View article"
+	>
+		{#if isRowMode}
+			<ArticleItemRow
+				{article}
+				{showThumbnail}
+				{showText}
+				{matchSnippet}
+				tooltip={resolvedTooltip}
+				{unread}
+				{showPlayAlways}
+			/>
+		{:else}
+			<ArticleItemGrid
+				{article}
+				{showThumbnail}
+				{showText}
+				{isFixedThumb}
+				thumbWidth={resolvedThumbnailWidth}
+				thumbHeight={resolvedThumbnailHeight}
+				{unread}
+				tooltip={resolvedTooltip}
+				{matchSnippet}
+				showTitle={showThumbnailTitle}
+				{showPlayAlways}
+			/>
+		{/if}
+	</button>
+{/snippet}
+
+<!-- The star and the profile thumb cannot nest inside the card (a <button> in
+     a <button> is invalid HTML), so these surfaces wrap the card in a
+     positioned container and hang the controls off it as siblings. -->
+{#if showFavorite || showCornerThumb}
+	<div class="article-item">
+		{@render cardButton()}
+		{#if showFavorite}
+			<button
+				type="button"
+				class="article-star"
+				class:favorite
+				onclick={() => onToggleFavorite?.(article)}
+				aria-label={favorite ? 'Remove from favorites' : 'Add to favorites'}
+			>
+				<Icon
+					name="Star"
+					size={16}
+					color="yellow"
+					tooltipProps={{ content: favorite ? 'remove favorite' : 'add favorite' }}
+				/>
+			</button>
+		{/if}
+		{#if showCornerThumb}
+			<!-- Attribution at the card corner, a sibling of the card button so a
+			     profile click never opens the article. The button only exists
+			     when the profile is openable (hover is forwarded); raw articles
+			     get ProfileThumb's built-in badge, which stays non-interactive. -->
+			<span class="article-profile-thumb">
+				<ProfileThumb
+					src={article.profilePictureSrc}
+					size={30}
+					ariaLabel="Open profile"
+					profileId={profileThumbId}
+					onClick={openableCorner ? handleProfileClick : undefined}
+					onMouseEnter={() => onHoverEnter(article)}
+					onMouseLeave={onHoverLeave}
+					fallback={article.url?.startsWith('raw-') ? 'badge' : null}
+				/>
+			</span>
+		{/if}
+	</div>
+{:else}
+	{@render cardButton()}
+{/if}
 
 <style>
 	.article-card {
@@ -142,60 +241,35 @@
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
-		transition: transform 0.15s;
 		font-size: 1rem;
-		border-radius: var(--radius-md);
 		box-sizing: border-box;
 		width: 100%;
 		min-width: 0;
 		max-width: 100%;
 		position: relative;
-	}
-
-	.article-card {
 		--keywords-font-size: 0.7rem;
 		--pill-font-size: 0.6rem;
 		--pill-text-color: rgb(163, 162, 162);
 	}
 
-	.article-card.grid-3 {
-		background-image: linear-gradient(
-			145deg,
-			color-mix(in srgb, var(--primary-color) 15%, transparent),
-			color-mix(in srgb, var(--bg-color) 15%, transparent),
-			rgba(0, 0, 0),
-			rgba(0, 0, 0)
-		);
-		padding: 14px 16px;
-	}
-
 	.article-card.row {
-		padding: 0 1rem;
 		border: none;
 	}
 
-	.article-card:hover :global(.article-thumbnail) {
-		opacity: 1;
+	/* Selection feedback: a primary-color tone over the thumbnail (image or
+	   placeholder) instead of tinting the whole card. */
+	.article-card.selected :global(.article-thumbnail-container)::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		background: color-mix(in srgb, var(--primary-color) 35%, transparent);
+		pointer-events: none;
+		z-index: 5;
 	}
 
-	.article-card.marked-for-delete {
-		--bg-color: red;
-		border-top-color: red;
-		background: rgba(255, 0, 0, 0.18);
-	}
-
-	.article-card.marked-for-delete.grid-3 {
-		background-image: linear-gradient(
-			180deg,
-			color-mix(in srgb, red 20%, transparent),
-			rgba(0, 0, 0),
-			rgba(0, 0, 0)
-		);
-		background-color: rgba(255, 0, 0, 0.18);
-	}
-
-	.article-card.marked-for-delete.row {
-		background: rgba(255, 0, 0, 0.25);
+	.article-card.selected :global(.article-thumbnail) {
+		filter: saturate(1.2) contrast(1.05);
 	}
 
 	.article-card.fixed-thumb-card {
@@ -204,5 +278,82 @@
 		min-width: var(--fixed-thumb-w);
 		max-width: var(--fixed-thumb-w);
 		padding: 0;
+	}
+
+	/* Positioned shell for the star sibling; must behave like the card for
+	   layout purposes (grid cells, masonry width). */
+	.article-item {
+		position: relative;
+		width: 100%;
+		min-width: 0;
+	}
+
+	/* Star at the card's top-right corner. Hidden until hover unless the
+	   article is already a favorite. In grid mode that corner belongs to the
+	   unread dot, so the override below steps the star beneath it. */
+	.article-star {
+		position: absolute;
+		top: 0.25rem;
+		right: 0.25rem;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0;
+		background: none;
+		border: none;
+		cursor: pointer;
+		line-height: 0;
+		z-index: 9;
+		opacity: 0;
+		transition:
+			opacity 0.15s,
+			transform 0.15s;
+	}
+
+	/* Grid cards: the fixed thumbnail fills the card, so the unread dot
+	   (top-right of the thumb) and the star (top-right of the card shell)
+	   land on the same point. Step the star below the dot; row cards keep the
+	   corner because their text column already separates the two. */
+	.article-card.fixed-thumb-card + .article-star {
+		top: 1.5rem;
+	}
+
+	.article-item:hover .article-star,
+	.article-star.favorite,
+	.article-star:focus-visible {
+		opacity: 1;
+	}
+
+	.article-star :global(svg) {
+		fill: transparent;
+	}
+
+	.article-star.favorite :global(svg) {
+		fill: yellow;
+	}
+
+	/* Profile/domain attribution at the card's corner (the star mirrors it at
+	   the top-right). Absolute inside the `.article-item` wrapper, which is the
+	   same box as the card, so it never changes the measured cell height.
+	   z-index 6 paints over the selection tint (5) and below the unread dot
+	   (8) and the star (9). The wrapper only positions; the button comes from
+	   ProfileThumb. */
+	.article-profile-thumb {
+		position: absolute;
+		left: -2rem;
+		top: 0.25rem;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		line-height: 0;
+		z-index: 6;
+	}
+
+	/* Row cards: the thumb fills the card height, so center the favicon on it
+	   instead of pinning it to the corner like the grid. The star renders
+	   between the card and the thumb, hence the general sibling combinator. */
+	.article-card.row ~ .article-profile-thumb {
+		top: 50%;
+		transform: translateY(-50%);
 	}
 </style>

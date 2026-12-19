@@ -1,70 +1,38 @@
 <script lang="ts">
-	import type { TaskComponentProps } from '@/types/taskRunner.types';
-	import type { YouTubePlayerContext } from '@/runners/youtube/tasks/youtubeTasks.shared';
-	import { fade } from 'svelte/transition';
+	import type { YouTubePlayerContext } from '@/types/youtube.types';
+	import { playerStore } from '@/stores/playerStore.svelte';
 	import { toThumbnailVTName } from '@/lib/utils/url';
 
 	type Props = {
-		data?: YouTubePlayerContext;
-		componentProps?: TaskComponentProps;
+		data?: Partial<YouTubePlayerContext>;
 	};
 
-	let { data = undefined, componentProps = {} }: Props = $props();
+	let { data = undefined }: Props = $props();
 
-	let showIframe = $state(false);
 	const playerData = $derived<Partial<YouTubePlayerContext>>(data ?? {});
 
-	void componentProps;
+	function openInFloatingPlayer(): void {
+		if (!playerData.videoId) return;
+		playerStore.open(playerData as YouTubePlayerContext);
+	}
 </script>
 
-<div class="yt-wrapper" transition:fade={{ duration: 200 }}>
-	{#if showIframe}
-		<iframe
-			class="yt-video"
-			src={`https://www.youtube-nocookie.com/embed/${playerData.videoId || ''}?autoplay=1&rel=0&modestbranding=1`}
-			title="YouTube video player"
-			frameborder="0"
-			allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; web-share"
-			allowfullscreen
-		></iframe>
-	{:else}
-		<button
-			class="yt-thumbnail-btn"
-			onclick={() => {
-				showIframe = true;
-			}}
-			aria-label="Play video"
-		>
-			<img
-				src={playerData.thumbnailImageSrc}
-				alt="YouTube thumbnail"
-				class="yt-thumbnail"
-				style={playerData.thumbnailImageSrc
-					? `view-transition-name: ${toThumbnailVTName(playerData.url ?? '')}`
-					: undefined}
-			/>
-		</button>
+<div class="yt-wrapper">
+	<button class="yt-thumbnail-btn" onclick={openInFloatingPlayer} aria-label="Play video">
+		<img src={playerData.thumbnailImageSrc} alt="YouTube thumbnail" class="yt-thumbnail" />
+	</button>
 
-		<button
-			class="yt-play"
-			onclick={() => {
-				showIframe = true;
-			}}
-			aria-label="Play video"
-			title="Play video"
-		>
-			▶
-		</button>
-	{/if}
+	<button class="yt-play" onclick={openInFloatingPlayer} aria-label="Play video" title="Play video">
+		▶
+	</button>
 </div>
 
 <style>
 	/* Wrapper with 16:9 aspect ratio for responsive player */
 	.yt-wrapper {
 		position: relative;
-		width: 100%;
-		border-radius: var(--radius-md);
-		padding: 1rem;
+		width: 110%;
+		border-radius: var(--radius-lg);
 		overflow: hidden;
 		border: none;
 	}
@@ -74,7 +42,6 @@
 		display: block;
 		padding-top: 56.25%; /* 16:9 */
 		content: '';
-		border-radius: var(--radius-md);
 	}
 
 	.yt-wrapper img {
@@ -82,27 +49,16 @@
 		top: 0%;
 		left: 0;
 		right: auto;
-		width: 100%;
-		height: 80%;
-		object-fit: cover;
-		border-radius: var(--radius-lg);
-	}
-
-	/* Make iframe fill the wrapper */
-	.yt-wrapper .yt-video {
-		position: absolute;
-		top: 0;
-		left: 0;
-		width: 100%;
+		width: 120%;
 		height: 100%;
-		border: 0;
+		object-fit: cover;
 	}
 
 	.yt-thumbnail-btn {
 		position: absolute;
 		inset: 0;
-		width: 100%;
-		height: 100%;
+		width: 220px;
+		height: 120px;
 		padding: 0;
 		border: none;
 		background: transparent;
@@ -127,7 +83,6 @@
 		height: 80px;
 		color: white;
 		font-size: 60px;
-		padding-bottom: 9px;
 		padding-left: 5px;
 		opacity: 0.9;
 	}

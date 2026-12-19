@@ -11,9 +11,10 @@
 		tabs: Tab[];
 		activeTab: string;
 		iconOnly?: boolean;
-		// Stacks the tabs in a column and centers them vertically. The container
-		// must get its height from outside; the vertical rail in ArticleList is
-		// sticky and fills the viewport height.
+		/** When true, the tabs ignore clicks, wheel and keyboard switches. */
+		disabled?: boolean;
+		// Stacks the tabs in a column. The rail in ArticleList is content-sized,
+		// so the container height is whatever the tabs need.
 		vertical?: boolean;
 		onTabChange?: (tabId: string) => void;
 		iconSize?: number;
@@ -23,12 +24,14 @@
 		tabs,
 		activeTab = $bindable(),
 		iconOnly = false,
+		disabled = false,
 		vertical = false,
 		onTabChange = undefined,
 		iconSize = 16
 	}: Props = $props();
 
 	function selectTab(tabId: string) {
+		if (disabled) return;
 		if (activeTab !== tabId) onTabChange?.(tabId);
 		activeTab = tabId;
 	}
@@ -43,6 +46,7 @@
 	// horizontal page/container scrolling. Clamped at the edges, no wrap-around.
 	// Returns whether a switch occurred.
 	function switchTabByOffset(offset: 1 | -1): boolean {
+		if (disabled) return false;
 		const index = tabs.findIndex((t) => t.id === activeTab);
 		const nextIndex = Math.min(tabs.length - 1, Math.max(0, index + offset));
 		if (nextIndex === index) return false;
@@ -55,7 +59,7 @@
 	// container behind the bar never scrolls — including at the first/last tab
 	// where the switch is clamped.
 	function handleWheel(e: WheelEvent) {
-		if (e.deltaY === 0) return;
+		if (disabled || e.deltaY === 0) return;
 		switchTabByOffset(e.deltaY > 0 ? 1 : -1);
 		e.preventDefault();
 	}
@@ -65,6 +69,7 @@
 	class="tabs"
 	class:tabs--icon-only={iconOnly}
 	class:tabs--vertical={vertical}
+	class:tabs--disabled={disabled}
 	onwheel={handleWheel}
 >
 	{#each tabs as tab (tab.id)}
@@ -72,6 +77,7 @@
 			type="button"
 			class="pill"
 			class:pill--active={activeTab === tab.id}
+			aria-disabled={disabled}
 			onclick={() => selectTab(tab.id)}
 		>
 			{#if tab.icon}
@@ -106,13 +112,21 @@
 		height: 100%;
 	}
 
+	.tabs--disabled {
+		opacity: 0.5;
+	}
+
+	.tabs--disabled .pill {
+		cursor: not-allowed;
+	}
+
 	.pill {
 		text-transform: capitalize;
 		cursor: pointer;
 		border: none;
 		border-radius: var(--radius-lg);
 		background-color: transparent;
-		padding: 7px 10px;
+		padding: 7px 5px;
 		width: max-content;
 		color: var(--primary-color);
 		font-weight: bold;

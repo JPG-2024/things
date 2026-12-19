@@ -1,7 +1,30 @@
 import { getYouTubeThumbnailUrl } from '@/lib/utils/youtube';
 import { isoDateDaysAgo } from '@/lib/utils/date';
-import type { ArticleWithTasks, WebStoreCategoryRecord } from '@/stores/webStore';
-import type { LlamaServerStatus } from '@/lib/utils/llamaModels';
+import {
+	CARD_LAYOUT_DEFAULTS,
+	ENTITY_GRID_COLUMNS_MAX,
+	ENTITY_GRID_COLUMNS_MIN,
+	MARKDOWN_FONT_SIZE_DEFAULT,
+	MARKDOWN_FONT_SIZE_MAX,
+	MARKDOWN_FONT_SIZE_MIN,
+	type CardLayout,
+	type CardTab
+} from '@/constants';
+import { clampCardLayout } from '@/lib/utils/cardLayout';
+import { DEFAULT_WINDOW_LEVEL } from '@/lib/utils/windowAnalysis';
+import {
+	DEFAULT_CHAT_AGENTS,
+	FALLBACK_CHAT_AGENT,
+	cloneAgent,
+	resolveActiveAgentId,
+	type ChatAgentDefinition
+} from '@/runners/agent/definitions';
+import { getProfiles } from '@/stores/webStore';
+import type { ArticleRecord, WebStoreCategoryRecord } from '@/stores/webStore';
+import type { LogLevelName, LogModule } from '@/lib/utils/appLog';
+// Type-only cycle: tabAnimationStore imports PROFILE_ARTICLE_TABS at runtime,
+// but the id union lives there. Erased on emit, so no runtime cycle.
+import type { ProfileArticleTabId } from './tabAnimationStore.svelte';
 
 export interface RawSearchMatch {
 	before: string;
@@ -10,13 +33,36 @@ export interface RawSearchMatch {
 }
 
 export interface RawSearchResult {
-	article: ArticleWithTasks;
+	article: ArticleRecord;
 	match: RawSearchMatch;
 }
 
 export type ArticleContentMode = 'both' | 'thumbnail' | 'title';
 
-export type LayoutKey = 'row' | 'grid-3' | 'grid';
+// Where inference requests are sent: local llama.cpp, OpenRouter, or OpenCode Go.
+export type AiProvider = 'llama' | 'openrouter' | 'opencode';
+
+// Reasoning effort for chat requests; 'none' disables thinking and each
+// non-none level is forwarded as-is to the selected provider.
+export type ChatReasoningEffort = 'none' | 'low' | 'medium' | 'high';
+
+export const CHAT_REASONING_EFFORT_OPTIONS: Array<{
+	label: string;
+	value: ChatReasoningEffort;
+}> = [
+	{ label: 'None', value: 'none' },
+	{ label: 'Low', value: 'low' },
+	{ label: 'Medium', value: 'medium' },
+	{ label: 'High', value: 'high' }
+];
+
+export function isChatReasoningEffort(value: unknown): value is ChatReasoningEffort {
+	return value === 'none' || value === 'low' || value === 'medium' || value === 'high';
+}
+
+export type LayoutKey = 'row' | 'grid';
+
+export type EntityListLayout = 'row' | 'grid';
 
 export interface MasonryPreset {
 	key: LayoutKey;
@@ -31,24 +77,20 @@ export interface MasonryPreset {
 // responsive target (clamped down on narrow windows), and `contentMode`
 // decides whether images/text are shown.
 export const MASONRY_PRESETS: MasonryPreset[] = [
-	{ key: 'grid', columns: 6, contentMode: 'thumbnail', padding: '1rem 1.5rem' },
-	{ key: 'row', columns: 1, contentMode: 'both', padding: '0.6rem', rowHeight: 80 },
-	/* { key: 'grid', columns: 3, contentMode: 'thumbnail', padding: '1.5rem 2rem' }, */
-	{ key: 'grid-3', columns: 3, contentMode: 'both', padding: '2rem 3rem' }
+	{ key: 'row', columns: 1, contentMode: 'both', padding: '1rem', rowHeight: 60 },
+	{ key: 'grid', columns: 4, contentMode: 'thumbnail', padding: '2rem 4rem' }
 ];
 
-// Icon and label per preset for the vertical preset rail in ArticleList. Keyed
+// Icon and label per preset for the preset rail in ArticleList. Keyed
 // by LayoutKey since presets can share a key; tabs are identified by index.
 export const MASONRY_PRESET_ICONS: Record<LayoutKey, string> = {
 	row: 'LayoutList',
-	grid: 'LayoutGrid',
-	'grid-3': 'Square'
+	grid: 'LayoutGrid'
 };
 
 export const MASONRY_PRESET_LABELS: Record<LayoutKey, string> = {
 	row: 'Row',
-	grid: 'Thumbnails',
-	'grid-3': 'Grid 3'
+	grid: 'Thumbnails'
 };
 
 type language = 'en' | 'es' | 'fr' | 'de' | 'pt' | 'it' | 'ja';
@@ -68,11 +110,17 @@ function envPort(url: string, fallback: number): number {
 	}
 }
 
-export const PROFILE_ARTICLE_TABS = [
-	{ id: 'articles', label: 'Articles', icon: 'LayoutGrid' },
+export const PROFILE_ARTICLE_TABS: {
+	id: ProfileArticleTabId;
+	label: string;
+	icon: string;
+}[] = [
+	{ id: 'articles', label: 'Articles', icon: 'Library' },
+	{ id: 'music', label: 'Music', icon: 'Music' },
 	{ id: 'categories', label: 'Categories', icon: 'Tags' },
+	{ id: 'profiles', label: 'Profiles', icon: 'Users' },
 	{ id: 'domains', label: 'Domains', icon: 'Globe' },
-	{ id: 'profiles', label: 'Profiles', icon: 'Users' }
+	{ id: 'raw', label: 'Raw', icon: 'ClipboardType' }
 ];
 
 export function rgbToHue(rgb: string): number {
@@ -97,12 +145,59 @@ class ViewState {
 	language = $state<language>('es');
 	loading = $state(false);
 	loaded = $state(false);
+	/**
+	 * Durable-log filters (Settings → Logging, dev only). The level gates the
+	 * `appLog` wrapper and the Rust macros; the module map silences whole
+	 * features. Live status (the loading float) is never affected by these.
+	 */
+	logLevel = $state<LogLevelName>(import.meta.env.DEV ? 'debug' : 'info');
+	logModules = $state<Record<LogModule, boolean>>({
+		inference: true,
+		tts: true,
+		runner: true,
+		db: true,
+		capture: true,
+		ui: true
+	});
 	processingUrl = $state(false);
 	subStatus = $state<string | null>(null);
-	showAllTasks = $state(false);
 	collapseProfiles = $state(false);
-	selectedTaskId = $state('title-summary');
 	masonryArticlesPresetIndex = $state(0);
+	cardLayout = $state<Record<CardTab, CardLayout>>({
+		profiles: { ...CARD_LAYOUT_DEFAULTS.profiles },
+		domains: { ...CARD_LAYOUT_DEFAULTS.domains },
+		categories: { ...CARD_LAYOUT_DEFAULTS.categories }
+	});
+	profilesListLayout = $state<EntityListLayout>('row');
+	domainsListLayout = $state<EntityListLayout>('row');
+	categoriesListLayout = $state<EntityListLayout>('row');
+
+	/**
+	 * Responsive entity grid (Profiles/Domains/Categories): column counts used
+	 * below/above the container-query breakpoint of `ProfileList.svelte`.
+	 */
+	gridColumnsNarrow = $state(2);
+	gridColumnsWide = $state(3);
+	/** Rows of the entity grid snap to the top of the dashboard scrollport. */
+	gridSnapEnabled = $state(true);
+
+	/** Updates one column count of the entity grid, clamped onto its bounds. */
+	setGridColumnCount(kind: 'narrow' | 'wide', value: number): void {
+		const clamped = Math.min(
+			ENTITY_GRID_COLUMNS_MAX,
+			Math.max(
+				ENTITY_GRID_COLUMNS_MIN,
+				Math.trunc(Number.isFinite(value) ? value : ENTITY_GRID_COLUMNS_MIN)
+			)
+		);
+		if (kind === 'narrow') this.gridColumnsNarrow = clamped;
+		else this.gridColumnsWide = clamped;
+	}
+
+	/** Updates one tab's card layout, clamped onto its bounds. */
+	setCardLayout(tab: CardTab, patch: Partial<CardLayout>): void {
+		this.cardLayout[tab] = clampCardLayout({ ...this.cardLayout[tab], ...patch });
+	}
 
 	get masonryPreset(): MasonryPreset {
 		return MASONRY_PRESETS[this.masonryArticlesPresetIndex] ?? MASONRY_PRESETS[0];
@@ -114,7 +209,6 @@ class ViewState {
 
 	url = $state<string | null>(null);
 	currentProfileId = $state<string | null>(null);
-	activeArticleProfileId = $state<string | null>(null);
 	hoveredProfileName = $state<string | null>(null);
 	hoveredProfileId = $state<string | null>(null);
 	hoveredPictureSrc = $state<string | null>(null);
@@ -126,57 +220,142 @@ class ViewState {
 
 	messages = $state<Message[]>([]);
 
-	aiProvider = $state<'llama' | 'openrouter'>('llama');
+	aiProvider = $state<AiProvider>('llama');
 	aiUrl = $state<string>('');
 	aiModel = $state('liquid/lfm-2.5-1.2b-thinking:free');
+	// OpenCode Go provider: model id from https://opencode.ai/inference/v1/models.
+	opencodeModel = $state<string>('');
 
-	llamaModelsDir = $state<string>('');
-	llamaInferenceModel = $state<string>('');
+	/**
+	 * Hand-downloaded Phonon checkpoint directory (`config.json` +
+	 * `tokenizer.json` + weights), validated by `tts_validate_checkpoint`.
+	 * Picked in TTS settings (`VoiceSettingsModal`) while the engine is
+	 * `phonon`; empty until the user supplies a checkpoint.
+	 */
+	phononModelsDir = $state<string>('');
 	llamaInferencePort = $state(envPort(ENV_LLAMA_URL, 8080));
-	llamaEmbeddingsModel = $state<string>('');
 	llamaEmbeddingsPort = $state(envPort(ENV_EMBEDDINGS_URL, 8083));
-	llamaAutoStart = $state(true);
 	llamaBaseUrl = $derived(`http://127.0.0.1:${this.llamaInferencePort}`);
 	embeddingsBaseUrl = $derived(`http://127.0.0.1:${this.llamaEmbeddingsPort}`);
 
 	primaryColor = $state(DEFAULT_PRIMARY_COLOR);
 	backgroundColor = $state(DEFAULT_BG_COLOR);
+	// Text-shadow and icon drop-shadow glow effects across the UI. Toggled from
+	// the dashboard toolbar; +layout.svelte mirrors it onto an `html` class.
+	glowEnabled = $state(true);
 	tintHue = $derived(rgbToHue(this.backgroundColor));
 	primaryTintHue = $derived(rgbToHue(this.primaryColor));
 	blur = $state(false);
+	// "Read copied text": the dashboard title click and the global clipboard
+	// shortcut speak copied prose instead of capturing it. URL lists still go
+	// through the capture pipeline.
 	clipboardTtsEnabled = $state(false);
+	// True once the user has accepted the OS global-shortcut binding. Set by the
+	// first-run prompt so later launches can probe silently instead of asking
+	// again (the desktop remembers the consent either way).
+	globalShortcutConsented = $state(false);
 	forceLanguageEnabled = $state(false);
 	thumbnailReductionMagnitud = $state(2);
 	embeddingsEnabled = $state(false);
 	embeddingsProcessed = $state(false);
 	embeddingsLoading = $state(false);
+	// Indexing defaults (Settings → Embeddings). Every field of the analysis
+	// payload is indexed in a table with the same name, so `summary` keeps the
+	// window summaries.
+	embeddingFields = $state<string[]>(['summary']);
+	embeddingStoreChunkText = $state(true);
 	embeddingsServiceUp = $state(false);
 	inferenceServiceUp = $state(false);
-	llamaServersStatus = $state<LlamaServerStatus[]>([]);
+	/** Model ids discovered from each llama-server's `/v1/models`. */
+	inferenceModels = $state<string[]>([]);
+	embeddingsModels = $state<string[]>([]);
+	/** Chromium availability for the embedded scrapers (articles + YouTube). */
+	scrapBrowserUp = $state(false);
+	ttsServiceUp = $state(false);
+	ttsAuthRequired = $state(false);
+	whisperServiceUp = $state(false);
 	categoryTopN = $state(1);
-	categoryMinSimilarity = $state(0.35);
+	// Window level of the analysis: an index into `WINDOW_DIVISOR_LADDER`. It
+	// applies to raw text and YouTube videos; web articles split by markdown
+	// headings and have no knob.
+	windowLevel = $state(DEFAULT_WINDOW_LEVEL);
+	/**
+	 * Category ids whose profiles skip automatic analysis. Empty by default;
+	 * the built-in `music` category will seed it later. The analysis rerun is
+	 * always available as the explicit opt-in.
+	 */
+	autoAnalysisExcludedCategoryIds = $state<string[]>([]);
+	// Both sides of the category comparison are `title + summary` embeddings
+	// (query and fed exemplars), so the threshold sits higher than the old
+	// name/description-vs-document value of 0.35.
+	categoryMinSimilarity = $state(0.5);
+	// Minimum top1-top2 similarity gap required to assign a category. Below it
+	// the result is ambiguous and nothing is assigned.
+	categoryMargin = $state(0.05);
 	autoSpeechEnabled = $state(false);
-	isCachedArticle = $state(false);
-	urlQueue = $state<string[]>([]);
-	maxUrlQueueSize = $state(100);
-	conversationSystemPrompt = $state(
-		`You are a concise conversational assistant.
-		
-		Rules:
-			- Response in spanish.
-			- Never acknowledge the request with phrases like: "Sure" "Of course" "Here's what you asked for" "I'd be happy to" "Certainly".
-			- Do not apologize unless necessary.
-			- Do not add introductions or conclusions.
-			- Begin immediately with the requested content.
-			- Use natural spoken language, avoid markdown formatting.
-		 `
+	// When active, pasting a URL on the dashboard captures the article in the
+	// background instead of navigating to it.
+	captureOnlyOnPaste = $state(false);
+	// Bring the window forward when the OS-global capture shortcut fires. The
+	// shortcut itself always captures; this only controls the focus side effect.
+	captureHotkeyFocusWindow = $state(false);
+	// Chat retrieval over the LanceDB embedding tables. `tables` is
+	// a comma-separated list of task ids; a table that was never indexed is
+	// simply skipped by the search.
+	chatSearchEnabled = $state(false);
+	// `summary` matches the user's message against the window summaries.
+	chatSearchTables = $state('summary');
+	// How many chunks (and therefore source articles) a retrieval may return.
+	chatSearchMaxResults = $state(5);
+	// L2 distance cutoff for retrieved chunks (same metric the similar-
+	// embeddings components filter on; 0 = identical, larger = less similar).
+	chatSearchMaxDistance = $state(0.6);
+	// `view` narrows retrieval to what is on screen (the open article, profile
+	// or category); `library` always searches every indexed chunk.
+	chatSearchScope = $state<'view' | 'library'>('view');
+	// Chat reasoning effort sent with every request; the provider
+	// adapters translate `reasoning_effort` into their own native fields.
+	chatReasoningEffort = $state<ChatReasoningEffort>('low');
+	/**
+	 * Chat agents: the active one supplies the system prompt, the sampling and
+	 * the tool list of every conversation mode. An agent with no tools *is*
+	 * plain chat — there is no separate loop switch.
+	 */
+	chatAgents = $state<ChatAgentDefinition[]>(DEFAULT_CHAT_AGENTS.map(cloneAgent));
+	chatActiveAgentId = $state<string>(FALLBACK_CHAT_AGENT.id);
+	activeChatAgent = $derived(
+		this.chatAgents.find((agent) => agent.id === this.chatActiveAgentId) ??
+			this.chatAgents[0] ??
+			FALLBACK_CHAT_AGENT
 	);
-	conversationExtraUserPrompt = $state('');
-	conversationTemperature = $state(1);
-	conversationMaxTokens = $state(5000);
-	conversationTopP = $state(1);
-	conversationFrequencyPenalty = $state(0);
-	conversationPresencePenalty = $state(0);
+	// Prompt queued by an outside launcher (e.g. the takeaways icon): consumed
+	// and cleared by the chat view, which sends it as the first user turn.
+	pendingChatPrompt = $state<string | null>(null);
+
+	/** Activates an existing agent; unknown ids are ignored. */
+	setActiveChatAgent(id: string): void {
+		if (this.chatAgents.some((agent) => agent.id === id)) this.chatActiveAgentId = id;
+	}
+
+	addChatAgent(agent: ChatAgentDefinition): void {
+		this.chatAgents.push(agent);
+	}
+
+	/**
+	 * Removes an agent and, when it was the active one, activates a tool-less
+	 * agent so the next turn cannot enter the loop by surprise. Refuses to
+	 * remove the last agent: the list must never be empty at runtime.
+	 */
+	removeChatAgent(id: string): boolean {
+		if (this.chatAgents.length <= 1) return false;
+		const index = this.chatAgents.findIndex((agent) => agent.id === id);
+		if (index === -1) return false;
+		this.chatAgents.splice(index, 1);
+		if (this.chatActiveAgentId === id) {
+			this.chatActiveAgentId = resolveActiveAgentId(this.chatAgents, '');
+		}
+		return true;
+	}
 
 	isRawMode = $derived(this.url?.startsWith('raw-') ?? false);
 
@@ -188,30 +367,70 @@ class ViewState {
 				: null
 	);
 
-	activeProfileArticleTab = $state<'profiles' | 'articles' | 'categories' | 'domains'>('articles');
-	showOnlyRawArticles = $state(false);
-	showOnlyInitialArticles = $state(false);
+	activeProfileArticleTab = $state<ProfileArticleTabId>('articles');
+	/** Groups the articles grid into per-profile stack cells (Alt+G). */
+	groupArticlesByProfile = $state(true);
+	/**
+	 * Only-favorites view of every `ArticleList` surface (Shift+F / the star
+	 * rail toggle): the list queries pin `favorite: true` and the list itself
+	 * post-filters, so search results filter too. Session-only UI state.
+	 */
+	onlyFavorites = $state(false);
 	onlyArticlesAfter = $state(isoDateDaysAgo(30));
 	categories = $state<WebStoreCategoryRecord[]>([]);
 	unifiedFilter = $state('');
+	/**
+	 * Term typed in the page search input. Copied into `unifiedFilter` (the
+	 * value that drives filtering) only when the user presses Enter.
+	 */
+	unifiedFilterDraft = $state('');
 	rawSearchResults: RawSearchResult[] | null = $state(null);
 	rawSearchLoading = $state(false);
+	keywordSearchResults: ArticleRecord[] | null = $state(null);
+	keywordSearchLoading = $state(false);
+	/** True when the active dashboard tab reports an empty result set.
+	 * Session-only UI state. */
+	dashboardNoResults = $state(false);
 	rawSearchContextChars = $state(200);
+	/** Pattern the raw search last ran for (single-flight guard, REN-5). */
+	rawSearchLastPattern = $state('');
+	/**
+	 * Base font size of every MarkdownRenderer (rem). `+layout.svelte` mirrors
+	 * it onto the `--markdown-font-size` custom property, so the component's
+	 * inner styles scale from the container. Tuned in Settings → Reading.
+	 */
+	markdownFontSize = $state(MARKDOWN_FONT_SIZE_DEFAULT);
 
-	isYouTube = $derived(
-		this.url && /^https?:\/\//.test(this.url)
-			? new URL(this.url).hostname.includes('youtube.com')
-			: false
-	);
+	/** Updates the markdown base font size, clamped onto its bounds. */
+	setMarkdownFontSize(value: number): void {
+		const next = Number.isFinite(value) ? value : MARKDOWN_FONT_SIZE_DEFAULT;
+		const clamped = Math.min(MARKDOWN_FONT_SIZE_MAX, Math.max(MARKDOWN_FONT_SIZE_MIN, next));
+		this.markdownFontSize = Math.round(clamped * 100) / 100;
+	}
 
 	ytVideoId = $derived(this.url ? new URL(this.url).searchParams.get('v') : null);
 
-	ytThumbnailUrl = $derived(this.ytVideoId ? getYouTubeThumbnailUrl(this.ytVideoId, 'high') : '');
+	ytThumbnailUrl = $derived(this.ytVideoId ? getYouTubeThumbnailUrl(this.ytVideoId) : '');
 
 	primaryColorAlpha(alpha: number): string {
 		const match = this.backgroundColor.match(/\d+/g);
 		if (!match || match.length < 3) return `rgba(255, 255, 255, ${alpha})`;
 		return `rgba(${match[0]}, ${match[1]}, ${match[2]}, ${alpha})`;
+	}
+
+	/** Enter commits the typed search term into the filter that drives the UI. */
+	commitUnifiedFilter(): void {
+		this.unifiedFilter = this.unifiedFilterDraft;
+	}
+
+	/** Clears both the applied search filter and the typed draft, plus the
+	 * search results they drove (keyword and raw). */
+	clearUnifiedFilter(): void {
+		this.unifiedFilter = '';
+		this.unifiedFilterDraft = '';
+		this.rawSearchResults = null;
+		this.keywordSearchResults = null;
+		this.keywordSearchLoading = false;
 	}
 }
 
@@ -224,6 +443,135 @@ export interface Message {
 }
 
 export const viewState = new ViewState();
+
+/** Minimum typed search characters before the filters panel shows and fetches
+ * the profile/domain entity lists. Below it the panel renders categories only. */
+export const MIN_FILTER_SEARCH_CHARS = 2;
+
+/** Kinds of facet the article filters can hold. Keys double as state fields. */
+export type ArticleFilterKind = 'profiles' | 'domains' | 'categories';
+
+export interface ArticleFilterEntry {
+	id: string;
+	name: string;
+}
+
+/**
+ * Global facet filters for the dashboard (ArticleFiltersPanel + EntityBar).
+ * Semantics: OR within a kind, AND across kinds — mirrored by
+ * `list_articles_without_profile` in Rust. Session-only: never persisted.
+ */
+class ArticleFiltersState {
+	profiles = $state<ArticleFilterEntry[]>([]);
+	domains = $state<ArticleFilterEntry[]>([]);
+	categories = $state<ArticleFilterEntry[]>([]);
+	/** Visibility of the filters left panel column. */
+	filtersPanelVisible = $state(false);
+	/** In-flight opening, shared so concurrent triggers (F hotkey + search
+	 * focus + filters icon) re-warm the facet lists only once. */
+	private openingPanel: Promise<void> | null = null;
+
+	/**
+	 * Shows the filters panel. When the typed draft already reaches the min
+	 * search length, the profile/domain lists are pre-warmed first so the
+	 * panel never shows a half-populated view. `getProfiles({ kind })` (full
+	 * lists) is cached in webStore until the profiles cache is invalidated by
+	 * a profile create/update/delete, so reopens resolve instantly. Below the
+	 * threshold the entity sections render nothing, so the warm-up is skipped
+	 * and the panel opens instantly; ArticleFiltersPanel fetches the lists
+	 * itself once the threshold is crossed.
+	 */
+	async openFiltersPanel(): Promise<void> {
+		if (this.openingPanel) return this.openingPanel;
+		if (this.filtersPanelVisible) return;
+		if (viewState.unifiedFilterDraft.trim().length < MIN_FILTER_SEARCH_CHARS) {
+			this.filtersPanelVisible = true;
+			return;
+		}
+		this.openingPanel = (async () => {
+			try {
+				await Promise.all([getProfiles({ kind: 'profile' }), getProfiles({ kind: 'domain' })]);
+				this.filtersPanelVisible = true;
+			} finally {
+				this.openingPanel = null;
+			}
+		})();
+		return this.openingPanel;
+	}
+
+	/** Filters icon / F hotkey: open (after list warm-up) or close the panel. */
+	async toggleFiltersPanel(): Promise<void> {
+		if (this.filtersPanelVisible) {
+			this.filtersPanelVisible = false;
+			return;
+		}
+		await this.openFiltersPanel();
+	}
+
+	get hasActive(): boolean {
+		return this.profiles.length > 0 || this.domains.length > 0 || this.categories.length > 0;
+	}
+
+	/** Facets or search text left to clear: drives the FunnelX icon and Shift+X. */
+	get hasClearable(): boolean {
+		return this.hasActive || viewState.unifiedFilterDraft.trim().length > 0;
+	}
+
+	/** Click semantics: selecting an active facet entry deselects it. */
+
+	entries(kind: ArticleFilterKind): ArticleFilterEntry[] {
+		return this[kind];
+	}
+
+	ids(kind: ArticleFilterKind): string[] {
+		return this[kind].map((entry) => entry.id);
+	}
+
+	has(kind: ArticleFilterKind, id: string): boolean {
+		return this[kind].some((entry) => entry.id === id);
+	}
+
+	/** Click semantics: selecting an active facet entry deselects it. */
+	toggle(kind: ArticleFilterKind, id: string, name: string): void {
+		const list = this[kind];
+		const index = list.findIndex((entry) => entry.id === id);
+		if (index >= 0) {
+			list.splice(index, 1);
+		} else {
+			list.push({ id, name });
+		}
+	}
+
+	/** Single-select toggle: a new entry replaces the previous one; clicking
+	 * the active entry clears the selection. */
+	toggleSingle(kind: ArticleFilterKind, id: string, name: string): void {
+		const list = this[kind];
+		const isSame = list.length === 1 && list[0].id === id;
+		list.splice(0, list.length, ...(isSame ? [] : [{ id, name }]));
+	}
+
+	/** Drops an id from every kind — used when the entity is deleted. */
+	removeById(id: string): void {
+		for (const kind of ['profiles', 'domains', 'categories'] as const) {
+			const index = this[kind].findIndex((entry) => entry.id === id);
+			if (index >= 0) this[kind].splice(index, 1);
+		}
+	}
+
+	clear(): void {
+		this.profiles = [];
+		this.domains = [];
+		this.categories = [];
+	}
+
+	/** Clears every facet plus the applied search term/draft and raw results. */
+	clearAll(): void {
+		this.clear();
+		viewState.clearUnifiedFilter();
+	}
+}
+
+export const articleFilters = new ArticleFiltersState();
 
 class DrawersState {
 	drawers = $state<Record<string, boolean>>({});

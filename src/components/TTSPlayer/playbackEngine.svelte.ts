@@ -23,11 +23,21 @@ export class TtsPlaybackEngine {
 	totalPlaybackDuration = $state(0);
 
 	isSettingUp = false;
+	/** Claims `start()` for the whole `await ensureAudioContext()` window:
+	 * without it a second `start()` (store effect vs. `togglePlay()`) slips
+	 * through and schedules a second source for the same chunk, which plays
+	 * twice, slightly out of phase. */
+	isStarting = false;
 	playbackStartTime = 0;
 	countdownInterval: ReturnType<typeof setInterval> | null = null;
 	pausedAt = 0;
 	decodedChunks: (AudioBuffer | null)[] = [];
-	currentChunkIndex = 0;
+	/** Per-chunk durations kept for the whole session: offsets, the scrubber
+	 * total and seek math only need these, so decoded buffers can be pruned
+	 * (see `pruneDecodedBehind`). */
+	decodedDurations: number[] = [];
+	/** Reactive so the mini player can label the voice chunk being reproduced. */
+	currentChunkIndex = $state(0);
 	chunkOffsets: number[] = [];
 	currentChunkDuration = 0;
 	nextChunkPrefetchRequested = false;
@@ -58,11 +68,23 @@ export class TtsPlaybackEngine {
 	}
 
 	recomputeOffsets(): void {
-		this.chunkOffsets = recomputeChunkOffsets(this.decodedChunks, (i) => this.pauseAfter(i));
+		this.chunkOffsets = recomputeChunkOffsets(this.decodedDurations, (i) => this.pauseAfter(i));
 	}
 
 	computeTotal(): number {
-		return computeTotalDuration(this.decodedChunks, (i) => this.pauseAfter(i));
+		return computeTotalDuration(this.decodedDurations, (i) => this.pauseAfter(i));
+	}
+
+	/** Drop decoded buffers more than this many chunks behind the playhead.
+	 * Raw PCM retention is the dominant TTS memory cost; re-decoding a dropped
+	 * chunk on a backward seek is cheap by comparison. */
+	private static PRUNE_BEHIND = 2;
+
+	private pruneDecodedBehind(): void {
+		const cutoff = this.currentChunkIndex - TtsPlaybackEngine.PRUNE_BEHIND;
+		for (let i = 0; i < cutoff && i < this.decodedChunks.length; i++) {
+			this.decodedChunks[i] = null;
+		}
 	}
 
 	async ensureDecodedChunk(index: number): Promise<AudioBuffer | null> {
@@ -71,6 +93,7 @@ export class TtsPlaybackEngine {
 		const ctx = getAudioContext();
 		const buf = await decodeBlob(ttsState.blobs[index], ctx);
 		this.decodedChunks[index] = buf;
+		this.decodedDurations[index] = buf.duration;
 		this.recomputeOffsets();
 		return buf;
 	}
@@ -113,6 +136,7 @@ export class TtsPlaybackEngine {
 			this.currentChunkIndex = index;
 			this.currentChunkDuration = buf.duration;
 			this.nextChunkPrefetchRequested = false;
+			this.pruneDecodedBehind();
 
 			this.recomputeOffsets();
 			this.totalPlaybackDuration = this.computeTotal();
@@ -176,16 +200,20 @@ export class TtsPlaybackEngine {
 	}
 
 	async start(): Promise<void> {
-		if (this.isSettingUp || ttsState.blobs.length === 0) return;
-		this.decodedChunks = new Array(ttsState.blobs.length).fill(null);
-		this.chunkOffsets = [];
-		this.currentChunkIndex = 0;
+		if (this.isStarting || this.isSettingUp || ttsState.blobs.length === 0) return;
+		this.isStarting = true;
 		try {
+			this.decodedChunks = new Array(ttsState.blobs.length).fill(null);
+			this.decodedDurations = new Array(ttsState.blobs.length).fill(0);
+			this.chunkOffsets = [];
+			this.currentChunkIndex = 0;
 			await ensureAudioContext();
 			await this.playChunkAt(0);
 		} catch (err) {
 			this.setError(err, 'Failed to start playback');
 			this.stop();
+		} finally {
+			this.isStarting = false;
 		}
 	}
 
@@ -230,6 +258,7 @@ export class TtsPlaybackEngine {
 		this.elapsedSeconds = 0;
 		this.totalPlaybackDuration = 0;
 		this.decodedChunks = [];
+		this.decodedDurations = [];
 		this.chunkOffsets = [];
 		this.currentChunkIndex = 0;
 		this.waitingForChunk = false;
@@ -297,15 +326,22 @@ export class TtsPlaybackEngine {
 	}
 
 	async decodeAll(blobCount: number): Promise<void> {
-		const ctx = getAudioContext();
-		while (this.decodedChunks.length < blobCount) {
-			this.decodedChunks.push(null);
+		while (this.decodedDurations.length < blobCount) {
+			this.decodedDurations.push(0);
 		}
+		const ctx = getAudioContext();
 		try {
 			await Promise.all(
 				ttsState.blobs.map(async (blob, i) => {
-					if (!this.decodedChunks[i]) {
-						this.decodedChunks[i] = await decodeBlob(blob, ctx);
+					if (!this.decodedDurations[i]) {
+						// Decode just to measure the duration, then drop the PCM
+						// buffer: retaining every chunk as AudioBuffer keeps raw
+						// PCM (megabytes per article) alive for the whole session.
+						const buf = await decodeBlob(blob, ctx);
+						this.decodedDurations[i] = buf.duration;
+						if (this.decodedChunks[i]) {
+							this.decodedChunks[i] = null;
+						}
 					}
 				})
 			);
@@ -325,7 +361,42 @@ export class TtsPlaybackEngine {
 
 	resetForForeground(): void {
 		this.decodedChunks = [];
+		this.decodedDurations = [];
 		this.chunkOffsets = [];
+	}
+
+	/**
+	 * Requests the next chunk once the delay gate and the prebuffer window in
+	 * `startCountdown()` say it's time. Safe to race with the underrun path in
+	 * `handleChunkEnded()`: the store's `generateNextChunk()` is single-flight.
+	 */
+	private prefetchNextChunk(): void {
+		const nextIdx = this.currentChunkIndex + 1;
+		if (nextIdx >= ttsState.totalChunks) return;
+		if (nextIdx < ttsState.blobs.length) return;
+		if (this.nextChunkPrefetchRequested) return;
+
+		this.nextChunkPrefetchRequested = true;
+		void ttsState.generateNextChunk().then((generated) => {
+			// A `false` result can mean "initial generation owns the abort
+			// controller" or a failure: release the flag so the countdown
+			// fallback can retry instead of stalling the pipeline.
+			if (!generated) {
+				this.nextChunkPrefetchRequested = false;
+			}
+		});
+	}
+
+	/**
+	 * Seconds elapsed since the current chunk started playing. `playbackStartTime`
+	 * is rebuilt as `now - globalStart` on every (re)start, so a seek or resume
+	 * mid-chunk yields the offset inside the chunk instead of a negative value.
+	 */
+	private secondsIntoCurrentChunk(): number {
+		return (
+			(performance.now() - this.playbackStartTime) / 1000 -
+			this.chunkOffsets[this.currentChunkIndex]
+		);
 	}
 
 	private startCountdown(): void {
@@ -334,27 +405,53 @@ export class TtsPlaybackEngine {
 			const elapsed = (performance.now() - this.playbackStartTime) / 1000;
 			this.elapsedSeconds = elapsed;
 
-			if (
-				!this.nextChunkPrefetchRequested &&
-				this.currentChunkIndex + 1 < ttsState.totalChunks &&
-				this.currentChunkIndex + 1 >= ttsState.blobs.length
-			) {
-				const chunkEndTime =
-					this.playbackStartTime +
-					(this.chunkOffsets[this.currentChunkIndex] + this.currentChunkDuration) * 1000;
-				const timeRemaining = (chunkEndTime - performance.now()) / 1000;
+			const nextIdx = this.currentChunkIndex + 1;
 
-				const estimatedGenTime = ttsState.averageGenerationTime;
-				const prebufferSeconds = Math.max(
-					MIN_PREBUFFER,
-					this.currentChunkDuration * PREBUFFER_RATIO,
-					estimatedGenTime * 1.2
-				);
-
-				if (timeRemaining <= prebufferSeconds) {
-					this.nextChunkPrefetchRequested = true;
-					void ttsState.generateNextChunk();
+			// Underrun recovery. `requestChunk()` gives up whenever
+			// `generateNextChunk()` answers `false` (the initial generation
+			// still owns the abort controller, or the request failed) and
+			// nothing else plays a chunk that shows up later — the session
+			// would sit in "playing" forever, which also keeps the video
+			// ducked. Play the chunk as soon as it lands; if generation gave
+			// up with no audio on the way, end the session instead so the
+			// duck is restored and the error can be shown.
+			if (this.waitingForChunk && !this.currentSource) {
+				if (nextIdx < ttsState.blobs.length) {
+					this.waitingForChunk = false;
+					void this.playChunkAt(nextIdx);
+					return;
 				}
+				if (ttsState.isPlaying && !ttsState.isGenerating) {
+					const reason = ttsState.errorMessage;
+					this.stop();
+					if (reason) ttsState.errorMessage = reason;
+					return;
+				}
+			}
+
+			if (this.nextChunkPrefetchRequested || nextIdx >= ttsState.totalChunks) return;
+			// The next chunk is already synthesized: nothing to request.
+			if (nextIdx < ttsState.blobs.length) return;
+
+			// Rate-limit guard: never start a request before this much of the
+			// current chunk has played. The underrun path in `handleChunkEnded()`
+			// bypasses this so short chunks never stall.
+			if (this.secondsIntoCurrentChunk() < ttsState.prefetchDelaySeconds) return;
+
+			const chunkEndTime =
+				this.playbackStartTime +
+				(this.chunkOffsets[this.currentChunkIndex] + this.currentChunkDuration) * 1000;
+			const timeRemaining = (chunkEndTime - performance.now()) / 1000;
+
+			const estimatedGenTime = ttsState.averageGenerationTime;
+			const prebufferSeconds = Math.max(
+				MIN_PREBUFFER,
+				this.currentChunkDuration * PREBUFFER_RATIO,
+				estimatedGenTime * 1.2
+			);
+
+			if (timeRemaining <= prebufferSeconds) {
+				this.prefetchNextChunk();
 			}
 		}, 500);
 	}
