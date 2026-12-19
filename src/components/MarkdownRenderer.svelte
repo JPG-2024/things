@@ -309,7 +309,7 @@
 		/* em so it tracks the container (was 0.9rem on a 0.8rem base). */
 		font-size: 1.1em;
 		padding-top: 2rem;
-		padding-bottom: 1.2rem;
+		padding-bottom: 1rem;
 	}
 
 	.markdown-container :global(h5) {
