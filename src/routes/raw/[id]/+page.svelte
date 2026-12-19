@@ -3,7 +3,7 @@
 	import ArticleLayout from '@/components/ArticleLayout.svelte';
 </script>
 
-<PostView headerContent={null} {contentSnippet} />
+<PostView {contentSnippet} />
 
 {#snippet contentSnippet()}
 	<ArticleLayout />

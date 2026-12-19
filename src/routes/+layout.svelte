@@ -775,12 +775,11 @@
 		);
 
 		--article-toolbar-gradient: linear-gradient(
-			45deg,
+			-45deg,
 			rgba(0, 0, 0) 0%,
 
-			color-mix(in srgb, var(--bg-color) 20%, rgb(12, 12, 12)) 20%,
+			color-mix(in srgb, white 20%, rgb(12, 12, 12)) 20%,
 			rgba(0, 0, 0) 50%,
-			color-mix(in srgb, var(--bg-color) 2%, rgb(13, 13, 13)) 30%,
 			var(--gray-900) 90%,
 			transparent 100%
 		);

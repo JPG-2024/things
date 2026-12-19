@@ -4,7 +4,9 @@
 	import Icon from '@/components/Icon.svelte';
 	import DeleteButton from '@/components/DeleteButton.svelte';
 	import CategoryFavoriteButton from '@/components/CategoryFavoriteButton.svelte';
-	import ProfileTopbar from '@/components/ProfileTopbar.svelte';
+	import AppTopbar from '@/components/layout/AppTopbar.svelte';
+	import PageToolbar from '@/components/layout/PageToolbar.svelte';
+	import TopbarIdentity from '@/components/layout/TopbarIdentity.svelte';
 	import Modal from '@/components/Modal.svelte';
 	import ArticleList from '@/components/ArticleList.svelte';
 	import MarkdownRenderer from '@/components/MarkdownRenderer.svelte';
@@ -198,73 +200,74 @@
 	createBackHotkey();
 </script>
 
+<AppTopbar layout="single">
+	{#snippet left()}
+		<TopbarIdentity iconName="Tags" name={categoryName} onBack={handleBack} />
+	{/snippet}
+</AppTopbar>
+
 <div class="category-page">
-	<div class="category-page__header page-content">
-		<ProfileTopbar
-			iconName="Tags"
-			name={categoryName}
-			nameDetail={`id: ${categoryId}`}
-			onBack={handleBack}
-		/>
-	</div>
+	<PageToolbar>
+		{#snippet right()}
+			<CategoryFavoriteButton {categoryId} />
+			<div class="category-toolbar">
+				<Toolbar justify="end" iconSize={20}>
+					<Icon
+						name={summaryLoading ? 'Loader2' : 'Sparkles'}
+						class={summaryLoading ? 'spin' : ''}
+						onClick={regenerateSummary}
+						disabled={summaryLoading}
+						ariaLabel="Generate category summary"
+						tooltipProps={{ content: 'Generate summary from article titles' }}
+					/>
+					<Icon
+						name="FileDigit"
+						onClick={() => (showExemplars = true)}
+						tooltipProps={{ content: 'embedding examples' }}
+						ariaLabel="Embedding examples"
+					/>
+					<DeleteButton
+						label="delete category"
+						disabled={deletingCategory}
+						onConfirm={handleDeleteCategory}
+					/>
+				</Toolbar>
+			</div>
+		{/snippet}
+	</PageToolbar>
 
-	<div class="category-row">
-		<CategoryFavoriteButton {categoryId} />
-		<div class="category-toolbar">
-			<Toolbar justify="end" iconSize={20}>
-				<Icon
-					name={summaryLoading ? 'Loader2' : 'Sparkles'}
-					class={summaryLoading ? 'spin' : ''}
-					onClick={regenerateSummary}
-					disabled={summaryLoading}
-					ariaLabel="Generate category summary"
-					tooltipProps={{ content: 'Generate summary from article titles' }}
-				/>
-				<Icon
-					name="FileDigit"
-					onClick={() => (showExemplars = true)}
-					tooltipProps={{ content: 'embedding examples' }}
-					ariaLabel="Embedding examples"
-				/>
-				<DeleteButton
-					label="delete category"
-					disabled={deletingCategory}
-					onConfirm={handleDeleteCategory}
-				/>
-			</Toolbar>
+	<div class="category-page__body">
+		{#if deleteError}
+			<p class="delete-error">{deleteError}</p>
+		{/if}
+
+		{#if displayedSummary || summaryLoading || summaryError}
+			<div class="summary-row page-content">
+				{#if summaryLoading}
+					<div class="summary-loading">
+						<div class="loading-indicator small"></div>
+						<span>Generating summary...</span>
+					</div>
+				{:else if summaryError}
+					<div class="summary-error">{summaryError}</div>
+					<button type="button" class="summary-action" onclick={regenerateSummary}>Retry</button>
+				{:else}
+					<MarkdownRenderer content={displayedSummary} fontSize={0.8} translatable />
+				{/if}
+			</div>
+		{/if}
+
+		<div class="articles-container page-content">
+			<ArticleList
+				groupable
+				itemTransition={scaleIn}
+				items={articleCacheStore.categoryArticles}
+				loading={articleCacheStore.loadingCategoryArticles}
+				hasMore={articleCacheStore.hasMoreCategoryArticles}
+				onLoadMore={() => articleCacheStore.loadMoreCategoryArticles()}
+				{placeholderUrls}
+			/>
 		</div>
-	</div>
-
-	{#if deleteError}
-		<p class="delete-error">{deleteError}</p>
-	{/if}
-
-	{#if displayedSummary || summaryLoading || summaryError}
-		<div class="summary-row page-content">
-			{#if summaryLoading}
-				<div class="summary-loading">
-					<div class="loading-indicator small"></div>
-					<span>Generating summary...</span>
-				</div>
-			{:else if summaryError}
-				<div class="summary-error">{summaryError}</div>
-				<button type="button" class="summary-action" onclick={regenerateSummary}>Retry</button>
-			{:else}
-				<MarkdownRenderer content={displayedSummary} fontSize={0.8} translatable />
-			{/if}
-		</div>
-	{/if}
-
-	<div class="articles-container page-content">
-		<ArticleList
-			groupable
-			itemTransition={scaleIn}
-			items={articleCacheStore.categoryArticles}
-			loading={articleCacheStore.loadingCategoryArticles}
-			hasMore={articleCacheStore.hasMoreCategoryArticles}
-			onLoadMore={() => articleCacheStore.loadMoreCategoryArticles()}
-			{placeholderUrls}
-		/>
 	</div>
 </div>
 
@@ -318,11 +321,15 @@
 		flex-direction: column;
 		align-items: center;
 		min-height: 100vh;
-		padding-top: 1rem;
-		padding-left: 1.5rem;
-		padding-right: 2rem;
-		padding-bottom: 7rem;
 		width: 100%;
+	}
+
+	.category-page__body {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		width: 100%;
+		padding: 1rem 2rem 7rem 1.5rem;
 	}
 
 	.delete-error {
@@ -393,15 +400,6 @@
 
 	.summary-action:hover {
 		background: rgba(255, 255, 255, 0.18);
-	}
-
-	.category-row {
-		width: fit-content;
-		display: flex;
-		align-items: center;
-		gap: 2rem;
-		padding: 0.5rem 1rem;
-		background-image: var(--toolbar-gradient, none);
 	}
 
 	.category-toolbar {

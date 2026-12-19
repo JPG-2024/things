@@ -7,18 +7,24 @@
 	import RevealText from '@/components/RevealText.svelte';
 	import ArticleCategoryEditor from '@/components/ArticleCategoryEditor.svelte';
 	import ArticleToolbar from '@/components/ArticleToolbar.svelte';
+	import AppTopbar from '@/components/layout/AppTopbar.svelte';
+	import PageToolbar from '@/components/layout/PageToolbar.svelte';
+	import TopbarBack from '@/components/layout/TopbarBack.svelte';
 	import AnalysisPanel from '@/components/AnalysisPanel.svelte';
+	import ArticleEntities from '@/components/ArticleEntities.svelte';
 	import ProfileThumb from '@/components/ProfileThumb.svelte';
 	import MarkdownModal from './MarkdownModal.svelte';
 	import MarkdownRenderer from './MarkdownRenderer.svelte';
 	import { readRawContent } from '@/lib/utils/rawContent';
 	import { isYouTubeUrl } from '@/lib/utils/youtube';
 	import { openProfile } from '@/lib/utils/url';
+	import { navigateBack } from '@/stores/navigationHistory.svelte';
 	import { downloadFavicon, faviconSrcForDomain } from '@/lib/urlRouter/faviconDownloader';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 
 	const article = $derived(articleState.currentArticle);
 	const isYouTube = $derived(isYouTubeUrl(article.url));
+	const entities = $derived(article.analysis?.entities ?? []);
 
 	/**
 	 * Domain thumb for the top title row. Moved out of the removed Topbar: the
@@ -146,19 +152,55 @@
 	}
 </script>
 
-<div class="article-layout page-content">
-	<!-- Always mounted: until the title is ready the thumb box and RevealText
-	 * render empty, but the row keeps its reserved height so grid row 1 (and
-	 * everything in rows below it) never shifts when the title lands. -->
-	<div class="article-header">
+<AppTopbar layout="single">
+	{#snippet left()}
+		<TopbarBack onBack={() => void navigateBack()} />
 		<span class="title-thumb">
 			<!-- Remote favicon passes straight through ProfileThumb's src check;
 			     raw articles have no domain, so they get its ClipboardType badge. -->
 			<ProfileThumb src={faviconSrc} size={30} shape="rounded" decorative fallback="badge" />
 		</span>
-		<RevealText text={readyTitle} reveal={viewState.loaded} fontSize="1rem" dot />
-	</div>
+		<div class="article-title">
+			<RevealText text={readyTitle} reveal={viewState.loaded} fontSize="1rem" dot />
+		</div>
+		{#if article.profilePictureSrc || article.profile}
+			<div class="article-profile">
+				<button
+					type="button"
+					class="profile-link"
+					onclick={goToProfile}
+					aria-label={article.profile ? `View ${article.profile}` : 'View profile'}
+				>
+					{#if article.profilePictureSrc}
+						<ProfileThumb
+							src={article.profilePictureSrc}
+							alt={article.profile ?? ''}
+							size={32}
+							decorative
+							profileId={article.profile ?? null}
+						/>
+					{/if}
+					{#if article.profile}
+						<span class="profile-name">{article.profile}</span>
+					{/if}
+				</button>
+			</div>
+		{/if}
+	{/snippet}
+</AppTopbar>
 
+<PageToolbar>
+	{#snippet left()}
+		{#if article.url && article.status !== 'running'}
+			<ArticleCategoryEditor articleUrl={article.url} value={article.categories} />
+		{/if}
+	{/snippet}
+	{#snippet right()}
+		<ArticleToolbar onOpenFullContent={openFullContent} />
+	{/snippet}
+</PageToolbar>
+
+<div class="article-layout page-content" class:with-media={hasMedia}>
 	{#if hasMedia}
 		<div class="media-col" transition:fade={{ duration: 200 }}>
 			<ArticleThumbnail
@@ -174,39 +216,11 @@
 		</div>
 	{/if}
 
-	<div class="meta-col" class:span-all={!hasMedia}>
-		<div class="profile-article-toolbar">
-			<div class="title-row">
-				{#if article.profilePictureSrc || article.profile}
-					<button
-						type="button"
-						class="profile-link"
-						onclick={goToProfile}
-						aria-label={article.profile ? `View ${article.profile}` : 'View profile'}
-					>
-						{#if article.profilePictureSrc}
-							<ProfileThumb
-								src={article.profilePictureSrc}
-								alt={article.profile ?? ''}
-								size={50}
-								decorative
-								profileId={article.profile ?? null}
-							/>
-						{/if}
-						{#if article.profile}
-							<span class="profile-name">{article.profile}</span>
-						{/if}
-					</button>
-				{/if}
-			</div>
-			<div class="toolbar-controls">
-				<ArticleToolbar onOpenFullContent={openFullContent} />
-				{#if article.url && article.status !== 'running'}
-					<ArticleCategoryEditor articleUrl={article.url} value={article.categories} />
-				{/if}
-			</div>
+	{#if entities.length > 0}
+		<div class="entities-col">
+			<ArticleEntities {entities} />
 		</div>
-	</div>
+	{/if}
 
 	{#if article.status === 'error' && article.error}
 		<div class="error-notice" role="alert">
@@ -244,8 +258,6 @@
 <style>
 	.article-layout {
 		width: 100%;
-		padding: 4rem;
-		padding-top: 0.1rem;
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr);
 		column-gap: 1.5rem;
@@ -262,18 +274,18 @@
 		min-width: 0;
 	}
 
-	.meta-col {
-		grid-column: 2;
+	.entities-col {
+		grid-column: 1 / -1;
 		min-width: 0;
-		display: flex;
-		align-items: center;
-		width: 100%;
-		height: 100%;
 	}
 
-	/* No thumbnail on this article: the title takes the whole row. */
-	.meta-col.span-all {
-		grid-column: 1 / -1;
+	/* Beside the thumbnail the entity list is capped to its height and scrolls;
+	 * the analysis section then stays directly under the thumbnail row. */
+	.article-layout.with-media .entities-col {
+		grid-column: 2;
+		max-height: 210px;
+		overflow-y: auto;
+		padding-right: 0.25rem;
 	}
 
 	.article-analysis,
@@ -283,22 +295,8 @@
 
 	.article-content {
 		padding: 2rem;
-		background-color: rgb(19, 19, 19);
-		border-radius: var(--radius-lg);
-	}
 
-	/* Full-width title header spanning both columns, above media + meta:
-	 * domain thumb on the left, article title revealed beside it.
-	 * min-height reserves the row before `readyTitle` exists, so processing
-	 * finishing cannot push the rest of the body down. */
-	.article-header {
-		grid-column: 1 / -1;
-		grid-row: 1;
-		width: 100%;
-		display: flex;
-		align-items: center;
-		gap: 0.75rem;
-		min-height: 6rem;
+		border-radius: var(--radius-md);
 	}
 
 	.title-thumb {
@@ -308,6 +306,14 @@
 		flex-shrink: 0;
 		width: 30px;
 		height: 30px;
+	}
+
+	.article-title {
+		display: flex;
+		align-items: center;
+		flex: 1 1 auto;
+		min-width: 0;
+		min-height: 1.5rem;
 	}
 
 	/* Why the article is empty after a failed run: the stored error message
@@ -335,33 +341,13 @@
 		opacity: 0.7;
 	}
 
-	.profile-article-toolbar {
-		width: fit-content;
-		display: flex;
-		flex-direction: column;
-		align-items: stretch;
-		background-image: var(--toolbar-gradient, none);
-		border-radius: var(--radius-lg);
-		gap: 1rem;
-		padding: 0.5rem 1rem;
-	}
-
-	.profile-article-toolbar :global(.article-category-editor) {
-		min-width: 0;
-	}
-
-	.toolbar-controls {
-		display: flex;
-		flex-direction: column;
-		align-items: start;
-		gap: 1rem;
-	}
-
-	.title-row {
+	.article-profile {
 		display: flex;
 		align-items: center;
-		gap: 1rem;
-		width: 100%;
+		flex: 0 1 auto;
+		min-width: 0;
+		padding-left: 1rem;
+		border-left: 1px solid rgba(255, 255, 255, 0.12);
 	}
 
 	/* Single click target for the whole profile row: `ProfileThumb` is rendered
@@ -416,6 +402,13 @@
 			grid-column: 1;
 			width: fit-content;
 			max-width: 100%;
+		}
+
+		.article-layout.with-media .entities-col {
+			grid-column: 1;
+			max-height: none;
+			overflow: visible;
+			padding-right: 0;
 		}
 	}
 </style>

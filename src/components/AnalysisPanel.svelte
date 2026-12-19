@@ -30,7 +30,6 @@
 	const article = $derived(articleState.currentArticle);
 	const visibleWindows = $derived(windows ?? article.analysis?.windows ?? []);
 	const summary = $derived(article.analysis?.summary ?? '');
-	const entities = $derived(article.analysis?.entities ?? []);
 	const isRunning = $derived(article.status === 'running' && article.step === 'analysis');
 	const isChapterFinalStreaming = $derived(article.chapterFinalStreaming !== null);
 	const isStreamingFinal = $derived(
@@ -265,19 +264,6 @@
 		</div>
 	{/if} -->
 
-	{#if entities.length > 0}
-		<div class="entities-section">
-			<ul class="entity-list">
-				{#each entities as entity (`${entity.type}:${entity.name}`)}
-					<li class="entity-chip" data-type={entity.type}>
-						<span class="entity-name">{entity.name}</span>
-						<span class="entity-type">{entity.type}</span>
-					</li>
-				{/each}
-			</ul>
-		</div>
-	{/if}
-
 	{#if isYoutube && hasChapters}
 		<Spacer titleSlot={ChaptersTitle} bind:opened={chaptersOpen}>
 			<ChaptersPanel />
@@ -323,6 +309,7 @@
 		display: flex;
 		flex-direction: column;
 		padding: 2rem 0;
+		border-radius: var(--radius-md);
 	}
 
 	.level-slider {
@@ -353,41 +340,6 @@
 
 	.chunk-summary {
 		min-width: 0;
-	}
-
-	.entities-section {
-		width: 100%;
-	}
-
-	.entity-list {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.5rem;
-		align-items: center;
-		margin: 0;
-		padding: 2rem 0;
-		list-style: none;
-	}
-
-	.entity-chip {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.4rem;
-		border: 1px solid color-mix(in srgb, var(--bg-color) 35%, transparent);
-		border-radius: var(--radius-sm);
-		padding: 0.25rem 0.5rem;
-		font-size: 0.7rem;
-		line-height: 1.3;
-	}
-
-	.entity-name {
-		font-weight: 600;
-	}
-
-	.entity-type {
-		opacity: 0.55;
-		font-size: 0.6rem;
-		letter-spacing: 0.04em;
 	}
 
 	.chunk-pending {
@@ -427,6 +379,8 @@
 	}
 
 	.final-section {
+		border-left: 1px solid var(--bg-color);
+		padding: 1rem;
 	}
 
 	.typing-cursor {

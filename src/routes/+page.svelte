@@ -29,7 +29,7 @@
 	import ToggleIcon from '@/components/ToggleIcon.svelte';
 	import ClipboardChatIcon from '@/components/ClipboardChatIcon.svelte';
 	import { promptState } from '@/stores/promptStore.svelte';
-	import Toolbar from '@/components/Toolbar.svelte';
+	import AppTopbar from '@/components/layout/AppTopbar.svelte';
 	import ToolbarDivider from '@/components/ToolbarDivider.svelte';
 	import { startLlamaHealthPolling } from '@/lib/utils/llamaHealth';
 	import { startExternalServicesHealthPolling } from '@/lib/utils/externalServicesHealth';
@@ -38,12 +38,6 @@
 	import ArticleFiltersSidebar from '@/components/ArticleFiltersSidebar.svelte';
 	import Input from '@/components/inputs/Input.component.svelte';
 
-	// Toolbar auto-hide while scrolling the dashboard: re-enable by restoring
-	// the import and adding `use:autoHide={{ scrollContainerId: 'dashboard-content' }}`
-	// to the dashboard-toolbar-container div below. The toolbar sits in normal
-	// flow (not fixed), so autoHide's translateY/height:0 hide would reflow the
-	// dashboard instead of overlaying it — rework needed before re-enabling.
-	// import { autoHide } from '@/lib/actions/autoHide';
 	import ProfilesTab from './tabs/ProfilesTab.svelte';
 	import CategoriesTab from './tabs/CategoriesTab.svelte';
 	import ArticlesTab from './tabs/ArticlesTab.svelte';
@@ -51,7 +45,6 @@
 	import MusicTab from './tabs/MusicTab.svelte';
 	import DomainsTab from './tabs/DomainsTab.svelte';
 
-	let toolbarEl = $state<HTMLDivElement>();
 	let searchInput = $state<{ focus: () => void } | null>(null);
 
 	// Focus the page search whenever the filters panel opens (F, icon, typing).
@@ -353,59 +346,49 @@
 	});
 </script>
 
-<div
-	bind:this={toolbarEl}
-	class="dashboard-toolbar-container"
-	/* Auto-hide on scroll intentionally disabled for the filters panel layout
-	   (and the toolbar is in normal flow now, so hiding it would reflow the
-	   dashboard rather than overlay it). To re-enable, restore the action
-	   import and add:
-	   use:autoHide={{ scrollContainerId: 'dashboard-content' }} */
->
-	<div class="page-topbar page-content">
-		<Toolbar layout="grid" iconSize={20}>
-			<div class="toolbar-leading">
-				<div class="toolbar-left">
-					<LuminousText
-						mode="random"
-						size="1.4rem"
-						glowOpacity={0.5}
-						onclick={handleTitleClick}
-						aria-label="Paste clipboard URL"
-					>
-						Things
-					</LuminousText>
-				</div>
-				<div class="toolbar-center">
-					<Input
-						type="text"
-						bind:this={searchInput}
-						bind:value={viewState.unifiedFilterDraft}
-						search
-						keepValueOnEnter
-						onChange={handleSearchInputChange}
-						onEnter={() => viewState.commitUnifiedFilter()}
-						onEscape={handleSearchEscape}
-						onFocus={() => void articleFilters.openFiltersPanel()}
-					/>
-					{#if articleFilters.hasClearable}
-						<button
-							type="button"
-							class="filters-trigger"
-							onclick={() => articleFilters.clearAll()}
-							aria-label="Clear article filters"
-							use:tooltip={{ content: 'Clear filters {shift+x}' }}
-						>
-							<Icon name="FunnelX" />
-						</button>
-					{/if}
-				</div>
-			</div>
-			<div class="toolbar-tabs">
-				<ProfileArticleTabs />
-			</div>
-			<div class="toolbar-actions">
-				<!-- 	<button
+<AppTopbar layout="dashboard">
+	{#snippet left()}
+		<div class="dashboard-title">
+			<LuminousText
+				mode="random"
+				size="1.4rem"
+				glowOpacity={0.5}
+				onclick={handleTitleClick}
+				aria-label="Paste clipboard URL"
+			>
+				Things
+			</LuminousText>
+		</div>
+		<div class="dashboard-search">
+			<Input
+				type="text"
+				bind:this={searchInput}
+				bind:value={viewState.unifiedFilterDraft}
+				search
+				keepValueOnEnter
+				onChange={handleSearchInputChange}
+				onEnter={() => viewState.commitUnifiedFilter()}
+				onEscape={handleSearchEscape}
+				onFocus={() => void articleFilters.openFiltersPanel()}
+			/>
+			{#if articleFilters.hasClearable}
+				<button
+					type="button"
+					class="filters-trigger"
+					onclick={() => articleFilters.clearAll()}
+					aria-label="Clear article filters"
+					use:tooltip={{ content: 'Clear filters {shift+x}' }}
+				>
+					<Icon name="FunnelX" />
+				</button>
+			{/if}
+		</div>
+	{/snippet}
+	{#snippet center()}
+		<ProfileArticleTabs />
+	{/snippet}
+	{#snippet right()}
+		<!-- 	<button
 		type="button"
 		class="settings-trigger"
 		onclick={() => (viewState.collapseProfiles = !viewState.collapseProfiles)}
@@ -413,82 +396,80 @@
 	>
 		<Icon name="ChevronRight" />
 	</button> -->
-				<button type="button" class="settings-trigger" aria-label="Toggle auto speech">
-					<ToggleIcon
-						name="Speech"
-						bind:checked={viewState.autoSpeechEnabled}
-						tooltipProps={{ content: 'auto start voice' }}
-					/>
-				</button>
-				<button type="button" class="settings-trigger" aria-label="Translate to current language">
-					<ToggleIcon
-						name="Languages"
-						bind:checked={viewState.forceLanguageEnabled}
-						tooltipProps={{ content: 'translate to current language' }}
-					/>
-				</button>
+		<button type="button" class="settings-trigger" aria-label="Toggle auto speech">
+			<ToggleIcon
+				name="Speech"
+				bind:checked={viewState.autoSpeechEnabled}
+				tooltipProps={{ content: 'auto start voice' }}
+			/>
+		</button>
+		<button type="button" class="settings-trigger" aria-label="Translate to current language">
+			<ToggleIcon
+				name="Languages"
+				bind:checked={viewState.forceLanguageEnabled}
+				tooltipProps={{ content: 'translate to current language' }}
+			/>
+		</button>
 
-				<button type="button" class="settings-trigger" aria-label="Toggle read copied text">
-					<ToggleIcon
-						name="MessageSquareText"
-						bind:checked={viewState.clipboardTtsEnabled}
-						tooltipProps={{ content: 'read copied text' }}
-					/>
-				</button>
-				<button type="button" class="settings-trigger" aria-label="Toggle capture only on paste">
-					<ToggleIcon
-						name="File"
-						bind:checked={viewState.captureOnlyOnPaste}
-						tooltipProps={{ content: 'capture only (no analysis)' }}
-					/>
-				</button>
-				<ClipboardChatIcon
-					icon="BookOpenText"
-					tooltip="explain clipboard for speech"
-					contextLabel="clipboard"
-					systemPrompt={promptState.resolve('agentExplainSystem')}
-					userPrompt={promptState.resolve('agentExplainUser')}
-					hotkey="E"
-				/>
-				<ToolbarDivider />
-				<button type="button" class="settings-trigger" aria-label="Toggle embeddings generation">
-					<ToggleIcon
-						name="FileDigit"
-						bind:checked={viewState.embeddingsEnabled}
-						tooltipProps={{ content: 'generate embeddings' }}
-					/>
-				</button>
-				<ToolbarDivider />
-				<button
-					type="button"
-					class="settings-trigger"
-					onclick={() => drawersState.open('downloads')}
-					aria-label="Open downloads"
-				>
-					<Icon name="ListMusic" size={18} />
-				</button>
-				<ToolbarDivider />
-				<button
-					type="button"
-					class="settings-trigger"
-					onclick={() => voiceSettingsState.openTts()}
-					aria-label="Open settings"
-				>
-					<Icon name="AudioWaveform" size={25} />
-				</button>
+		<button type="button" class="settings-trigger" aria-label="Toggle read copied text">
+			<ToggleIcon
+				name="MessageSquareText"
+				bind:checked={viewState.clipboardTtsEnabled}
+				tooltipProps={{ content: 'read copied text' }}
+			/>
+		</button>
+		<button type="button" class="settings-trigger" aria-label="Toggle capture only on paste">
+			<ToggleIcon
+				name="File"
+				bind:checked={viewState.captureOnlyOnPaste}
+				tooltipProps={{ content: 'capture only (no analysis)' }}
+			/>
+		</button>
+		<ClipboardChatIcon
+			icon="BookOpenText"
+			tooltip="explain clipboard for speech"
+			contextLabel="clipboard"
+			systemPrompt={promptState.resolve('agentExplainSystem')}
+			userPrompt={promptState.resolve('agentExplainUser')}
+			hotkey="E"
+		/>
+		<ToolbarDivider />
+		<button type="button" class="settings-trigger" aria-label="Toggle embeddings generation">
+			<ToggleIcon
+				name="FileDigit"
+				bind:checked={viewState.embeddingsEnabled}
+				tooltipProps={{ content: 'generate embeddings' }}
+			/>
+		</button>
+		<ToolbarDivider />
+		<button
+			type="button"
+			class="settings-trigger"
+			onclick={() => drawersState.open('downloads')}
+			aria-label="Open downloads"
+		>
+			<Icon name="ListMusic" size={18} />
+		</button>
+		<ToolbarDivider />
+		<button
+			type="button"
+			class="settings-trigger"
+			onclick={() => voiceSettingsState.openTts()}
+			aria-label="Open settings"
+		>
+			<Icon name="AudioWaveform" size={25} />
+		</button>
 
-				<button
-					type="button"
-					class="settings-trigger"
-					onclick={() => drawersState.open('settings')}
-					aria-label="Open settings"
-				>
-					<Icon name="SlidersHorizontal" size={25} />
-				</button>
-			</div>
-		</Toolbar>
-	</div>
-</div>
+		<button
+			type="button"
+			class="settings-trigger"
+			onclick={() => drawersState.open('settings')}
+			aria-label="Open settings"
+		>
+			<Icon name="SlidersHorizontal" size={25} />
+		</button>
+	{/snippet}
+</AppTopbar>
 
 <div class="dashboard-container" class:filters-open={articleFilters.filtersPanelVisible}>
 	{#if articleFilters.filtersPanelVisible}
@@ -516,53 +497,22 @@
 </div>
 
 <style>
-	.page-topbar {
-		/* Single header row: (title + search) | tabs | toolbar. The two 1fr side
-		   tracks are equal, so the center tabs track is viewport-centered.
-		   Toolbar.svelte reads these vars so its scoped grid styles never have
-		   to fight specificity. */
-		--search-width: clamp(120px, 14vw, 200px);
-		--toolbar-grid-columns: 1fr auto 1fr;
-		--toolbar-grid-areas: 'leading tabs actions';
-		padding-inline: 1rem;
-	}
-
-	/* Groups title + search on the left in the single-row layout. When the tabs
-	   wrap, `display: contents` dissolves this box so its children become grid
-	   items again and can occupy their own rows. */
-	.toolbar-leading {
-		grid-area: leading;
+	.dashboard-title {
 		display: flex;
 		align-items: center;
-		gap: 1rem;
-		min-width: 0;
-	}
-
-	.toolbar-actions {
-		display: flex;
-		align-items: center;
-		grid-area: actions;
-		justify-self: end;
-		justify-content: flex-end;
-		row-gap: 0.3rem;
-	}
-
-	.toolbar-left {
-		display: flex;
-		align-items: center;
-		gap: 2rem;
 		grid-area: title;
 		justify-self: start;
 	}
 
-	.toolbar-tabs {
+	.dashboard-search {
+		--search-width: clamp(120px, 14vw, 200px);
 		display: flex;
 		align-items: center;
-		grid-area: tabs;
-		justify-self: center;
-		width: max-content;
-		max-width: 100%;
+		grid-area: search;
+		width: var(--search-width);
 		min-width: 0;
+		flex-shrink: 1;
+		gap: 0.3rem;
 	}
 
 	.settings-trigger {
@@ -634,48 +584,10 @@
 		scroll-snap-type: y proximity;
 	}
 
-	.dashboard-toolbar-container {
-		/* In normal flow (was fixed): main is a 100vh flex column and the
-		   dashboard below flexes to fill the remaining height, so the header
-		   needs no clearance padding and stays aligned with the content.
-		   The header is a single Toolbar, so no flex-column stack is needed. */
-		--toolbar-padding: 12px;
-		position: relative;
-		z-index: 10;
-		width: 100%;
-		flex-shrink: 0;
-		/* Horizontal inset comes from main's --page-gutter-x (was 2rem, which
-		   misaligned the toolbar against the article grid). */
-		padding: var(--toolbar-padding) 4rem;
-		opacity: 1;
-		background: var(--toolbar-gradient);
-		border-bottom: 1px solid rgba(255, 255, 255, 0.103);
-	}
-
-	.toolbar-center {
-		display: flex;
-		align-items: center;
-		grid-area: search;
-		width: var(--search-width);
-		min-width: 0;
-		flex-shrink: 1;
-		gap: 0.3rem;
-	}
-
-	/* Below ~1200px title + search + tabs + toolbar stop fitting in one row.
-	   Only the tabs wrap: row 1 keeps `title | search | actions`, row 2 gives
-	   the tabs a full-width centered strip. */
+	/* Below ~1200px the header tracks are rearranged by AppTopbar; only the
+	   search needs to stretch on this side. */
 	@media (max-width: 1200px) {
-		.page-topbar {
-			--toolbar-grid-columns: auto minmax(0, 1fr) auto;
-			--toolbar-grid-areas: 'title search tabs tabs tabs actions';
-		}
-
-		.toolbar-leading {
-			display: contents;
-		}
-
-		.toolbar-center {
+		.dashboard-search {
 			width: 100%;
 		}
 	}
@@ -683,24 +595,20 @@
 	/* Even narrower: the search drops to its own row as it did before, while
 	   the tabs stay on the last row. */
 	@media (max-width: 1000px) {
-		.page-topbar {
-			--toolbar-grid-areas: 'title search actions' 'tabs tabs tabs';
-		}
-
-		.toolbar-center {
+		.dashboard-search {
 			max-width: 40rem;
 			margin-inline: auto;
 		}
 	}
 
 	@media (max-width: 700px) {
-		.toolbar-center {
+		.dashboard-search {
 			max-width: none;
 		}
 	}
 
 	/* Search input stretches to fill the center slot next to the filter icon. */
-	.toolbar-center :global(.search-wrapper) {
+	.dashboard-search :global(.search-wrapper) {
 		flex: 1;
 	}
 
