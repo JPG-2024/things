@@ -39,7 +39,7 @@
 		YOUTUBE_SCRAPE_LIMIT_MIN,
 		type CardTab
 	} from '@/constants';
-	import { rebuildCategoryIndex } from '@/lib/utils/categoryEmbeddings';
+	import { rebuildSemanticEmbeddings } from '@/lib/utils/semanticEmbeddings';
 	import { parseCategoryIds } from '@/lib/utils/categoryIds';
 	import { onMount } from 'svelte';
 	import type { ExternalServiceName } from '@/lib/utils/externalServicesHealth';
@@ -59,7 +59,7 @@
 	} from '@/lib/utils/opencodeAuth';
 	import { LOG_LEVEL_NAMES, LOG_MODULES, type LogLevelName } from '@/lib/utils/appLog';
 
-	let rebuildingCategories = $state(false);
+	let rebuildingEmbeddings = $state(false);
 	let promptsOpen = $state(false);
 	let ttsApiKey = $state('');
 	let ttsAuthStatus = $state<{ valid: boolean; error?: string } | null>(null);
@@ -243,18 +243,18 @@
 		refreshBrowserSessions();
 	});
 
-	async function handleRebuildCategoryIndex() {
-		if (rebuildingCategories) return;
-		rebuildingCategories = true;
+	async function handleRebuildEmbeddings() {
+		if (rebuildingEmbeddings) return;
+		rebuildingEmbeddings = true;
 		try {
-			await rebuildCategoryIndex();
+			await rebuildSemanticEmbeddings();
 		} catch (error) {
 			errorStore.report(error, {
 				feature: 'inference',
-				userMessage: 'Failed to rebuild the category exemplar index'
+				userMessage: 'Failed to rebuild the embedding samples'
 			});
 		} finally {
-			rebuildingCategories = false;
+			rebuildingEmbeddings = false;
 		}
 	}
 
@@ -662,8 +662,8 @@
 					bind:value={viewState.categoryMargin}
 				/>
 			</FieldsRow>
-			<Button onClick={handleRebuildCategoryIndex} disabled={rebuildingCategories} icon="RefreshCw">
-				{rebuildingCategories ? 'Rebuilding…' : 'Rebuild category index'}
+			<Button onClick={handleRebuildEmbeddings} disabled={rebuildingEmbeddings} icon="RefreshCw">
+				{rebuildingEmbeddings ? 'Rebuilding…' : 'Rebuild embedding samples'}
 			</Button>
 		</div>
 	</Spacer>

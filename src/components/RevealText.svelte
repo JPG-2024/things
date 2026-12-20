@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+
 	interface Props {
 		/** String to reveal. Rendered only when non-null and non-empty. */
 		text: string | null | undefined;
@@ -8,15 +10,44 @@
 		fontSize?: string;
 		/** Trailing `.` flourish. */
 		dot?: boolean;
+		/** Optional inline icon rendered before the label. */
+		icon?: Snippet;
+		/** Re-mounts the animation when incremented (drop feedback). */
+		repaint?: number;
+		/** Optional rich label rendered instead of the plain text. */
+		label?: Snippet;
 	}
 
-	let { text, reveal = true, fontSize = 'inherit', dot = false }: Props = $props();
+	let {
+		text,
+		reveal = true,
+		fontSize = 'inherit',
+		dot = false,
+		icon,
+		repaint = 0,
+		label
+	}: Props = $props();
 </script>
 
 {#if text}
-	<div class="reveal-text" class:reveal class:dot style:font-size={fontSize}>
-		{text}
-	</div>
+	{#key repaint}
+		<div
+			class="reveal-text"
+			class:reveal
+			class:dot
+			class:with-icon={Boolean(icon)}
+			style:font-size={fontSize}
+		>
+			{#if icon}
+				<span class="reveal-icon">{@render icon()}</span>
+			{/if}
+			{#if label}
+				<span class="reveal-label">{@render label()}</span>
+			{:else}
+				<span class="reveal-label">{text}</span>
+			{/if}
+		</div>
+	{/key}
 {/if}
 
 <style>
@@ -26,6 +57,23 @@
 		overflow-wrap: anywhere;
 		font-variant: all-small-caps;
 		color: white;
+	}
+
+	.reveal-text.with-icon {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+
+	.reveal-icon {
+		display: inline-flex;
+		align-items: center;
+		flex-shrink: 0;
+		line-height: 1;
+	}
+
+	.reveal-label {
+		min-width: 0;
 	}
 
 	.reveal-text.dot::after {

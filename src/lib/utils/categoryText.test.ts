@@ -1,40 +1,94 @@
 import { describe, expect, test } from 'bun:test';
-import { buildCategoryText, rankExemplarMatches } from './categoryText';
+import {
+	buildArticleDocumentText,
+	buildCategoryQueryViews,
+	EMPTY_SAMPLE_TEXT_ERROR,
+	normalizeSampleText,
+	rankExemplarMatches,
+	SAMPLE_TEXT_MAX_LENGTH
+} from './categoryText';
 
-describe('buildCategoryText', () => {
-	test('composes title + summary', () => {
-		const text = buildCategoryText(
-			'A paragraph about markets and inflation.',
-			'The economy in 2026'
+describe('buildArticleDocumentText', () => {
+	test('composes title and summary', () => {
+		expect(buildArticleDocumentText('The economy in 2026', 'Markets and inflation.')).toBe(
+			'The economy in 2026 Markets and inflation.'
 		);
-
-		expect(text).toBe('The economy in 2026\n\nA paragraph about markets and inflation.');
 	});
 
-	test('works without a title', () => {
-		expect(buildCategoryText('One paragraph.')).toBe('One paragraph.');
+	test('works with only a title or only a summary', () => {
+		expect(buildArticleDocumentText('Only title', '')).toBe('Only title');
+		expect(buildArticleDocumentText(null, 'Only summary')).toBe('Only summary');
+		expect(buildArticleDocumentText('  ', null)).toBe('');
 	});
 
-	test('uses the title alone when there is no summary', () => {
-		expect(buildCategoryText(null, 'My article')).toBe('My article');
+	test('collapses whitespace and caps the length', () => {
+		expect(buildArticleDocumentText('  News \n', 'Line one\n\nLine two')).toBe(
+			'News Line one Line two'
+		);
+		const long = buildArticleDocumentText('Title', 'x'.repeat(SAMPLE_TEXT_MAX_LENGTH + 100));
+		expect(long.length).toBe(SAMPLE_TEXT_MAX_LENGTH);
+	});
+});
+
+describe('buildCategoryQueryViews', () => {
+	test('adds the document view followed by unique entity names', () => {
+		expect(
+			buildCategoryQueryViews({
+				title: 'Article',
+				summary: 'Summary text',
+				entities: [{ name: 'Gaza' }, { name: 'ONU' }, { name: 'Gaza' }, { name: '  ' }]
+			})
+		).toEqual(['Article Summary text', 'Gaza', 'ONU']);
 	});
 
-	test('caps the summary at 4000 chars', () => {
-		const summary = 'x'.repeat(5000);
-
-		const text = buildCategoryText(summary);
-
-		expect(text).toHaveLength(4000);
+	test('falls back to entities when there is no document text', () => {
+		expect(
+			buildCategoryQueryViews({
+				title: '',
+				summary: null,
+				entities: [{ name: 'Climate' }]
+			})
+		).toEqual(['Climate']);
 	});
 
-	test('trims the summary', () => {
-		expect(buildCategoryText('  hello  ', 'Title')).toBe('Title\n\nhello');
+	test('returns an empty list when there are no usable views', () => {
+		expect(buildCategoryQueryViews({ title: '', summary: '', entities: [] })).toEqual([]);
+	});
+});
+
+describe('normalizeSampleText', () => {
+	test('trims and collapses internal whitespace and line breaks', () => {
+		expect(normalizeSampleText('  Climate \n\t policy   reform  ')).toEqual({
+			ok: true,
+			text: 'Climate policy reform',
+			textNorm: 'climate policy reform'
+		});
 	});
 
-	test('returns empty for unusable input', () => {
-		expect(buildCategoryText(null)).toBe('');
-		expect(buildCategoryText(undefined)).toBe('');
-		expect(buildCategoryText('')).toBe('');
+	test('produces a case-insensitive dedupe key', () => {
+		const first = normalizeSampleText('Kyoto Protocol');
+		const second = normalizeSampleText('KYOTO   proTOcol');
+		expect(first.ok && second.ok).toBe(true);
+		if (first.ok && second.ok) {
+			expect(first.textNorm).toBe(second.textNorm);
+		}
+	});
+
+	test('rejects empty or whitespace-only text', () => {
+		expect(normalizeSampleText('')).toEqual({ ok: false, error: EMPTY_SAMPLE_TEXT_ERROR });
+		expect(normalizeSampleText(' \n\t ')).toEqual({
+			ok: false,
+			error: EMPTY_SAMPLE_TEXT_ERROR
+		});
+	});
+
+	test('accepts exactly the maximum length and rejects one character more', () => {
+		const exact = normalizeSampleText('a'.repeat(SAMPLE_TEXT_MAX_LENGTH));
+		expect(exact.ok).toBe(true);
+
+		const tooLong = normalizeSampleText('a'.repeat(SAMPLE_TEXT_MAX_LENGTH + 1));
+		expect(tooLong.ok).toBe(false);
+		if (!tooLong.ok) expect(tooLong.error).toContain(String(SAMPLE_TEXT_MAX_LENGTH));
 	});
 });
 

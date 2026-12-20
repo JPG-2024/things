@@ -4,8 +4,10 @@
 	import { viewState } from '@/stores/viewStore.svelte';
 	import { getCategories, saveCategory } from '@/stores/webStore';
 	import { slugifyCategoryId } from '@/lib/utils/categories';
+	import { textDropTarget } from '@/lib/actions/textDropTarget';
 	import CategoryItem from './CategoryItem.svelte';
 	import Icon from './Icon.svelte';
+	import RevealText from './RevealText.svelte';
 	import SearchDropdown from './inputs/SearchDropdown.component.svelte';
 
 	interface Props {
@@ -17,9 +19,25 @@
 		pillActions?: Snippet<[id: string]>;
 		/** Extra controls rendered at the end of the pills row (before search). */
 		trailingActions?: Snippet;
+		/** Accepts dropped text on every pill. */
+		onDropText?: (categoryId: string, text: string) => void | Promise<void>;
+		/** Per-pill reveal animation counters (drop feedback). */
+		pillRepaint?: Record<string, number>;
 	}
 
-	let { value = [], onChange, pillActions, trailingActions }: Props = $props();
+	let {
+		value = [],
+		onChange,
+		pillActions,
+		trailingActions,
+		onDropText,
+		pillRepaint = {}
+	}: Props = $props();
+
+	function dropHandlerFor(id: string) {
+		if (!onDropText) return undefined;
+		return (text: string) => onDropText(id, text);
+	}
 
 	let selectedIds = $state<string[]>([]);
 	let searchValue = $state('');
@@ -101,8 +119,19 @@
 	{#if trailingActions}{@render trailingActions()}{/if}
 	<div class="category-pills">
 		{#each selectedIds as id (id)}
-			<span class="category-pill">
-				<CategoryItem value={categoryLabel(id)} />
+			<span
+				class="category-pill"
+				class:drop-target={Boolean(onDropText)}
+				use:textDropTarget={dropHandlerFor(id)}
+			>
+				<RevealText text={categoryLabel(id)} fontSize="0.7rem" repaint={pillRepaint[id] ?? 0}>
+					{#snippet icon()}
+						<Icon name="FileDigit" size={13} color="var(--primary-color)" />
+					{/snippet}
+					{#snippet label()}
+						<CategoryItem value={categoryLabel(id)} />
+					{/snippet}
+				</RevealText>
 				{#if pillActions}{@render pillActions(id)}{/if}
 				<button
 					type="button"
@@ -171,6 +200,17 @@
 		gap: 0.25rem;
 		min-height: 30px;
 		text-transform: capitalize;
+		padding: 0.1rem 0.3rem;
+		border: 1px dashed transparent;
+		border-radius: var(--radius-sm);
+		transition:
+			background 0.15s,
+			border-color 0.15s;
+	}
+
+	.category-pill.drop-target:global(.drop-over) {
+		background: color-mix(in srgb, var(--primary-color) 18%, transparent);
+		border-color: var(--primary-color);
 	}
 
 	.remove-btn {

@@ -1,6 +1,6 @@
 /**
- * Minimal shape needed to rank exemplar matches. Structurally compatible with
- * `CategoryExemplarSearchResult`, kept local so this module stays free of any
+ * Minimal shape needed to rank category matches. Structurally compatible with
+ * `CategorySimilarityResult`, kept local so this module stays free of any
  * runtime dependency and can be unit tested in isolation.
  */
 export type RankableExemplarMatch = {
@@ -8,76 +8,82 @@ export type RankableExemplarMatch = {
 	distance: number;
 };
 
-// The summary is the primary signal, but it can be an entire merged document;
-// cap it so the embeddings context cannot overflow.
-const CATEGORY_SUMMARY_LIMIT = 4000;
-// Upper bound on the per-window exemplars fed for one article. Long documents
-// can produce many windows; the index only needs a representative sample.
-const CATEGORY_WINDOW_LIMIT = 24;
+export const SAMPLE_TEXT_MAX_LENGTH = 4000;
+export const EMPTY_SAMPLE_TEXT_ERROR = 'Sample text is empty';
+
+export type NormalizedSampleText =
+	| { ok: true; text: string; textNorm: string }
+	| { ok: false; error: string };
 
 /**
- * Derive the text used to compare an article against a category's exemplars.
- *
- * The representation is `title + summary`: the article title is a stable,
- * discriminative signal, and the analysis summary is natural language (the
- * embeddings do better on it than on a comma-separated keyword soup). It is the
- * single source of truth for both sides of the comparison — the query built
- * from the current article and the exemplar stored when the user feeds a
- * category.
+ * Canonical sample text: trim, collapse every whitespace run (including line
+ * breaks) to one space, reject empty and cap the length. `textNorm` is the
+ * case-insensitive dedupe key used by the backend.
  */
-export function buildCategoryText(
-	summary: string | null | undefined,
-	title?: string | null
-): string {
-	const resolvedTitle = typeof title === 'string' ? title.trim() : '';
-	const resolvedSummary =
-		typeof summary === 'string' ? summary.slice(0, CATEGORY_SUMMARY_LIMIT).trim() : '';
-
-	return [resolvedTitle, resolvedSummary].filter(Boolean).join('\n\n').trim();
+export function normalizeSampleText(raw: string): NormalizedSampleText {
+	const text = (typeof raw === 'string' ? raw : '').replace(/\s+/g, ' ').trim();
+	if (!text) return { ok: false, error: EMPTY_SAMPLE_TEXT_ERROR };
+	if (text.length > SAMPLE_TEXT_MAX_LENGTH) {
+		return {
+			ok: false,
+			error: `Sample text is too long (max ${SAMPLE_TEXT_MAX_LENGTH} characters)`
+		};
+	}
+	return { ok: true, text, textNorm: text.toLowerCase() };
 }
 
 /**
- * Per-window summaries of an analysis.
- *
- * Empty and duplicate summaries are dropped so they never become duplicate
- * exemplars.
+ * Canonical document text for an article: `title + summary`, with collapsed
+ * whitespace, capped to the sample text limit. Shared by the "use this article
+ * as example" action and the document query view so both embeddings are
+ * produced from the same representation.
  */
-export function extractWindowSummaries(
-	windows: Array<{ data?: { summary?: unknown } }> | null | undefined
-): string[] {
-	if (!Array.isArray(windows)) return [];
+export function buildArticleDocumentText(title?: string | null, summary?: string | null): string {
+	const resolvedTitle = typeof title === 'string' ? title.trim() : '';
+	const resolvedSummary = typeof summary === 'string' ? summary.trim() : '';
+	const compact = [resolvedTitle, resolvedSummary]
+		.filter(Boolean)
+		.join(' ')
+		.replace(/\s+/g, ' ')
+		.trim();
 
-	const summaries: string[] = [];
-	for (const window of windows) {
-		const summary = typeof window?.data?.summary === 'string' ? window.data.summary.trim() : '';
-		if (summary) summaries.push(summary);
+	if (compact.length <= SAMPLE_TEXT_MAX_LENGTH) return compact;
+	return compact.slice(0, SAMPLE_TEXT_MAX_LENGTH).trim();
+}
+
+/**
+ * Query views for category classification: one document view (`title +
+ * summary`) plus one view per unique entity name. Empty views are skipped and
+ * duplicates are collapsed.
+ */
+export function buildCategoryQueryViews(params: {
+	title?: string | null;
+	summary?: string | null;
+	entities?: Array<{ name?: unknown }> | null;
+}): string[] {
+	const views: string[] = [];
+	const seen = new Set<string>();
+
+	const documentText = buildArticleDocumentText(params.title, params.summary);
+	if (documentText) {
+		views.push(documentText);
+		seen.add(documentText);
 	}
 
-	return [...new Set(summaries)];
+	const entities = Array.isArray(params.entities) ? params.entities : [];
+	for (const entity of entities) {
+		const name = typeof entity?.name === 'string' ? entity.name.trim() : '';
+		if (!name || seen.has(name)) continue;
+		seen.add(name);
+		views.push(name);
+	}
+
+	return views;
 }
 
 /**
- * Build one exemplar text per window summary, each as `title + window summary`.
- *
- * Capped at `CATEGORY_WINDOW_LIMIT` windows; returns `[]` when the analysis
- * holds no window summaries.
- */
-export function buildCategoryWindowTexts(
-	windows: Array<{ data?: { summary?: unknown } }> | null | undefined,
-	title?: string | null
-): string[] {
-	const providedTitle = typeof title === 'string' ? title.trim() : '';
-	const summaries = extractWindowSummaries(windows).slice(0, CATEGORY_WINDOW_LIMIT);
-
-	return summaries.map((summary) =>
-		[providedTitle, summary.slice(0, CATEGORY_SUMMARY_LIMIT).trim()].filter(Boolean).join('\n\n')
-	);
-}
-
-/**
- * Collapse raw exemplar matches to the best similarity per category, then
- * filter by `minSimilarity` and keep the `topN` categories by descending
- * similarity.
+ * Collapse raw matches to the best similarity per category, then filter by
+ * `minSimilarity` and keep the `topN` categories by descending similarity.
  *
  * When `margin` is set, the winner must beat the runner-up by at least that
  * delta; otherwise the result is ambiguous and an empty list is returned (no

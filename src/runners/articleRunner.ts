@@ -678,7 +678,7 @@ export async function runArticle(
 					url,
 					title,
 					summary,
-					windows,
+					entities,
 					profileId: categoryProfile,
 					// Snapshot taken when the entry was enqueued: a filter change
 					// mid-run must not retag this article.

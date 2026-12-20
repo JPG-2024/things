@@ -5,6 +5,7 @@
 	import Icon from '@/components/Icon.svelte';
 	import DeleteButton from '@/components/DeleteButton.svelte';
 	import LinkIcon from '@/components/LinkIcon.svelte';
+	import Modal from '@/components/Modal.svelte';
 	import ProfileFavoriteButton from '@/components/ProfileFavoriteButton.svelte';
 	import AppTopbar from '@/components/layout/AppTopbar.svelte';
 	import PageToolbar from '@/components/layout/PageToolbar.svelte';
@@ -30,6 +31,16 @@
 	import { scrapStore } from '@/stores/scrapStore.svelte';
 	import { articleManager } from '@/runners/articleManager.svelte';
 	import { generateProfileSummary } from '@/lib/utils/inference/profileSummary';
+	import {
+		addProfileSample,
+		EMPTY_SAMPLE_TEXT_ERROR,
+		listProfileSamples,
+		normalizeSampleText,
+		removeProfileSample,
+		semanticErrorFeature,
+		type ProfileSampleRecord
+	} from '@/lib/utils/semanticEmbeddings';
+	import { errorStore } from '@/stores/errorStore.svelte';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { navigateBack, createBackHotkey } from '@/stores/navigationHistory.svelte';
 
@@ -53,6 +64,84 @@
 	let summaryText = $state('');
 	let summaryLoading = $state(false);
 	let summaryError = $state<string | null>(null);
+
+	let profileSampleBusy = $state(false);
+	let profileSampleRepaint = $state(0);
+	let showProfileSamples = $state(false);
+	let profileSamples = $state<ProfileSampleRecord[]>([]);
+	let loadingProfileSamples = $state(false);
+	let deletingProfileSampleId = $state<number | null>(null);
+	let profileSamplesError = $state<string | null>(null);
+
+	async function handleProfileDropText(rawText: string) {
+		const normalized = normalizeSampleText(rawText);
+		if (!normalized.ok) {
+			if (normalized.error === EMPTY_SAMPLE_TEXT_ERROR) return;
+			errorStore.report(new Error(normalized.error), {
+				feature: 'inference',
+				userMessage: 'Failed to add the profile sample',
+				context: { profileId }
+			});
+			return;
+		}
+		if (profileSampleBusy) return;
+
+		profileSampleBusy = true;
+		try {
+			const added = await addProfileSample(profileId, normalized.text);
+			if (added) profileSampleRepaint += 1;
+		} catch (error) {
+			errorStore.report(error, {
+				feature: semanticErrorFeature(error),
+				userMessage: 'Failed to add the profile sample',
+				context: { profileId }
+			});
+		} finally {
+			profileSampleBusy = false;
+		}
+	}
+
+	async function openProfileSamples() {
+		showProfileSamples = true;
+		loadingProfileSamples = true;
+		profileSamplesError = null;
+		try {
+			profileSamples = await listProfileSamples(profileId);
+		} catch (error) {
+			profileSamplesError = error instanceof Error ? error.message : 'Failed to load samples';
+			errorStore.report(error, {
+				feature: semanticErrorFeature(error),
+				userMessage: 'Failed to load the profile samples',
+				context: { profileId }
+			});
+		} finally {
+			loadingProfileSamples = false;
+		}
+	}
+
+	async function handleDeleteProfileSample(sample: ProfileSampleRecord) {
+		if (deletingProfileSampleId !== null) return;
+		deletingProfileSampleId = sample.id;
+		profileSamplesError = null;
+		try {
+			await removeProfileSample(sample.id);
+			profileSamples = profileSamples.filter((entry) => entry.id !== sample.id);
+		} catch (error) {
+			profileSamplesError = error instanceof Error ? error.message : 'Failed to delete sample';
+			errorStore.report(error, {
+				feature: semanticErrorFeature(error),
+				userMessage: 'Failed to delete the profile sample',
+				context: { profileId }
+			});
+		} finally {
+			deletingProfileSampleId = null;
+		}
+	}
+
+	function samplePreview(text: string): string {
+		const compact = text.replace(/\s+/g, ' ').trim();
+		return compact.length > 500 ? `${compact.slice(0, 500)}…` : compact;
+	}
 
 	/**
 	 * Regenerates the profile summary from the current article list and
@@ -221,6 +310,9 @@
 				profileId={profile?.id ?? null}
 				fallbackIcon="User"
 				onBack={handleBack}
+				onDropText={handleProfileDropText}
+				dropLoading={profileSampleBusy}
+				repaint={profileSampleRepaint}
 			/>
 		{/snippet}
 	</AppTopbar>
@@ -260,6 +352,12 @@
 									? 'Fetch links from the profile page (same domain)'
 									: `Fetch missing videos – scroll ${scrapStore.scrollLimit}, capture max ${scrapStore.maxVideos}`
 							}}
+						/>
+						<Icon
+							name="FileDigit"
+							onClick={openProfileSamples}
+							tooltipProps={{ content: 'embedding samples' }}
+							ariaLabel="Embedding samples"
 						/>
 						<DeleteButton
 							label="delete profile"
@@ -307,6 +405,46 @@
 		</div>
 	</div>
 {/if}
+
+<Modal show={showProfileSamples} onClose={() => (showProfileSamples = false)}>
+	<section class="samples">
+		<div class="samples-head">
+			<h2 class="samples-title">Embedding samples</h2>
+			{#if !loadingProfileSamples}
+				<span class="samples-count">{profileSamples.length}</span>
+			{/if}
+		</div>
+
+		{#if profileSamplesError}
+			<p class="samples-error">{profileSamplesError}</p>
+		{/if}
+
+		{#if loadingProfileSamples}
+			<p class="samples-note">Loading…</p>
+		{:else if profileSamples.length === 0}
+			<p class="samples-note">
+				No samples yet. Drag a keyword or selected text onto the profile name.
+			</p>
+		{:else}
+			<ul class="sample-list">
+				{#each profileSamples as sample (sample.id)}
+					<li class="sample-row">
+						<span class="sample-text">{samplePreview(sample.text)}</span>
+						<button
+							type="button"
+							class="sample-delete"
+							onclick={() => handleDeleteProfileSample(sample)}
+							disabled={deletingProfileSampleId !== null}
+							aria-label="Delete sample {sample.text}"
+						>
+							<Icon name="Trash" size={14} />
+						</button>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
+</Modal>
 
 <style>
 	.profile-page {
@@ -448,5 +586,94 @@
 		font-weight: bold;
 		font-size: 0.88rem;
 		line-height: 1.2;
+	}
+
+	.samples {
+		width: 100%;
+		max-width: 720px;
+		margin: 0 auto;
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+
+	.samples-head {
+		display: flex;
+		align-items: baseline;
+		gap: 0.5rem;
+	}
+
+	.samples-title {
+		font-size: 0.8rem;
+		font-weight: 600;
+		letter-spacing: 0.04em;
+		text-transform: uppercase;
+		opacity: 0.6;
+		color: var(--primary-color);
+		margin: 0;
+	}
+
+	.samples-count {
+		font-size: 0.75rem;
+		opacity: 0.5;
+		color: var(--primary-color);
+	}
+
+	.samples-note {
+		font-size: 0.82rem;
+		opacity: 0.55;
+		color: var(--primary-color);
+		margin: 0;
+	}
+
+	.samples-error {
+		font-size: 0.82rem;
+		color: rgb(255, 140, 109);
+		margin: 0;
+	}
+
+	.sample-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.sample-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.75rem;
+		padding: 0.5rem 0;
+		border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+	}
+
+	.sample-text {
+		font-size: 0.8rem;
+		color: var(--primary-color);
+		flex: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.sample-delete {
+		opacity: 0.5;
+		transition: opacity 0.15s;
+		cursor: pointer;
+		border: none;
+		background: none;
+		padding: 0.15rem;
+		color: var(--primary-color);
+		line-height: 1;
+		flex-shrink: 0;
+	}
+
+	.sample-delete:hover:not(:disabled) {
+		opacity: 1;
+	}
+
+	.sample-delete:disabled {
+		cursor: default;
+		opacity: 0.25;
 	}
 </style>

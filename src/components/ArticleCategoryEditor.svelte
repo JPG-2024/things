@@ -2,12 +2,19 @@
 	import { onMount } from 'svelte';
 	import { viewState } from '@/stores/viewStore.svelte';
 	import { articleState } from '@/stores/articleStore.svelte';
+	import { errorStore } from '@/stores/errorStore.svelte';
 	import {
 		assignCategoriesToArticle,
 		getArticleByUrl,
 		getArticleCategories
 	} from '@/stores/webStore';
-	import { addCategoryExemplar, buildCategoryText } from '@/lib/utils/categoryEmbeddings';
+	import {
+		addCategorySample,
+		EMPTY_SAMPLE_TEXT_ERROR,
+		normalizeSampleText,
+		semanticErrorFeature
+	} from '@/lib/utils/semanticEmbeddings';
+	import { buildArticleDocumentText } from '@/lib/utils/categoryText';
 	import { resolveArticleCategories } from '@/runners/shared/taskFactories';
 	import CategoryEditor from './CategoryEditor.svelte';
 	import Icon from './Icon.svelte';
@@ -19,7 +26,8 @@
 
 	let { articleUrl = null, value = [] }: Props = $props();
 
-	let feedingId = $state<string | null>(null);
+	let addingSampleId = $state<string | null>(null);
+	let pillRepaint = $state<Record<string, number>>({});
 	let feedMessage = $state<string | null>(null);
 	let feedError = $state(false);
 	let reclassifying = $state(false);
@@ -51,32 +59,56 @@
 	}
 
 	/**
-	 * Feeds the article into a category's exemplar set, using the same
-	 * `title + summary` representation the classifier compares against.
+	 * Adds raw text (a dropped entity chip / text selection or the current
+	 * article document) as a sample of the category pill. A duplicate sample is
+	 * a no-op; a successful add repaints the pill label.
 	 */
-	async function feedCategory(categoryId: string) {
-		if (!articleUrl || feedingId) return;
-		feedingId = categoryId;
-		feedMessage = null;
-
-		try {
-			const analysis = articleState.currentArticle.analysis;
-			const title = articleState.currentArticle.title;
-			const text = buildCategoryText(analysis?.summary ?? '', title);
-			if (!text) {
-				feedError = true;
-				feedMessage = 'No analysis text to feed';
-				return;
-			}
-			await addCategoryExemplar({ categoryId, articleUrl, text });
-			feedError = false;
-			feedMessage = `Added to ${categoryLabel(categoryId)}`;
-		} catch (error) {
-			feedError = true;
-			feedMessage = error instanceof Error ? error.message : 'Failed to add exemplar';
-		} finally {
-			feedingId = null;
+	async function addSample(categoryId: string, rawText: string) {
+		const normalized = normalizeSampleText(rawText);
+		if (!normalized.ok) {
+			if (normalized.error === EMPTY_SAMPLE_TEXT_ERROR) return;
+			errorStore.report(new Error(normalized.error), {
+				feature: 'inference',
+				userMessage: 'Failed to add the category sample',
+				context: { categoryId }
+			});
+			return;
 		}
+		if (addingSampleId) return;
+
+		addingSampleId = categoryId;
+		try {
+			const added = await addCategorySample(categoryId, normalized.text);
+			if (added) {
+				pillRepaint = {
+					...pillRepaint,
+					[categoryId]: (pillRepaint[categoryId] ?? 0) + 1
+				};
+			}
+		} catch (error) {
+			errorStore.report(error, {
+				feature: semanticErrorFeature(error),
+				userMessage: 'Failed to add the category sample',
+				context: { categoryId }
+			});
+		} finally {
+			addingSampleId = null;
+		}
+	}
+
+	/** Adds the open article's `title + summary` as a category example. */
+	async function handleUseArticleAsExample(categoryId: string) {
+		const article = articleState.currentArticle;
+		const text = buildArticleDocumentText(article.title, article.analysis?.summary ?? '');
+		if (!text) {
+			errorStore.report(new Error('No article text available to use as example'), {
+				feature: 'inference',
+				userMessage: 'No article text available to use as example',
+				context: { categoryId }
+			});
+			return;
+		}
+		await addSample(categoryId, text);
 	}
 
 	/**
@@ -90,8 +122,9 @@
 		feedMessage = null;
 
 		try {
-			const analysis = articleState.currentArticle.analysis;
 			const title = articleState.currentArticle.title;
+			const summary = articleState.currentArticle.analysis?.summary ?? '';
+			const entities = articleState.currentArticle.analysis?.entities ?? [];
 			// The article page paints the profile of the open article; read the
 			// row only when it is missing (or when the editor is not on it).
 			const profileId =
@@ -101,8 +134,8 @@
 			const { categoryIds, profileIds, classifiedIds } = await resolveArticleCategories({
 				url: articleUrl,
 				title,
-				summary: analysis?.summary ?? '',
-				windows: analysis?.windows ?? [],
+				summary,
+				entities,
 				profileId
 			});
 
@@ -155,22 +188,22 @@
 </script>
 
 <div class="article-category-editor">
-	<CategoryEditor {value} onChange={handleChange}>
+	<CategoryEditor {value} onChange={handleChange} onDropText={addSample} {pillRepaint}>
 		{#snippet pillActions(id: string)}
 			<button
 				type="button"
-				class="feed-btn"
-				onclick={() => feedCategory(id)}
-				disabled={feedingId !== null}
-				aria-label="Add this article to {categoryLabel(id)} embeddings"
+				class="example-btn"
+				onclick={() => void handleUseArticleAsExample(id)}
+				disabled={addingSampleId !== null}
+				aria-label="Use this article as example for {categoryLabel(id)}"
 			>
-				{#if feedingId === id}
-					<Icon name="LoaderCircle" size={12} />
+				{#if addingSampleId === id}
+					<Icon name="LoaderCircle" size={14} class="spin" />
 				{:else}
 					<Icon
-						name="FileDigit"
-						size={15}
-						tooltipProps={{ content: 'Add this category as example for auto category' }}
+						name="FilePlus"
+						size={14}
+						tooltipProps={{ content: 'Use this article as example' }}
 					/>
 				{/if}
 			</button>
@@ -203,7 +236,7 @@
 		gap: 0.4rem;
 	}
 
-	.feed-btn {
+	.example-btn {
 		opacity: 0.55;
 		transition: opacity 0.15s;
 		cursor: pointer;
@@ -216,11 +249,11 @@
 		align-items: center;
 	}
 
-	.feed-btn:hover:not(:disabled) {
+	.example-btn:hover:not(:disabled) {
 		opacity: 1;
 	}
 
-	.feed-btn:disabled {
+	.example-btn:disabled {
 		cursor: default;
 		opacity: 0.3;
 	}
@@ -256,5 +289,15 @@
 	.feed-status.feed-error {
 		color: rgb(255, 140, 109);
 		opacity: 0.9;
+	}
+
+	.article-category-editor :global(.spin) {
+		animation: category-spin 0.8s linear infinite;
+	}
+
+	@keyframes category-spin {
+		to {
+			transform: rotate(360deg);
+		}
 	}
 </style>

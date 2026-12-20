@@ -37,21 +37,29 @@ pub use crate::url::url_to_folder_name;
 mod web_store;
 pub use crate::web_store::{
     assign_categories_to_article, assign_categories_to_articles, assign_categories_to_profile,
-    cancel_raw_search, delete_category_exemplar, delete_category_exemplars_for_article,
-    delete_web_store_articles_by_urls, delete_web_store_category, delete_web_store_domain,
-    delete_web_store_profile, fetch_remote_profile, filter_existing_article_urls,
-    get_article_analysis, get_article_categories, get_category_exemplar_model_status,
+    cancel_raw_search, delete_web_store_articles_by_urls, delete_web_store_category,
+    delete_web_store_domain, delete_web_store_profile, fetch_remote_profile,
+    filter_existing_article_urls, get_article_analysis, get_article_categories,
     get_profile_categories, get_profile_summary, get_web_store_article_by_url,
-    get_web_store_domain, get_web_store_profile, list_all_category_exemplars,
-    list_articles_by_categories, list_articles_without_profile, list_categories_with_articles,
-    list_category_exemplars, list_web_store_articles, list_web_store_categories,
-    list_web_store_domains, list_web_store_profiles, read_raw_content, read_raw_content_by_url,
-    save_article_analysis, search_article_keywords, search_raw_content, set_profile_article_order,
-    update_category_exemplars_model, update_profile_summary, update_web_store_article_error,
+    get_web_store_domain, get_web_store_profile, list_articles_by_categories,
+    list_articles_without_profile, list_categories_with_articles, list_web_store_articles,
+    list_web_store_categories, list_web_store_domains, list_web_store_profiles, read_raw_content,
+    read_raw_content_by_url, save_article_analysis, search_article_keywords, search_raw_content,
+    set_profile_article_order, update_profile_summary, update_web_store_article_error,
     update_web_store_article_favorite, update_web_store_article_viewed,
     update_web_store_category_favorite, update_web_store_profile_favorite,
-    upsert_category_exemplar, upsert_web_store_article, upsert_web_store_category,
-    upsert_web_store_domain, upsert_web_store_profile, write_raw_content,
+    upsert_web_store_article, upsert_web_store_category, upsert_web_store_domain,
+    upsert_web_store_profile, write_raw_content,
+};
+
+mod semantic_store;
+pub use crate::semantic_store::{
+    add_category_embedding_sample, add_profile_embedding_sample,
+    get_semantic_model_status, list_all_category_embedding_samples,
+    list_all_profile_embedding_samples, list_category_embedding_samples,
+    list_profile_embedding_samples, recalculate_category_embedding,
+    recalculate_profile_embedding, remove_category_embedding_sample,
+    remove_profile_embedding_sample, search_similar_categories, search_similar_profiles,
 };
 
 mod audio_capture;
@@ -68,10 +76,8 @@ pub use crate::phonon_tts::{
 mod embedding_store;
 mod track_download;
 pub use crate::embedding_store::{
-    delete_article_embeddings, delete_category_exemplar_embedding,
-    delete_category_exemplar_embeddings_by_category, delete_chunk, delete_chunks_by_article,
-    index_chunks, rebuild_category_exemplar_embeddings, search_similar_category_exemplars,
-    search_similar_chunks, upsert_category_exemplar_embeddings,
+    delete_article_embeddings, delete_chunk, delete_chunks_by_article, index_chunks,
+    search_similar_chunks,
 };
 pub use crate::track_download::download_track;
 mod global_shortcut;
@@ -271,13 +277,19 @@ pub fn run() {
             assign_categories_to_article,
             assign_categories_to_articles,
             assign_categories_to_profile,
-            list_category_exemplars,
-            list_all_category_exemplars,
-            upsert_category_exemplar,
-            delete_category_exemplar,
-            delete_category_exemplars_for_article,
-            get_category_exemplar_model_status,
-            update_category_exemplars_model,
+            list_category_embedding_samples,
+            list_all_category_embedding_samples,
+            list_profile_embedding_samples,
+            list_all_profile_embedding_samples,
+            add_category_embedding_sample,
+            add_profile_embedding_sample,
+            remove_category_embedding_sample,
+            remove_profile_embedding_sample,
+            recalculate_category_embedding,
+            recalculate_profile_embedding,
+            search_similar_categories,
+            search_similar_profiles,
+            get_semantic_model_status,
             get_youtube_transcript_timed,
             get_youtube_transcript_timed_text,
             scrape_youtube_profile,
@@ -304,11 +316,6 @@ pub fn run() {
             delete_chunks_by_article,
             delete_article_embeddings,
             delete_chunk,
-            upsert_category_exemplar_embeddings,
-            search_similar_category_exemplars,
-            delete_category_exemplar_embedding,
-            delete_category_exemplar_embeddings_by_category,
-            rebuild_category_exemplar_embeddings,
             download_track,
             start_system_audio_recording,
             stop_system_audio_recording,

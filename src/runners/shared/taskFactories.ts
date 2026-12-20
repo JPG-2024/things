@@ -12,7 +12,7 @@ import {
 	buildTitleUserMessage
 } from '@/lib/utils/inference/prompts';
 import { DEFAULT_TITLE_COMPLETION_OPTIONS } from '@/lib/utils/inference/constants';
-import { classifyByEmbedding } from '@/lib/utils/categoryEmbeddings';
+import { classifyArticleCategory as classifyArticleCategoryByEmbeddings } from '@/lib/utils/categoryEmbeddings';
 import { errorStore, describeErrorChain } from '@/stores/errorStore.svelte';
 import {
 	assignCategoriesToArticle,
@@ -21,7 +21,7 @@ import {
 	getProfileCategories
 } from '@/stores/webStore';
 import { viewState } from '@/stores/viewStore.svelte';
-import type { ArticleWindow } from '@/types/articleAnalysis.types';
+import type { AnalysisEntity } from '@/types/articleAnalysis.types';
 
 /**
  * Generates the title of an article from its summary.
@@ -67,37 +67,18 @@ export async function buildArticleTitle(
 }
 
 /**
- * Classifies an article into category ids by comparing it with the category
- * exemplars.
- *
- * The comparison text is `title + summary`, the same representation the
- * exemplars were fed with.
+ * Classifies an article into category ids by comparing its document view
+ * (`title + summary`) and unique entity names with the category centroids.
  *
  * Throws when the embedding classifier fails, so the caller can decide whether
- * to keep going with the profile categories only. The wrapper message carries
- * the cause's own message so the console line is readable without expanding
- * the `cause` chain in the devtools.
+ * to keep going with the profile categories only.
  */
 export async function classifyArticleCategory(params: {
-	title: string | null;
-	summary: string;
-	windows: ArticleWindow[];
+	title?: string | null;
+	summary?: string | null;
+	entities: AnalysisEntity[];
 }): Promise<string[]> {
-	try {
-		return await classifyByEmbedding(params.windows, {
-			title: params.title,
-			summary: params.summary,
-			topN: viewState.categoryTopN,
-			minSimilarity: viewState.categoryMinSimilarity,
-			margin: viewState.categoryMargin
-		});
-	} catch (error) {
-		const reason = describeErrorChain(error);
-		throw new Error(
-			reason ? `Category classification failed: ${reason}` : 'Category classification failed',
-			{ cause: error }
-		);
-	}
+	return classifyArticleCategoryByEmbeddings(params);
 }
 
 function dedupeIds(ids: string[]): string[] {
@@ -144,7 +125,7 @@ export async function resolveArticleCategories(params: {
 	url: string;
 	title: string | null;
 	summary: string;
-	windows: ArticleWindow[];
+	entities: AnalysisEntity[];
 	profileId?: string | null;
 	/** Ids picked in the filters panel, applied before the profile fallback. */
 	forcedCategoryIds?: string[];
@@ -154,7 +135,11 @@ export async function resolveArticleCategories(params: {
 	let classifiedIds: string[] = [];
 	let classificationError: unknown = null;
 	try {
-		classifiedIds = await classifyArticleCategory(params);
+		classifiedIds = await classifyArticleCategory({
+			title: params.title,
+			summary: params.summary,
+			entities: params.entities
+		});
 	} catch (error) {
 		classificationError = error;
 	}

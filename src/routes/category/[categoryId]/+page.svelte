@@ -16,17 +16,13 @@
 	import { errorStore } from '@/stores/errorStore.svelte';
 	import { PendingCaptures } from '@/stores/pendingCaptures.svelte';
 	import { generateProfileSummary } from '@/lib/utils/inference/profileSummary';
+	import { deleteCategory, getCategories, saveCategory } from '@/stores/webStore';
 	import {
-		deleteCategory,
-		getCategories,
-		getCategoryExemplars,
-		saveCategory,
-		type WebStoreCategoryExemplarRecord
-	} from '@/stores/webStore';
-	import {
-		removeCategoryExemplar,
-		removeCategoryExemplarEmbeddings
-	} from '@/lib/utils/categoryEmbeddings';
+		listCategorySamples,
+		removeCategorySample,
+		semanticErrorFeature,
+		type CategorySampleRecord
+	} from '@/lib/utils/semanticEmbeddings';
 	import { navigateBack, createBackHotkey } from '@/stores/navigationHistory.svelte';
 	import { scaleIn } from '@/lib/utils/itemTransitions';
 
@@ -36,11 +32,11 @@
 		viewState.categories.find((c) => c.id === categoryId)?.description ?? null
 	);
 
-	let exemplars = $state<WebStoreCategoryExemplarRecord[]>([]);
-	let loadingExemplars = $state(false);
-	let deletingId = $state<string | null>(null);
-	let exemplarError = $state<string | null>(null);
-	let showExemplars = $state(false);
+	let samples = $state<CategorySampleRecord[]>([]);
+	let loadingSamples = $state(false);
+	let deletingSampleId = $state<number | null>(null);
+	let samplesError = $state<string | null>(null);
+	let showSamples = $state(false);
 	let deletingCategory = $state(false);
 	let deleteError = $state<string | null>(null);
 	let summaryText = $state('');
@@ -93,7 +89,6 @@
 		deletingCategory = true;
 		deleteError = null;
 		try {
-			await removeCategoryExemplarEmbeddings(categoryId);
 			const deleted = await deleteCategory(categoryId);
 			if (!deleted) throw new Error('Category was not deleted');
 			viewState.categories = await getCategories();
@@ -110,35 +105,43 @@
 		}
 	}
 
-	async function loadExemplars() {
-		loadingExemplars = true;
-		exemplarError = null;
+	async function loadSamples() {
+		loadingSamples = true;
+		samplesError = null;
 		try {
-			exemplars = await getCategoryExemplars(categoryId);
-		} finally {
-			loadingExemplars = false;
-		}
-	}
-
-	async function handleDeleteExemplar(exemplar: WebStoreCategoryExemplarRecord) {
-		if (deletingId) return;
-		deletingId = exemplar.id;
-		exemplarError = null;
-		try {
-			await removeCategoryExemplar(exemplar.id);
-			exemplars = exemplars.filter((entry) => entry.id !== exemplar.id);
+			samples = await listCategorySamples(categoryId);
 		} catch (error) {
-			exemplarError = error instanceof Error ? error.message : 'Failed to delete exemplar';
+			samplesError = error instanceof Error ? error.message : 'Failed to load samples';
+			errorStore.report(error, {
+				feature: semanticErrorFeature(error),
+				userMessage: 'Failed to load the category samples',
+				context: { categoryId }
+			});
 		} finally {
-			deletingId = null;
+			loadingSamples = false;
 		}
 	}
 
-	function exemplarLabel(exemplar: WebStoreCategoryExemplarRecord): string {
-		return exemplar.articleTitle?.trim() || exemplar.articleUrl;
+	async function handleDeleteSample(sample: CategorySampleRecord) {
+		if (deletingSampleId !== null) return;
+		deletingSampleId = sample.id;
+		samplesError = null;
+		try {
+			await removeCategorySample(sample.id);
+			samples = samples.filter((entry) => entry.id !== sample.id);
+		} catch (error) {
+			samplesError = error instanceof Error ? error.message : 'Failed to delete sample';
+			errorStore.report(error, {
+				feature: semanticErrorFeature(error),
+				userMessage: 'Failed to delete the category sample',
+				context: { categoryId }
+			});
+		} finally {
+			deletingSampleId = null;
+		}
 	}
 
-	function exemplarPreview(text: string): string {
+	function samplePreview(text: string): string {
 		const compact = text.replace(/\s+/g, ' ').trim();
 		return compact.length > 500 ? `${compact.slice(0, 500)}…` : compact;
 	}
@@ -154,7 +157,7 @@
 	});
 
 	$effect(() => {
-		if (showExemplars) void loadExemplars();
+		if (showSamples) void loadSamples();
 	});
 
 	async function regenerateSummary() {
@@ -222,9 +225,9 @@
 					/>
 					<Icon
 						name="FileDigit"
-						onClick={() => (showExemplars = true)}
-						tooltipProps={{ content: 'embedding examples' }}
-						ariaLabel="Embedding examples"
+						onClick={() => (showSamples = true)}
+						tooltipProps={{ content: 'embedding samples' }}
+						ariaLabel="Embedding samples"
 					/>
 					<DeleteButton
 						label="delete category"
@@ -272,40 +275,36 @@
 	</div>
 </div>
 
-<Modal show={showExemplars} onClose={() => (showExemplars = false)}>
-	<section class="exemplars">
-		<div class="exemplars-head">
-			<h2 class="exemplars-title">Embedding examples</h2>
-			{#if !loadingExemplars}
-				<span class="exemplars-count">{exemplars.length}</span>
+<Modal show={showSamples} onClose={() => (showSamples = false)}>
+	<section class="samples">
+		<div class="samples-head">
+			<h2 class="samples-title">Embedding samples</h2>
+			{#if !loadingSamples}
+				<span class="samples-count">{samples.length}</span>
 			{/if}
 		</div>
 
-		{#if exemplarError}
-			<p class="exemplars-error">{exemplarError}</p>
+		{#if samplesError}
+			<p class="samples-error">{samplesError}</p>
 		{/if}
 
-		{#if loadingExemplars}
-			<p class="exemplars-note">Loading…</p>
-		{:else if exemplars.length === 0}
-			<p class="exemplars-note">
-				No examples yet. This category won't be assigned automatically until you feed it from an
-				article.
+		{#if loadingSamples}
+			<p class="samples-note">Loading…</p>
+		{:else if samples.length === 0}
+			<p class="samples-note">
+				No samples yet. Drag a keyword or text onto a category pill from an article.
 			</p>
 		{:else}
-			<ul class="exemplar-list">
-				{#each exemplars as exemplar (exemplar.id)}
-					<li class="exemplar-row">
-						<div class="exemplar-body">
-							<span class="exemplar-name">{exemplarLabel(exemplar)}</span>
-							<span class="exemplar-text">{exemplarPreview(exemplar.text)}</span>
-						</div>
+			<ul class="sample-list">
+				{#each samples as sample (sample.id)}
+					<li class="sample-row">
+						<span class="sample-text">{samplePreview(sample.text)}</span>
 						<button
 							type="button"
-							class="exemplar-delete"
-							onclick={() => handleDeleteExemplar(exemplar)}
-							disabled={deletingId !== null}
-							aria-label="Delete example {exemplarLabel(exemplar)}"
+							class="sample-delete"
+							onclick={() => handleDeleteSample(sample)}
+							disabled={deletingSampleId !== null}
+							aria-label="Delete sample {sample.text}"
 						>
 							<Icon name="Trash" size={14} />
 						</button>
@@ -416,7 +415,7 @@
 		padding: 6px 8px;
 	}
 
-	.exemplars {
+	.samples {
 		width: 100%;
 		max-width: 720px;
 		margin: 0 auto;
@@ -425,13 +424,13 @@
 		gap: 0.5rem;
 	}
 
-	.exemplars-head {
+	.samples-head {
 		display: flex;
 		align-items: baseline;
 		gap: 0.5rem;
 	}
 
-	.exemplars-title {
+	.samples-title {
 		font-size: 0.8rem;
 		font-weight: 600;
 		letter-spacing: 0.04em;
@@ -441,26 +440,26 @@
 		margin: 0;
 	}
 
-	.exemplars-count {
+	.samples-count {
 		font-size: 0.75rem;
 		opacity: 0.5;
 		color: var(--primary-color);
 	}
 
-	.exemplars-note {
+	.samples-note {
 		font-size: 0.82rem;
 		opacity: 0.55;
 		color: var(--primary-color);
 		margin: 0;
 	}
 
-	.exemplars-error {
+	.samples-error {
 		font-size: 0.82rem;
 		color: rgb(255, 140, 109);
 		margin: 0;
 	}
 
-	.exemplar-list {
+	.sample-list {
 		list-style: none;
 		margin: 0;
 		padding: 0;
@@ -468,7 +467,7 @@
 		flex-direction: column;
 	}
 
-	.exemplar-row {
+	.sample-row {
 		display: flex;
 		align-items: flex-start;
 		gap: 0.75rem;
@@ -476,29 +475,15 @@
 		border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 	}
 
-	.exemplar-body {
-		display: flex;
-		flex-direction: column;
-		gap: 0.15rem;
-		min-width: 0;
+	.sample-text {
+		font-size: 0.8rem;
+		color: var(--primary-color);
 		flex: 1;
+		min-width: 0;
+		overflow-wrap: anywhere;
 	}
 
-	.exemplar-name {
-		font-size: 0.85rem;
-		color: var(--primary-color);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.exemplar-text {
-		font-size: 0.75rem;
-		opacity: 0.5;
-		color: var(--primary-color);
-	}
-
-	.exemplar-delete {
+	.sample-delete {
 		opacity: 0.5;
 		transition: opacity 0.15s;
 		cursor: pointer;
@@ -510,11 +495,11 @@
 		flex-shrink: 0;
 	}
 
-	.exemplar-delete:hover:not(:disabled) {
+	.sample-delete:hover:not(:disabled) {
 		opacity: 1;
 	}
 
-	.exemplar-delete:disabled {
+	.sample-delete:disabled {
 		cursor: default;
 		opacity: 0.25;
 	}

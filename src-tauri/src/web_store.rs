@@ -223,47 +223,6 @@ pub struct AssignCategoriesToProfileInput {
     pub category_ids: Vec<String>,
 }
 
-/// A single fed example for a category: the `title + summary` text of an
-/// article (or of one analysis window) the user assigned to it. The text is the
-/// source of truth; the per-exemplar vector is derived from it in the LanceDB
-/// index. `window_index` keeps the window exemplars of one article apart.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CategoryExemplarRecord {
-    pub id: String,
-    pub category_id: String,
-    pub article_url: String,
-    pub article_title: Option<String>,
-    pub text: String,
-    pub model_name: Option<String>,
-    pub model_dimensions: Option<i32>,
-    pub created_at: i64,
-    pub updated_at: i64,
-    pub window_index: i32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpsertCategoryExemplarInput {
-    pub category_id: String,
-    pub article_url: String,
-    pub text: String,
-    pub model_name: Option<String>,
-    pub model_dimensions: Option<i32>,
-    /// Window slot of the exemplar; defaults to the single/whole-document slot.
-    #[serde(default)]
-    pub window_index: Option<i32>,
-}
-
-/// How many stored exemplars were embedded with the given model signature.
-/// `total > matching` means the derived index is stale and must be rebuilt.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CategoryExemplarModelStatus {
-    pub total: i64,
-    pub matching: i64,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpsertWebStoreArticleInput {
@@ -322,6 +281,7 @@ fn delete_raw_content_file(app: &AppHandle, url: &str) {
 }
 
 fn open_connection(path: &Path) -> Result<Connection, String> {
+    crate::semantic_store::register_extension();
     let conn = Connection::open(path).map_err(|error| error.to_string())?;
 
     conn.execute_batch(
@@ -342,16 +302,18 @@ pub(crate) fn init_database_at(path: &Path) -> Result<(), String> {
     ensure_schema(&conn, path)
 }
 
-fn get_db(app: &AppHandle) -> Result<Connection, String> {
+pub(crate) fn get_db(app: &AppHandle) -> Result<Connection, String> {
     let path = database_path(app)?;
     let conn = open_connection(Path::new(&path))?;
     ensure_schema(&conn, Path::new(&path))?;
     Ok(conn)
 }
 
-fn init_schema(conn: &Connection) -> Result<(), String> {
+pub fn init_schema(conn: &Connection) -> Result<(), String> {
     migrate_rename_profiles_to_domains(conn)?;
     migrate_profile_category_shape(conn)?;
+
+    crate::semantic_store::ensure_semantic_tables(conn)?;
 
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS web_domains (
@@ -433,22 +395,6 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
         );
 
         CREATE INDEX IF NOT EXISTS idx_profile_category_category_id ON profile_category(category_id);
-
-        CREATE TABLE IF NOT EXISTS category_exemplars (
-            id TEXT PRIMARY KEY,
-            category_id TEXT NOT NULL,
-            article_url TEXT NOT NULL,
-            window_index INTEGER NOT NULL DEFAULT 0,
-            text TEXT NOT NULL,
-            model_name TEXT,
-            model_dimensions INTEGER,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL,
-            UNIQUE (category_id, article_url, window_index)
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_category_exemplars_category_id
-            ON category_exemplars(category_id);
 
         CREATE TABLE IF NOT EXISTS article_windows (
             id TEXT PRIMARY KEY,
@@ -618,8 +564,8 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
     migrate_channels_to_web_profiles(conn)?;
     migrate_strip_www_domains(conn)?;
     migrate_remove_unknown_profile_domain(conn)?;
-    migrate_clear_category_exemplars(conn)?;
-    migrate_category_exemplars_window_index(conn)?;
+    conn.execute_batch("DROP TABLE IF EXISTS category_exemplars;")
+        .map_err(|error| error.to_string())?;
 
     Ok(())
 }
@@ -648,70 +594,6 @@ fn migrate_drop_template_tables(conn: &Connection) -> Result<(), String> {
     }
 
     Ok(())
-}
-
-/// Version of the category exemplar comparison text. Bump it whenever the
-/// representation changes so the derived SQLite text (which cannot be
-/// re-derived) is dropped once.
-const CATEGORY_EXEMPLARS_REPR_VERSION: i64 = 1;
-
-/// One-time clear of the category exemplars after the comparison text changed
-/// from `topics + keywords` to `title + summary`. The stored `text` column is
-/// the old representation and cannot be recomputed, so it is dropped once,
-/// guarded by `PRAGMA user_version` so later startups keep the new exemplars.
-fn migrate_clear_category_exemplars(conn: &Connection) -> Result<(), String> {
-    let version: i64 = conn
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(|error| error.to_string())?;
-
-    if version < CATEGORY_EXEMPLARS_REPR_VERSION {
-        conn.execute("DELETE FROM category_exemplars", [])
-            .map_err(|error| error.to_string())?;
-        conn.execute_batch(&format!(
-            "PRAGMA user_version = {CATEGORY_EXEMPLARS_REPR_VERSION}"
-        ))
-        .map_err(|error| error.to_string())?;
-    }
-
-    Ok(())
-}
-
-/// One-time rebuild of `category_exemplars` to key exemplars by window.
-///
-/// Feeding the window summaries of an article means several exemplars share the
-/// same `(category_id, article_url)` pair, so the uniqueness key gains
-/// `window_index`. SQLite cannot alter a UNIQUE constraint in place, so the
-/// table is rebuilt and existing rows keep slot `0` (whole-document exemplar).
-fn migrate_category_exemplars_window_index(conn: &Connection) -> Result<(), String> {
-    if table_has_column(conn, "category_exemplars", "window_index") {
-        return Ok(());
-    }
-
-    // The rename carries the old index over to the legacy table; recreate it
-    // after the legacy table is dropped so the new table owns it again.
-    conn.execute_batch(
-        "ALTER TABLE category_exemplars RENAME TO category_exemplars_legacy;
-         CREATE TABLE category_exemplars (
-             id TEXT PRIMARY KEY,
-             category_id TEXT NOT NULL,
-             article_url TEXT NOT NULL,
-             window_index INTEGER NOT NULL DEFAULT 0,
-             text TEXT NOT NULL,
-             model_name TEXT,
-             model_dimensions INTEGER,
-             created_at INTEGER NOT NULL,
-             updated_at INTEGER NOT NULL,
-             UNIQUE (category_id, article_url, window_index)
-         );
-         INSERT INTO category_exemplars
-             (id, category_id, article_url, window_index, text, model_name, model_dimensions, created_at, updated_at)
-         SELECT id, category_id, article_url, 0, text, model_name, model_dimensions, created_at, updated_at
-         FROM category_exemplars_legacy;
-         DROP TABLE category_exemplars_legacy;
-         CREATE INDEX IF NOT EXISTS idx_category_exemplars_category_id
-             ON category_exemplars(category_id);",
-    )
-    .map_err(|error| error.to_string())
 }
 
 /// Drops a `profile_category` table in the legacy shape (it carried an FK to
@@ -1523,6 +1405,32 @@ fn delete_domain(conn: &Connection, domain_id: &str) -> Result<(), String> {
     )
     .map_err(|error| error.to_string())?;
 
+    let profile_ids: Vec<String> = {
+        let mut stmt = conn
+            .prepare("SELECT id FROM web_profiles WHERE domain_id = ?1")
+            .map_err(|error| error.to_string())?;
+        let rows = stmt
+            .query_map(params![domain_id], |row| row.get(0))
+            .map_err(|error| error.to_string())?;
+        let mut ids = Vec::new();
+        for row in rows {
+            ids.push(row.map_err(|error| error.to_string())?);
+        }
+        ids
+    };
+    crate::semantic_store::delete_semantic_owner_vectors(
+        conn,
+        crate::semantic_store::SemanticKind::Profile,
+        domain_id,
+    )?;
+    for profile_id in profile_ids {
+        crate::semantic_store::delete_semantic_owner_vectors(
+            conn,
+            crate::semantic_store::SemanticKind::Profile,
+            &profile_id,
+        )?;
+    }
+
     conn.execute(
         "DELETE FROM web_profiles WHERE domain_id = ?1",
         params![domain_id],
@@ -1540,6 +1448,12 @@ fn delete_profile(conn: &Connection, profile_id: &str) -> Result<(), String> {
         params![profile_id],
     )
     .map_err(|error| error.to_string())?;
+
+    crate::semantic_store::delete_semantic_owner_vectors(
+        conn,
+        crate::semantic_store::SemanticKind::Profile,
+        profile_id,
+    )?;
 
     conn.execute(
         "DELETE FROM web_profiles WHERE id = ?1",
@@ -2278,12 +2192,6 @@ pub async fn delete_web_store_articles_by_urls(
     // Best-effort: rows are already gone; embeddings cleanup must not fail the
     // operation (the client-side flow swallowed these errors too).
     let _ = crate::embedding_store::delete_article_embeddings_batch(&app, &urls).await;
-    let _ = crate::embedding_store::delete_category_exemplar_embeddings_by_article_urls(
-        &app,
-        "category_exemplars",
-        &urls,
-    )
-    .await;
 
     for url in &urls {
         delete_raw_content_file(&app, url);
@@ -2656,8 +2564,8 @@ fn delete_bucket_media(
     Ok(())
 }
 
-/// Deletes window rows, article rows and their category links/exemplars for a
-/// whole bucket in one transaction and rebuilds the domains table exactly once.
+/// Deletes window rows, article rows and their category links for a whole
+/// bucket in one transaction and rebuilds the domains table exactly once.
 /// Returns the number of articles actually deleted (missing urls contribute
 /// zero, without failing).
 fn delete_bucket_rows(
@@ -2691,11 +2599,6 @@ fn delete_bucket_rows(
         .map_err(|error| error.to_string())?;
         tx.execute(
             "DELETE FROM article_category WHERE article_url = ?1 COLLATE NOCASE",
-            params![url],
-        )
-        .map_err(|error| error.to_string())?;
-        tx.execute(
-            "DELETE FROM category_exemplars WHERE article_url = ?1 COLLATE NOCASE",
             params![url],
         )
         .map_err(|error| error.to_string())?;
@@ -2756,12 +2659,6 @@ async fn delete_articles_for_bucket(
     // Best-effort: rows are already gone; vector cleanup must not fail the
     // operation (mirrors `delete_web_store_articles_by_urls`).
     let _ = crate::embedding_store::delete_article_embeddings_batch(app, &article_urls).await;
-    let _ = crate::embedding_store::delete_category_exemplar_embeddings_by_article_urls(
-        app,
-        "category_exemplars",
-        &article_urls,
-    )
-    .await;
 
     // File cleanup after the commit: raw content per deleted url, then media.
     for url in &task_urls {
@@ -3661,16 +3558,11 @@ fn delete_category_rows(conn: &mut Connection, category_id: &str) -> Result<(), 
         )
     })?;
 
-    tx.execute(
-        "DELETE FROM category_exemplars WHERE category_id = ?1",
-        params![category_id],
-    )
-    .map_err(|error| {
-        format!(
-            "Failed to delete exemplars for category id='{}': {}",
-            category_id, error
-        )
-    })?;
+    crate::semantic_store::delete_semantic_owner_vectors(
+        &tx,
+        crate::semantic_store::SemanticKind::Category,
+        category_id,
+    )?;
 
     tx.execute(
         "DELETE FROM web_categories WHERE id = ?1",
@@ -3921,217 +3813,6 @@ fn assign_profile_categories(
         )
     })?;
     Ok(())
-}
-
-fn map_category_exemplar_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CategoryExemplarRecord> {
-    Ok(CategoryExemplarRecord {
-        id: row.get(0)?,
-        category_id: row.get(1)?,
-        article_url: row.get(2)?,
-        article_title: row.get(3)?,
-        text: row.get(4)?,
-        model_name: row.get(5)?,
-        model_dimensions: row.get(6)?,
-        created_at: row.get(7)?,
-        updated_at: row.get(8)?,
-        window_index: row.get(9)?,
-    })
-}
-
-const CATEGORY_EXEMPLAR_SELECT: &str = "SELECT e.id, e.category_id, e.article_url,
-        (SELECT a.title FROM web_articles a WHERE a.url = e.article_url
-            ORDER BY a.updated_at DESC LIMIT 1),
-        e.text, e.model_name, e.model_dimensions, e.created_at, e.updated_at, e.window_index
-     FROM category_exemplars e";
-
-fn query_category_exemplars(
-    conn: &Connection,
-    where_clause: &str,
-    params: &[&dyn rusqlite::ToSql],
-) -> Result<Vec<CategoryExemplarRecord>, String> {
-    let sql =
-        format!("{CATEGORY_EXEMPLAR_SELECT} {where_clause} ORDER BY e.created_at DESC, e.id ASC");
-    let mut stmt = conn.prepare(&sql).map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params, map_category_exemplar_row)
-        .map_err(|error| error.to_string())?;
-
-    let mut exemplars = Vec::new();
-    for row in rows {
-        exemplars.push(row.map_err(|error| error.to_string())?);
-    }
-    Ok(exemplars)
-}
-
-/// List the exemplars fed to a single category (most recent first).
-#[tauri::command]
-pub async fn list_category_exemplars(
-    app: AppHandle,
-    category_id: String,
-) -> Result<Vec<CategoryExemplarRecord>, String> {
-    let conn = get_db(&app)?;
-    query_category_exemplars(&conn, "WHERE e.category_id = ?1", &[&category_id])
-}
-
-/// List every exemplar across all categories. Used to rebuild the derived
-/// LanceDB index from the SQLite source of truth.
-#[tauri::command]
-pub async fn list_all_category_exemplars(
-    app: AppHandle,
-) -> Result<Vec<CategoryExemplarRecord>, String> {
-    let conn = get_db(&app)?;
-    query_category_exemplars(&conn, "", &[])
-}
-
-/// Insert a new exemplar or replace the text of an existing
-/// `(category_id, article_url, window_index)` triple. Returns the persisted row
-/// so the caller can key the derived vector with the same id.
-#[tauri::command]
-pub async fn upsert_category_exemplar(
-    app: AppHandle,
-    input: UpsertCategoryExemplarInput,
-) -> Result<CategoryExemplarRecord, String> {
-    let conn = get_db(&app)?;
-
-    let now = chrono_like_now();
-    let id = uuid::Uuid::new_v4().to_string();
-    let window_index = input.window_index.unwrap_or(0);
-
-    conn.execute(
-        "INSERT INTO category_exemplars
-            (id, category_id, article_url, window_index, text, model_name, model_dimensions, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
-         ON CONFLICT(category_id, article_url, window_index) DO UPDATE SET
-            text = excluded.text,
-            model_name = excluded.model_name,
-            model_dimensions = excluded.model_dimensions,
-            updated_at = excluded.updated_at",
-        params![
-            id,
-            input.category_id,
-            input.article_url,
-            window_index,
-            input.text,
-            input.model_name,
-            input.model_dimensions,
-            now
-        ],
-    )
-    .map_err(|error| error.to_string())?;
-
-    let mut rows = query_category_exemplars(
-        &conn,
-        "WHERE e.category_id = ?1 AND e.article_url = ?2 AND e.window_index = ?3",
-        &[&input.category_id, &input.article_url, &window_index],
-    )?;
-
-    rows.pop()
-        .ok_or_else(|| "Exemplar upsert did not persist a row".to_string())
-}
-
-/// Remove every window exemplar of one article in one category, returning the
-/// removed ids so the caller can drop the matching derived vectors.
-fn delete_category_exemplars_for_article_rows(
-    conn: &Connection,
-    category_id: &str,
-    article_url: &str,
-) -> Result<Vec<String>, String> {
-    let mut stmt = conn
-        .prepare("SELECT id FROM category_exemplars WHERE category_id = ?1 AND article_url = ?2")
-        .map_err(|error| error.to_string())?;
-    let rows = stmt
-        .query_map(params![category_id, article_url], |row| {
-            row.get::<_, String>(0)
-        })
-        .map_err(|error| error.to_string())?;
-
-    let mut ids = Vec::new();
-    for row in rows {
-        ids.push(row.map_err(|error| error.to_string())?);
-    }
-
-    conn.execute(
-        "DELETE FROM category_exemplars WHERE category_id = ?1 AND article_url = ?2",
-        params![category_id, article_url],
-    )
-    .map_err(|error| error.to_string())?;
-
-    Ok(ids)
-}
-
-#[tauri::command]
-pub async fn delete_category_exemplars_for_article(
-    app: AppHandle,
-    category_id: String,
-    article_url: String,
-) -> Result<Vec<String>, String> {
-    let conn = get_db(&app)?;
-
-    delete_category_exemplars_for_article_rows(&conn, &category_id, &article_url)
-}
-
-#[tauri::command]
-pub async fn delete_category_exemplar(app: AppHandle, id: String) -> Result<bool, String> {
-    let conn = get_db(&app)?;
-
-    let changes = conn
-        .execute("DELETE FROM category_exemplars WHERE id = ?1", params![id])
-        .map_err(|error| error.to_string())?;
-
-    Ok(changes > 0)
-}
-
-/// Compare the stored exemplar model signature against the current embedding
-/// model. When `matching < total` the derived index is stale and the caller
-/// should rebuild it.
-fn category_exemplar_model_status(
-    conn: &Connection,
-    model_name: &str,
-    model_dimensions: Option<i32>,
-) -> Result<CategoryExemplarModelStatus, String> {
-    let (total, matching): (i64, i64) = conn
-        .query_row(
-            "SELECT COUNT(*),
-                    COALESCE(SUM(CASE WHEN model_name = ?1
-                        AND ((?2 IS NULL AND model_dimensions IS NULL) OR model_dimensions = ?2)
-                        THEN 1 ELSE 0 END), 0)
-             FROM category_exemplars",
-            params![model_name, model_dimensions],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .map_err(|error| error.to_string())?;
-
-    Ok(CategoryExemplarModelStatus { total, matching })
-}
-
-#[tauri::command]
-pub async fn get_category_exemplar_model_status(
-    app: AppHandle,
-    model_name: String,
-    model_dimensions: Option<i32>,
-) -> Result<CategoryExemplarModelStatus, String> {
-    let conn = get_db(&app)?;
-
-    category_exemplar_model_status(&conn, &model_name, model_dimensions)
-}
-
-/// Stamp every exemplar with the current model signature after a rebuild.
-#[tauri::command]
-pub async fn update_category_exemplars_model(
-    app: AppHandle,
-    model_name: String,
-    model_dimensions: Option<i32>,
-) -> Result<usize, String> {
-    let conn = get_db(&app)?;
-
-    let changes = conn
-        .execute(
-            "UPDATE category_exemplars SET model_name = ?1, model_dimensions = ?2, updated_at = ?3",
-            params![model_name, model_dimensions, chrono_like_now()],
-        )
-        .map_err(|error| error.to_string())?;
-
-    Ok(changes)
 }
 
 fn query_articles_for_bucket(
@@ -4720,6 +4401,7 @@ mod tests {
     use std::cell::Cell;
 
     fn build_in_memory_db() -> Connection {
+        crate::semantic_store::register_extension();
         let conn = Connection::open_in_memory().expect("open in-memory db");
         init_schema(&conn).expect("init schema");
         conn
@@ -6285,7 +5967,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_bucket_rows_cleans_article_categories_and_exemplars_only_for_deleted_urls() {
+    fn delete_bucket_rows_cleans_article_categories_only_for_deleted_urls() {
         let conn = build_in_memory_db();
         insert_category(&conn, "music", "Music");
         insert_article(&conn, "a1", "chan", 100, None);
@@ -6295,9 +5977,6 @@ mod tests {
         link_article_to_category(&conn, "A1", "music");
         link_article_to_category(&conn, "a2", "music");
         link_article_to_category(&conn, "a3", "music");
-        insert_exemplar(&conn, "e1", "music", "a1", "first", "bge-m3");
-        insert_exemplar(&conn, "e2", "music", "A2", "second", "bge-m3");
-        insert_exemplar(&conn, "e3", "music", "a3", "third", "bge-m3");
 
         delete_bucket_rows(
             &conn,
@@ -6314,15 +5993,6 @@ mod tests {
             .collect::<Result<_, _>>()
             .expect("map links");
         assert_eq!(linked_urls, vec!["a3".to_string()]);
-
-        let exemplar_ids: Vec<String> = conn
-            .prepare("SELECT id FROM category_exemplars ORDER BY id")
-            .expect("prepare exemplars")
-            .query_map([], |row| row.get(0))
-            .expect("query exemplars")
-            .collect::<Result<_, _>>()
-            .expect("map exemplars");
-        assert_eq!(exemplar_ids, vec!["e3".to_string()]);
     }
 
     #[test]
@@ -6539,241 +6209,42 @@ mod tests {
         );
     }
 
-    fn insert_exemplar(
-        conn: &Connection,
-        id: &str,
-        category_id: &str,
-        article_url: &str,
-        text: &str,
-        model_name: &str,
-    ) {
-        conn.execute(
-            "INSERT INTO category_exemplars
-                (id, category_id, article_url, text, model_name, model_dimensions, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 1024, 0, 0)",
-            params![id, category_id, article_url, text, model_name],
-        )
-        .expect("insert exemplar");
-    }
-
-    fn insert_window_exemplar(
-        conn: &Connection,
-        id: &str,
-        category_id: &str,
-        article_url: &str,
-        window_index: i32,
-        text: &str,
-    ) {
-        conn.execute(
-            "INSERT INTO category_exemplars
-                (id, category_id, article_url, window_index, text, model_name, model_dimensions, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'bge-m3', 1024, 0, 0)",
-            params![id, category_id, article_url, window_index, text],
-        )
-        .expect("insert window exemplar");
-    }
-
     #[test]
-    fn category_exemplar_upsert_replaces_same_article_and_exposes_title() {
-        let conn = build_in_memory_db();
-        insert_category(&conn, "cat-a", "Alpha");
-        insert_article(&conn, "https://example.com/a", "channel", 1_000, None);
-        insert_exemplar(
-            &conn,
-            "e1",
-            "cat-a",
-            "https://example.com/a",
-            "rust, ownership",
-            "bge-m3",
-        );
-
-        // Same (category_id, article_url, window_index) triple must update in
-        // place, keeping id.
-        conn.execute(
-            "INSERT INTO category_exemplars
-                (id, category_id, article_url, text, model_name, model_dimensions, created_at, updated_at)
-             VALUES ('e2', 'cat-a', 'https://example.com/a', 'python, pandas', 'bge-m3', 1024, 20, 20)
-             ON CONFLICT(category_id, article_url, window_index) DO UPDATE SET
-                text = excluded.text,
-                model_name = excluded.model_name,
-                model_dimensions = excluded.model_dimensions,
-                updated_at = excluded.updated_at",
-            [],
-        )
-        .expect("upsert exemplar");
-
-        let rows =
-            query_category_exemplars(&conn, "WHERE e.category_id = ?1", &[&"cat-a"]).expect("list");
-        assert_eq!(rows.len(), 1, "upsert must not duplicate the pair");
-        assert_eq!(rows[0].id, "e1", "conflict must keep the original id");
-        assert_eq!(rows[0].text, "python, pandas");
-        assert_eq!(
-            rows[0].article_title.as_deref(),
-            Some("title-https://example.com/a"),
-            "list must surface the joined article title"
-        );
-    }
-
-    #[test]
-    fn category_exemplar_windows_coexist_and_replace_per_window() {
-        let conn = build_in_memory_db();
-        insert_category(&conn, "cat-a", "Alpha");
-        insert_article(&conn, "https://example.com/a", "channel", 1_000, None);
-
-        insert_window_exemplar(
-            &conn,
-            "e0",
-            "cat-a",
-            "https://example.com/a",
-            0,
-            "final summary",
-        );
-        insert_window_exemplar(
-            &conn,
-            "e1",
-            "cat-a",
-            "https://example.com/a",
-            1,
-            "window one",
-        );
-        insert_window_exemplar(
-            &conn,
-            "e2",
-            "cat-a",
-            "https://example.com/a",
-            2,
-            "window two",
-        );
-
-        let rows =
-            query_category_exemplars(&conn, "WHERE e.category_id = ?1", &[&"cat-a"]).expect("list");
-        assert_eq!(rows.len(), 3, "each window must keep its own row");
-
-        // Re-feeding the same window replaces it in place and keeps its id.
-        conn.execute(
-            "INSERT INTO category_exemplars
-                (id, category_id, article_url, window_index, text, model_name, model_dimensions, created_at, updated_at)
-             VALUES ('e-new', 'cat-a', 'https://example.com/a', 1, 'window one v2', 'bge-m3', 1024, 30, 30)
-             ON CONFLICT(category_id, article_url, window_index) DO UPDATE SET
-                text = excluded.text,
-                updated_at = excluded.updated_at",
-            [],
-        )
-        .expect("upsert window exemplar");
-
-        let rows =
-            query_category_exemplars(&conn, "WHERE e.category_id = ?1", &[&"cat-a"]).expect("list");
-        assert_eq!(rows.len(), 3, "upsert must not add a window");
-        let updated = rows
-            .iter()
-            .find(|row| row.window_index == 1)
-            .expect("window one row");
-        assert_eq!(updated.id, "e1", "conflict must keep the original id");
-        assert_eq!(updated.text, "window one v2");
-    }
-
-    #[test]
-    fn delete_category_exemplars_for_article_removes_all_windows() {
-        let conn = build_in_memory_db();
-        insert_category(&conn, "cat-a", "Alpha");
-        insert_window_exemplar(&conn, "e0", "cat-a", "https://example.com/a", 0, "final");
-        insert_window_exemplar(&conn, "e1", "cat-a", "https://example.com/a", 1, "window");
-        insert_window_exemplar(
-            &conn,
-            "e2",
-            "cat-a",
-            "https://example.com/b",
-            0,
-            "other article",
-        );
-
-        let mut removed =
-            delete_category_exemplars_for_article_rows(&conn, "cat-a", "https://example.com/a")
-                .expect("delete windows");
-        removed.sort();
-
-        assert_eq!(removed, vec!["e0".to_string(), "e1".to_string()]);
-        let remaining =
-            query_category_exemplars(&conn, "WHERE e.category_id = ?1", &[&"cat-a"]).expect("list");
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].article_url, "https://example.com/b");
-    }
-
-    #[test]
-    fn migrate_category_exemplars_window_index_rebuilds_legacy_table() {
-        let conn = Connection::open_in_memory().expect("open in-memory db");
-        conn.execute_batch(
-            "CREATE TABLE category_exemplars (
-                id TEXT PRIMARY KEY,
-                category_id TEXT NOT NULL,
-                article_url TEXT NOT NULL,
-                text TEXT NOT NULL,
-                model_name TEXT,
-                model_dimensions INTEGER,
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL,
-                UNIQUE (category_id, article_url)
-            );
-            CREATE INDEX idx_category_exemplars_category_id
-                ON category_exemplars(category_id);
-            INSERT INTO category_exemplars
-                (id, category_id, article_url, text, model_name, model_dimensions, created_at, updated_at)
-            VALUES ('e1', 'cat-a', 'https://example.com/a', 'old text', 'bge-m3', 1024, 5, 5);
-            PRAGMA user_version = 1;",
-        )
-        .expect("legacy schema");
-
-        init_schema(&conn).expect("init schema");
-
-        assert!(
-            table_has_column(&conn, "category_exemplars", "window_index"),
-            "migration must add the window index column"
-        );
-        let rows =
-            query_category_exemplars(&conn, "WHERE e.category_id = ?1", &[&"cat-a"]).expect("list");
-        assert_eq!(rows.len(), 1, "existing exemplars must survive the rebuild");
-        assert_eq!(rows[0].window_index, 0);
-        assert_eq!(rows[0].text, "old text");
-
-        insert_window_exemplar(
-            &conn,
-            "e2",
-            "cat-a",
-            "https://example.com/a",
-            1,
-            "second window",
-        );
-        let rows =
-            query_category_exemplars(&conn, "WHERE e.category_id = ?1", &[&"cat-a"]).expect("list");
-        assert_eq!(
-            rows.len(),
-            2,
-            "new key must allow several windows per article"
-        );
-    }
-
-    #[test]
-    fn delete_category_rows_cascades_to_exemplars_and_links() {
+    fn delete_category_rows_cascades_to_semantic_samples_and_links() {
         let mut conn = build_in_memory_db();
         insert_category(&conn, "cat-a", "Alpha");
         insert_article(&conn, "https://example.com/a", "channel", 1_000, None);
         link_article_to_category(&conn, "https://example.com/a", "cat-a");
         insert_profile_row(&conn, "channel", "example.com");
         link_profile_to_category(&conn, "channel", "cat-a");
-        insert_exemplar(
+        crate::semantic_store::add_sample(
             &conn,
-            "e1",
+            crate::semantic_store::SemanticKind::Category,
             "cat-a",
-            "https://example.com/a",
-            "text",
+            "sample text",
+            "sample text",
+            &[1.0, 0.0],
             "bge-m3",
-        );
+            2,
+        )
+        .expect("add semantic sample");
 
         delete_category_rows(&mut conn, "cat-a").expect("delete category");
 
-        let exemplar_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM category_exemplars", [], |r| r.get(0))
-            .expect("count exemplars");
+        let sample_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM category_embedding_samples",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count samples");
+        let vector_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM category_embedding_vectors",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count vectors");
         let link_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM article_category", [], |r| r.get(0))
             .expect("count links");
@@ -6784,7 +6255,8 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM web_categories", [], |r| r.get(0))
             .expect("count categories");
 
-        assert_eq!(exemplar_count, 0);
+        assert_eq!(sample_count, 0);
+        assert_eq!(vector_count, 0);
         assert_eq!(link_count, 0);
         assert_eq!(profile_link_count, 0);
         assert_eq!(category_count, 0);
@@ -6930,66 +6402,62 @@ mod tests {
         link_profile_to_category(&conn, "keep-channel", "cat-a");
         link_profile_to_category(&conn, "drop.com", "cat-a");
         link_profile_to_category(&conn, "drop-channel", "cat-a");
+        for owner in ["keep-channel", "drop-channel", "drop.com"] {
+            crate::semantic_store::add_sample(
+                &conn,
+                crate::semantic_store::SemanticKind::Profile,
+                owner,
+                "profile sample",
+                "profile sample",
+                &[1.0, 0.0],
+                "bge-m3",
+                2,
+            )
+            .expect("add profile sample");
+        }
 
         delete_profile(&conn, "drop-channel").expect("delete channel");
 
         let after_profile = query_profile_categories(&conn, "drop-channel").expect("read");
         assert!(after_profile.is_empty(), "profile links must be gone");
+        let dropped_samples: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM profile_embedding_samples WHERE profile_id = 'drop-channel'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count dropped profile samples");
+        assert_eq!(dropped_samples, 0, "profile samples must be gone");
 
         delete_domain(&conn, "drop.com").expect("delete domain");
         let after_domain = query_profile_categories(&conn, "drop.com").expect("read");
         assert!(after_domain.is_empty(), "domain links must be gone");
+        let dropped_domain_samples: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM profile_embedding_samples WHERE profile_id = 'drop.com'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count dropped domain samples");
+        assert_eq!(dropped_domain_samples, 0, "domain samples must be gone");
 
-        // The survivor keeps its link and the category itself stays.
+        // The survivor keeps its link, its samples and the category itself stays.
         assert_eq!(
             query_profile_categories(&conn, "keep-channel").expect("read"),
             vec!["cat-a".to_string()]
         );
+        let kept_samples: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM profile_embedding_samples WHERE profile_id = 'keep-channel'",
+                [],
+                |r| r.get(0),
+            )
+            .expect("count kept profile samples");
+        assert_eq!(kept_samples, 1, "survivor samples must stay");
         let category_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM web_categories", [], |r| r.get(0))
             .expect("count categories");
         assert_eq!(category_count, 1, "category must survive a profile delete");
-    }
-
-    #[test]
-    fn category_exemplar_model_status_flags_stale_rows() {
-        let conn = build_in_memory_db();
-        insert_category(&conn, "cat-a", "Alpha");
-        insert_exemplar(&conn, "e1", "cat-a", "a", "text", "bge-m3");
-        insert_exemplar(&conn, "e2", "cat-a", "b", "text", "bge-m3");
-
-        let same =
-            category_exemplar_model_status(&conn, "bge-m3", Some(1024)).expect("status same");
-        assert_eq!((same.total, same.matching), (2, 2));
-
-        let stale =
-            category_exemplar_model_status(&conn, "other-model", Some(1024)).expect("status stale");
-        assert_eq!((stale.total, stale.matching), (2, 0));
-    }
-
-    #[test]
-    fn migrate_clear_category_exemplars_drops_old_text_once() {
-        let conn = build_in_memory_db();
-        insert_category(&conn, "cat-a", "Alpha");
-        insert_exemplar(&conn, "e1", "cat-a", "a", "old keywords", "bge-m3");
-
-        // Simulate a database created before the representation change.
-        conn.execute_batch("PRAGMA user_version = 0")
-            .expect("reset version");
-        init_schema(&conn).expect("init schema");
-
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM category_exemplars", [], |r| r.get(0))
-            .expect("count");
-        assert_eq!(count, 0, "old exemplars must be cleared once");
-
-        // Later inits must not clear exemplars added with the new representation.
-        insert_exemplar(&conn, "e2", "cat-a", "b", "new text", "bge-m3");
-        init_schema(&conn).expect("init schema again");
-        let count_after: i64 = conn
-            .query_row("SELECT COUNT(*) FROM category_exemplars", [], |r| r.get(0))
-            .expect("count");
-        assert_eq!(count_after, 1, "new exemplars must survive later inits");
     }
 
     fn insert_domain_row(conn: &Connection, id: &str) {

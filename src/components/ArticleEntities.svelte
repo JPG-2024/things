@@ -6,11 +6,22 @@
 	}
 
 	let { entities }: Props = $props();
+
+	function handleDragStart(event: DragEvent, entity: AnalysisEntity) {
+		if (!event.dataTransfer) return;
+		event.dataTransfer.setData('text/plain', entity.name);
+		event.dataTransfer.effectAllowed = 'copy';
+	}
 </script>
 
 <ul class="entity-list">
 	{#each entities as entity (`${entity.type}:${entity.name}`)}
-		<li class="entity-chip" data-type={entity.type}>
+		<li
+			class="entity-chip"
+			data-type={entity.type}
+			draggable="true"
+			ondragstart={(event) => handleDragStart(event, entity)}
+		>
 			<span class="entity-name">{entity.name}</span>
 			<span class="entity-type">{entity.type}</span>
 		</li>
@@ -37,6 +48,12 @@
 		padding: 0.25rem 0.5rem;
 		font-size: 0.8rem;
 		line-height: 1.3;
+		cursor: grab;
+		user-select: none;
+	}
+
+	.entity-chip:active {
+		cursor: grabbing;
 	}
 
 	.entity-name {

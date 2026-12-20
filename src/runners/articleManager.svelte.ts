@@ -625,7 +625,7 @@ class ArticleManager {
 	private async categoriseAnalysedArticle(
 		url: string,
 		article: ArticleRecord | null,
-		analysis: { summary?: string | null; windows: ArticleWindow[] }
+		analysis: { entities: AnalysisEntity[]; summary?: string | null }
 	): Promise<void> {
 		if (!article) return;
 
@@ -640,7 +640,7 @@ class ArticleManager {
 				url,
 				title: article.title,
 				summary: analysis.summary ?? '',
-				windows: analysis.windows,
+				entities: analysis.entities,
 				profileId
 			});
 			if (categoryIds.length > 0 && articleState.isCurrent(url)) {

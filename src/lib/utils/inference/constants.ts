@@ -27,3 +27,5 @@ export const DEFAULT_TITLE_COMPLETION_OPTIONS = {
 } satisfies Record<string, unknown>;
 
 export const EMBEDDING_MODEL = 'bge-m3';
+// Expected output dimension of `bge-m3`, used by the semantic model-freshness check.
+export const EMBEDDING_DIMENSIONS = 1024;
