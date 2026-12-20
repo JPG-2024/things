@@ -594,3 +594,83 @@ describe('download_tracks', () => {
 		expect(result.text).toContain('queue unavailable');
 	});
 });
+
+describe('list_current_articles', () => {
+	const list = {
+		label: 'music',
+		hasMore: false,
+		items: [
+			{ url: 'https://example.com/a', title: 'Track A' },
+			{ url: ' https://example.com/a ', title: 'Duplicate A' },
+			{ url: 'raw-123', title: 'Pasted text' },
+			{ url: 'https://example.com/b', title: null },
+			{ url: 'https://example.com/c', title: '  Track C  ' }
+		]
+	};
+
+	test('lists downloadable links with titles and skips non-http entries', async () => {
+		const tools = createAgentTools(fakeDeps({}));
+
+		const result = await tools.list_current_articles.execute({}, { currentList: list });
+
+		expect(result.text).toContain(
+			'Current list "music": 5 loaded articles; 3 downloadable http(s) links.'
+		);
+		expect(result.text).toContain('Showing 1-3 of 3.');
+		expect(result.text).toContain('- https://example.com/a — Track A');
+		expect(result.text).toContain('- https://example.com/b — (untitled)');
+		expect(result.text).toContain('- https://example.com/c — Track C');
+		expect(result.text).not.toContain('raw-123');
+		expect(result.text).not.toContain('Duplicate A');
+		expect(result.text).toContain('download_tracks(urls)');
+	});
+
+	test('caps the page, reports remaining links and supports offset', async () => {
+		const tools = createAgentTools(fakeDeps({}));
+		const items = Array.from({ length: 5 }, (_, i) => ({
+			url: `https://example.com/${i}`,
+			title: `Track ${i}`
+		}));
+		const context = {
+			currentList: { label: 'music', hasMore: true, items },
+			knobs: { ...AGENT_SEARCH_KNOB_DEFAULTS, currentListCap: 2 }
+		};
+
+		const first = await tools.list_current_articles.execute({}, context);
+		expect(first.text).toContain(
+			'5 loaded articles, more items exist beyond the loaded window; 5 downloadable http(s) links.'
+		);
+		expect(first.text).toContain('Showing 1-2 of 5.');
+		expect(first.text).toContain('call list_current_articles with {"offset": 2}');
+		expect(first.text).not.toContain('Track 2');
+
+		const second = await tools.list_current_articles.execute({ offset: 2 }, context);
+		expect(second.text).toContain('Showing 3-4 of 5.');
+		expect(second.text).toContain('Track 2');
+		expect(second.text).toContain('Track 3');
+
+		const last = await tools.list_current_articles.execute({ offset: 4 }, context);
+		expect(last.text).toContain('Showing 5-5 of 5.');
+		expect(last.text).not.toContain('More links available');
+	});
+
+	test('reports a missing list, invalid offset and lists without http links', async () => {
+		const tools = createAgentTools(fakeDeps({}));
+
+		const missing = await tools.list_current_articles.execute({});
+		expect(missing.text).toBe('No current article list is available in this chat.');
+
+		const invalidOffset = await tools.list_current_articles.execute(
+			{ offset: -1 },
+			{ currentList: list }
+		);
+		expect(invalidOffset.text).toContain('offset must be a non-negative integer');
+
+		const rawOnly = await tools.list_current_articles.execute(
+			{},
+			{ currentList: { label: 'raw', hasMore: false, items: [{ url: 'raw-1', title: 'Note' }] } }
+		);
+		expect(rawOnly.text).toContain('1 loaded article; 0 downloadable http(s) links.');
+		expect(rawOnly.text).toContain('None of the loaded articles has an http(s) URL');
+	});
+});

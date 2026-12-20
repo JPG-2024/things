@@ -262,6 +262,7 @@
 				groupable
 				itemTransition={scaleIn}
 				items={articleCacheStore.categoryArticles}
+				contextLabel={categoryName}
 				loading={articleCacheStore.loadingCategoryArticles}
 				hasMore={articleCacheStore.hasMoreCategoryArticles}
 				onLoadMore={() => articleCacheStore.loadMoreCategoryArticles()}

@@ -89,6 +89,7 @@
 			itemTransition={articleItemTransition}
 			matchOf={(article) => searchMatches.get(article) ?? null}
 			emptyMessage="No raw matches found"
+			contextLabel="raw search"
 		/>
 	{:else if noFilterResults}
 		<EmptyCard
@@ -100,6 +101,7 @@
 		<ArticleList
 			items={articleCacheStore.rawArticles}
 			itemTransition={articleItemTransition}
+			contextLabel="raw articles"
 			loading={articleCacheStore.loadingRawArticles}
 			hasMore={articleCacheStore.hasMoreRawArticles}
 			onLoadMore={() => articleCacheStore.loadMoreRawArticles()}

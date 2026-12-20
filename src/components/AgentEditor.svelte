@@ -287,15 +287,26 @@
 				onChange={(value) => patchKnobs('linksResultCap', value)}
 			/>
 		</FieldsRow>
-		<NumberField
-			label="Read body cap (chars)"
-			min={AGENT_SEARCH_KNOB_RANGES.readBodyCapChars[0]}
-			max={AGENT_SEARCH_KNOB_RANGES.readBodyCapChars[1]}
-			disabled={!usesTools}
-			tooltip="Body characters one read tool call may return before it is truncated."
-			value={editedAgent.searchKnobs.readBodyCapChars}
-			onChange={(value) => patchKnobs('readBodyCapChars', value)}
-		/>
+		<FieldsRow columns={2}>
+			<NumberField
+				label="Current list cap"
+				min={AGENT_SEARCH_KNOB_RANGES.currentListCap[0]}
+				max={AGENT_SEARCH_KNOB_RANGES.currentListCap[1]}
+				disabled={!usesTools}
+				tooltip="How many links one list_current_articles call may list."
+				value={editedAgent.searchKnobs.currentListCap}
+				onChange={(value) => patchKnobs('currentListCap', value)}
+			/>
+			<NumberField
+				label="Read body cap (chars)"
+				min={AGENT_SEARCH_KNOB_RANGES.readBodyCapChars[0]}
+				max={AGENT_SEARCH_KNOB_RANGES.readBodyCapChars[1]}
+				disabled={!usesTools}
+				tooltip="Body characters one read tool call may return before it is truncated."
+				value={editedAgent.searchKnobs.readBodyCapChars}
+				onChange={(value) => patchKnobs('readBodyCapChars', value)}
+			/>
+		</FieldsRow>
 	</section>
 
 	<section class="agent-editor__block">

@@ -27,6 +27,7 @@ describe('seeded agents', () => {
 			'read_raw_content',
 			'extract_web_links',
 			'read_web_page',
+			'list_current_articles',
 			'download_tracks'
 		]);
 	});

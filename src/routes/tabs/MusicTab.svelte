@@ -95,6 +95,7 @@
 			itemTransition={articleItemTransition}
 			matchOf={(article) => searchMatches.get(article) ?? null}
 			emptyMessage="No matches found"
+			contextLabel="music search"
 		/>
 	{:else if musicCategoryId === null}
 		<EmptyCard message={noMusicCategoryMessage} fillHeight />
@@ -109,6 +110,7 @@
 			items={articleCacheStore.musicArticles}
 			groupable
 			itemTransition={articleItemTransition}
+			contextLabel="music"
 			loading={articleCacheStore.loadingMusic}
 			hasMore={articleCacheStore.hasMoreMusic}
 			onLoadMore={() => articleCacheStore.loadMoreMusic()}

@@ -14,6 +14,10 @@ import { loadingStore } from '@/stores/loadingStore.svelte';
 import { errorStore } from '@/stores/errorStore.svelte';
 import { viewState, type ChatReasoningEffort } from '@/stores/viewStore.svelte';
 import {
+	captureCurrentArticleList,
+	type CurrentArticleListSnapshot
+} from '@/stores/currentArticleList';
+import {
 	chatCompletions,
 	type LlamaChatCompletionsRequest
 } from '@/lib/utils/inference/chat-completions-provider';
@@ -70,6 +74,8 @@ function sameScope(a: ChatScope, b: ChatScope): boolean {
 export class ChatSlot {
 	/** Scope captured when the chat was opened; null until then (whole library). */
 	scope: ChatScope | null = $state(null);
+	/** Compact snapshot of the article list the chat was opened from. */
+	listContext: CurrentArticleListSnapshot | null = null;
 	searchEnabled: boolean = $state(viewState.chatSearchEnabled);
 	messages: ChatMessage[] = $state([]);
 	userPrompt: string = $state('');
@@ -201,6 +207,7 @@ class ChatState {
 		slot.abortController = null;
 		slot.requestEpoch++;
 		slot.messages = [];
+		slot.listContext = null;
 		slot.fullTextCache = null;
 		slot.fullTextDivisor = null;
 		slot.windowStatus = null;
@@ -388,6 +395,12 @@ class ChatState {
 		const slot = this.getSlot(id);
 		const trimmed = prompt.trim();
 		if (!trimmed || slot.streaming || slot.searching || slot.translating) return;
+
+		// Capture before any await or navigation: once the chat route mounts,
+		// the article list that launched it is gone.
+		const liveList = captureCurrentArticleList();
+		if (liveList) slot.listContext = liveList;
+		const listContext = slot.listContext;
 
 		// One turn reads one agent: switching agents mid-answer never mixes two
 		// prompts or tool sets in the same request chain.
@@ -673,6 +686,7 @@ class ChatState {
 					conclude: true,
 					briefBodyCapChars: agent.briefBodyCapChars,
 					searchKnobs: agent.searchKnobs,
+					currentList: listContext,
 					signal,
 					onConclusionToken: onToken,
 					onConclusionReasoningToken: onReasoningToken,

@@ -113,6 +113,7 @@
 			itemTransition={articleItemTransition}
 			matchOf={(article) => searchMatches.get(article) ?? null}
 			emptyMessage="No matches found"
+			contextLabel="article search"
 			{placeholderUrls}
 		/>
 	{:else if keywordSearchVisible}
@@ -121,6 +122,7 @@
 			presetOverride="row"
 			itemTransition={articleItemTransition}
 			emptyMessage="No matches found"
+			contextLabel="article search"
 			{placeholderUrls}
 		/>
 	{:else if noFilterResults}
@@ -129,12 +131,14 @@
 			presetOverride="row"
 			itemTransition={articleItemTransition}
 			emptyMessage="No matches found"
+			contextLabel="articles"
 		/>
 	{:else}
 		<ArticleList
 			items={articleCacheStore.articlesWithoutProfile}
 			groupable
 			itemTransition={articleItemTransition}
+			contextLabel="articles"
 			loading={articleCacheStore.loadingArticles}
 			hasMore={articleCacheStore.hasMoreArticles}
 			onLoadMore={() => articleCacheStore.loadMoreArticles()}

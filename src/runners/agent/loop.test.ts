@@ -7,7 +7,7 @@ import type {
 	LlamaChatToolCall
 } from '@/lib/utils/inference/llama-completions';
 import { runAgentLoop, type AgentCompleteFn } from './loop';
-import type { AgentSource, AgentTool } from './tools';
+import type { AgentSource, AgentTool, AgentToolContext } from './tools';
 
 function response(
 	message: LlamaChatMessage,
@@ -642,6 +642,36 @@ describe('runAgentLoop', () => {
 
 		expect(error).toBeInstanceOf(DOMException);
 		expect((error as DOMException).name).toBe('AbortError');
+	});
+
+	test('forwards the captured current article list to tool execution', async () => {
+		let seenContext: AgentToolContext | undefined;
+		const inspect: AgentTool = {
+			schema: { type: 'function', function: { name: 'inspect', parameters: { type: 'object' } } },
+			summary: 'inspect',
+			execute: async (_args, context) => {
+				seenContext = context;
+				return { ok: true, text: 'inspected' };
+			}
+		};
+		const currentList = {
+			label: 'music',
+			hasMore: false,
+			items: [{ url: 'https://example.com/a', title: 'Track A' }]
+		};
+		const { complete } = scripted(
+			asksForTool(toolCall('inspect', {})),
+			response({ role: 'assistant', content: 'done' })
+		);
+
+		await runAgentLoop({
+			messages: [{ role: 'user', content: 'download these' }],
+			tools: { inspect },
+			complete,
+			currentList
+		});
+
+		expect(seenContext?.currentList).toEqual(currentList);
 	});
 
 	test('a context-size error from the provider propagates', async () => {

@@ -11,6 +11,7 @@ import type {
 	ExtractedLink
 } from '@/lib/utils/articleExtractor';
 import type { RawContentMatch } from '@/lib/utils/rawContent';
+import type { CurrentArticleListSnapshot } from '@/stores/currentArticleList';
 import { extractArticle, extractLinks } from '@/lib/utils/articleExtractor';
 import { readRawContent, searchRawContent } from '@/lib/utils/rawContent';
 import { extractValidUrl } from '@/lib/utils/validUrl';
@@ -35,6 +36,8 @@ export interface AgentSearchKnobs {
 	readBodyCapChars: number;
 	/** Links one `extract_web_links` result may list. */
 	linksResultCap: number;
+	/** Links one `list_current_articles` call may list. */
+	currentListCap: number;
 }
 
 export const AGENT_SEARCH_KNOB_DEFAULTS: AgentSearchKnobs = {
@@ -42,12 +45,14 @@ export const AGENT_SEARCH_KNOB_DEFAULTS: AgentSearchKnobs = {
 	snippetCapChars: 300,
 	resultCap: 15,
 	readBodyCapChars: 12_000,
-	linksResultCap: 30
+	linksResultCap: 30,
+	currentListCap: 30
 };
 
 /** Per-call context the loop forwards to every tool execute. */
 export interface AgentToolContext {
 	knobs?: AgentSearchKnobs;
+	currentList?: CurrentArticleListSnapshot | null;
 }
 
 export interface ToolResult {
@@ -175,7 +180,33 @@ const SEARCH_SCHEMA_HINT =
 	'Send {"patterns": ["3+ character term", ...], "require": "any" | "all"} ' +
 	'with 1 to 3 patterns; "all" requires the article to contain all of them.';
 
+const currentListSchema: LlamaTool = {
+	type: 'function',
+	function: {
+		name: 'list_current_articles',
+		description:
+			'list_current_articles(offset?) lists the links in the article list the user is currently ' +
+			'viewing (the loaded items of the current Articles, Music, Raw, profile or category list). ' +
+			'Use it when the user refers to "this list", "these articles", "what is on screen" or asks ' +
+			'to download/read links from the current view. Returns http(s) URLs with titles; call ' +
+			'list_current_articles again with an offset to read further pages. It does NOT read the ' +
+			'pages: use read_raw_content(url) for captured articles or download_tracks(urls) to queue ' +
+			'track URLs.',
+		parameters: {
+			type: 'object',
+			properties: {
+				offset: {
+					type: 'integer',
+					minimum: 0,
+					description: 'Number of downloadable links to skip before listing (default 0).'
+				}
+			}
+		}
+	}
+};
+
 const DOWNLOAD_SCHEMA_HINT = `Send {"urls": ["https://…", ...]} with 1 to ${DOWNLOAD_MAX_URLS} http(s) track URLs.`;
+const CURRENT_LIST_SCHEMA_HINT = 'Send {} or {"offset": 0} with a non-negative integer offset.';
 
 const searchToolSchema: LlamaTool = {
 	type: 'function',
@@ -568,6 +599,89 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 		}
 	};
 
+	const listCurrentArticles: AgentTool = {
+		schema: currentListSchema,
+		summary: 'Lists the links in the article list the user is currently viewing.',
+		execute: async (args, context) => {
+			let offset = 0;
+			if (args.offset !== undefined) {
+				if (typeof args.offset !== 'number' || !Number.isInteger(args.offset) || args.offset < 0) {
+					return {
+						ok: true,
+						text: `offset must be a non-negative integer. ${CURRENT_LIST_SCHEMA_HINT}`
+					};
+				}
+				offset = args.offset;
+			}
+
+			const list = context?.currentList;
+			if (!list) {
+				return {
+					ok: true,
+					text: 'No current article list is available in this chat.'
+				};
+			}
+
+			const seen = new Set<string>();
+			const downloadable: Array<{ url: string; title: string | null }> = [];
+			for (const item of list.items) {
+				const valid = extractValidUrl(item.url);
+				if (!valid || seen.has(valid)) continue;
+				seen.add(valid);
+				downloadable.push({ url: valid, title: item.title });
+			}
+
+			const knobs = context?.knobs ?? AGENT_SEARCH_KNOB_DEFAULTS;
+			const loadedLabel = list.items.length === 1 ? 'article' : 'articles';
+			const linkLabel = downloadable.length === 1 ? 'link' : 'links';
+			const moreLoaded = list.hasMore ? ', more items exist beyond the loaded window' : '';
+			const header =
+				`Current list "${list.label}": ${list.items.length} loaded ${loadedLabel}${moreLoaded}; ` +
+				`${downloadable.length} downloadable http(s) ${linkLabel}.`;
+
+			if (downloadable.length === 0) {
+				return {
+					ok: true,
+					text: [
+						header,
+						list.items.length > 0
+							? 'None of the loaded articles has an http(s) URL usable by download_tracks.'
+							: 'The current list has no articles.'
+					].join('\n')
+				};
+			}
+
+			if (offset >= downloadable.length) {
+				return {
+					ok: true,
+					text: `Offset ${offset} is past the end of the ${downloadable.length} downloadable links.`
+				};
+			}
+
+			const cap = Math.max(1, knobs.currentListCap);
+			const shown = downloadable.slice(offset, offset + cap);
+			const end = offset + shown.length;
+			const remaining = downloadable.length - end;
+			const lines = shown.map((item) => `- ${item.url} — ${item.title?.trim() || '(untitled)'}`);
+
+			return {
+				ok: true,
+				text: [
+					header,
+					`Showing ${offset + 1}-${end} of ${downloadable.length}.`,
+					'',
+					...lines,
+					'',
+					...(remaining > 0
+						? [`More links available: call list_current_articles with {"offset": ${end}}.`]
+						: []),
+					'Use download_tracks(urls) to queue tracks (1 to 25 per call). ' +
+						'Use read_raw_content(url) to read a captured article.'
+				].join('\n')
+			};
+		}
+	};
+
 	const downloadTracks: AgentTool = {
 		schema: downloadTracksSchema,
 		summary: 'Queues track URLs in the Downloads queue (does not start downloading).',
@@ -617,6 +731,7 @@ export function createAgentTools(deps: AgentToolDeps): Record<string, AgentTool>
 		[readRaw.schema.function.name]: readRaw,
 		[extractPageLinks.schema.function.name]: extractPageLinks,
 		[readWeb.schema.function.name]: readWeb,
+		[listCurrentArticles.schema.function.name]: listCurrentArticles,
 		[downloadTracks.schema.function.name]: downloadTracks
 	};
 }

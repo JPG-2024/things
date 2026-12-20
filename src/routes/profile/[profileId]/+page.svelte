@@ -290,6 +290,7 @@
 			<div class="articles-container page-content">
 				<ArticleList
 					items={articleCacheStore.profileArticles(profileId)}
+					contextLabel={profile.name || profileId}
 					loading={articleCacheStore.loadingProfileArticles(profileId)}
 					hasMore={articleCacheStore.hasMoreProfileArticles(profileId)}
 					onLoadMore={() => articleCacheStore.loadMoreProfileArticles(profileId)}

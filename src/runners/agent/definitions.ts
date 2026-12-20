@@ -63,7 +63,8 @@ export const AGENT_SEARCH_KNOB_RANGES: Record<keyof AgentSearchKnobs, [number, n
 	snippetCapChars: [100, 2000],
 	resultCap: [1, 50],
 	linksResultCap: [1, 100],
-	readBodyCapChars: [1000, 50000]
+	readBodyCapChars: [1000, 50000],
+	currentListCap: [1, 200]
 };
 
 export const AGENT_LOOP_RANGES: Record<
@@ -90,6 +91,7 @@ const RESEARCH_TOOL_NAMES = [
 	'read_raw_content',
 	'extract_web_links',
 	'read_web_page',
+	'list_current_articles',
 	'download_tracks'
 ];
 
@@ -258,6 +260,12 @@ function normalizeSearchKnobs(raw: unknown): AgentSearchKnobs {
 			source.linksResultCap,
 			AGENT_SEARCH_KNOB_DEFAULTS.linksResultCap,
 			AGENT_SEARCH_KNOB_RANGES.linksResultCap,
+			true
+		),
+		currentListCap: clampNumber(
+			source.currentListCap,
+			AGENT_SEARCH_KNOB_DEFAULTS.currentListCap,
+			AGENT_SEARCH_KNOB_RANGES.currentListCap,
 			true
 		)
 	};

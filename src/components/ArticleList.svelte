@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import type { Snippet } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import { createHotkey } from '@tanstack/svelte-hotkeys';
 	import EmptyCard from '@/components/EmptyCard.svelte';
 	import LoadMoreSentinel from '@/components/LoadMoreSentinel.svelte';
@@ -15,6 +15,7 @@
 	import type { LayoutKey, RawSearchMatch } from '@/stores/viewStore.svelte';
 	import type { ArticleRecord } from '@/stores/webStore';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
+	import { registerCurrentArticleList } from '@/stores/currentArticleList';
 	import { urlRouter } from '@/lib/urlRouter/urlRouter';
 	import { openProfile } from '@/lib/utils/url';
 	import { enterLeave } from '@/lib/utils/itemTransitions';
@@ -48,6 +49,8 @@
 		 */
 		presetOverride?: LayoutKey;
 		emptyMessage?: string;
+		/** Name of this list for the chat agent's current-list tool. */
+		contextLabel?: string;
 		loading?: boolean;
 		hasMore?: boolean;
 		onLoadMore?: () => void | Promise<void>;
@@ -68,6 +71,7 @@
 		headerLeft,
 		presetOverride = undefined,
 		emptyMessage = 'No articles',
+		contextLabel = undefined,
 		loading = false,
 		hasMore = false,
 		onLoadMore = undefined,
@@ -215,6 +219,13 @@
 	const displayItems = $derived(
 		viewState.onlyFavorites ? items.filter((article) => article.favorite === true) : items
 	);
+
+	const unregisterCurrentList = registerCurrentArticleList({
+		label: () => contextLabel ?? 'current list',
+		hasMore: () => hasMore,
+		items: () => displayItems
+	});
+	onDestroy(unregisterCurrentList);
 
 	// Grouping is a pure view derivation over the loaded (paginated) articles:
 	// later pages merge into existing stacks, and toggling the flag swaps the

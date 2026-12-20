@@ -16,6 +16,7 @@ import type {
 	JsonValue,
 	LlamaChatToolCall
 } from '@/lib/utils/inference/llama-completions';
+import type { CurrentArticleListSnapshot } from '@/stores/currentArticleList';
 import { isContextSizeError } from '@/runners/shared/contextSizeError';
 import {
 	AGENT_TOOLS,
@@ -47,6 +48,8 @@ export interface AgentLoopOptions {
 	toolChoice?: 'auto' | 'required';
 	/** Caps for the search/read tools; omitted values fall back to the module defaults. */
 	searchKnobs?: AgentSearchKnobs;
+	/** Snapshot of the article list the user was viewing when the turn started. */
+	currentList?: CurrentArticleListSnapshot | null;
 	/** Article characters sent to a per-article brief; the loop's tool result is unaffected. */
 	briefBodyCapChars?: number;
 	keepToolResults?: number;
@@ -374,7 +377,10 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<AgentLoop
 							JSON.stringify(tool.schema.function.parameters ?? {})
 					};
 				} else {
-					result = await tool.execute(args, { knobs: options.searchKnobs });
+					result = await tool.execute(args, {
+						knobs: options.searchKnobs,
+						currentList: options.currentList
+					});
 					executedCallKeys.add(`${name}:${stableValue(args)}`);
 					collectSources(result.sources, iteration);
 				}
