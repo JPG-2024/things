@@ -240,8 +240,9 @@ class ChatState {
 
 	/**
 	 * Retrieval hook: searches the configured embedding tables with the user's
-	 * message. A non-null `scope` is a hard filter inside LanceDB, so a scoped
-	 * retrieval never leaks chunks from another article or profile. Best-effort.
+	 * message. A non-null `scope` narrows the search to that article, profile
+	 * or category, so a scoped retrieval never leaks chunks from elsewhere.
+	 * Best-effort; no vector store is connected yet, so it returns nothing.
 	 */
 	private async retrieveSources(
 		slot: ChatSlot,

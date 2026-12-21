@@ -26,7 +26,7 @@ required; inference, embeddings and scraping run on your machine.
 
 - **Frontend:** SvelteKit + Svelte 5 runes, TypeScript, Vite
 - **Desktop shell/backend:** Tauri v2, Rust
-- **Storage:** SQLite (`rusqlite`), LanceDB embeddings, local files
+- **Storage:** SQLite (`rusqlite`) with sqlite-vec semantic embeddings, local files
 - **Scraping:** in-process Chromium via `rustwright`
 - **AI:** OpenAI-compatible local `llama.cpp` inference and embeddings servers
 - **TTS:** local Phonon voice profiles

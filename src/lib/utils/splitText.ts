@@ -12,12 +12,6 @@ export type EmbeddingChunk = {
 	heading?: string;
 };
 
-export type SplitForEmbeddingsOptions = {
-	windowSize: number;
-	overlap: number;
-	respectBoundaries?: boolean;
-};
-
 export type SplitChunk = {
 	text: string;
 	endsParagraph: boolean;
@@ -209,71 +203,6 @@ function mergeSmallChunksMeta(chunks: SplitChunk[]): SplitChunk[] {
 	}
 
 	return merged;
-}
-
-export function splitForEmbeddings(
-	text: string,
-	options: SplitForEmbeddingsOptions
-): EmbeddingChunk[] {
-	const trimmed = text.trim();
-	if (!trimmed) return [];
-
-	const trimOffset = text.indexOf(trimmed);
-	const { windowSize, overlap, respectBoundaries = true } = options;
-
-	if (windowSize <= 0) {
-		throw new Error('windowSize must be greater than 0');
-	}
-	if (overlap < 0) {
-		throw new Error('overlap must be non-negative');
-	}
-	if (overlap >= windowSize) {
-		throw new Error('overlap must be less than windowSize');
-	}
-
-	if (trimmed.length <= windowSize) {
-		return [
-			{
-				text: trimmed,
-				index: 0,
-				startOffset: trimOffset,
-				endOffset: trimOffset + trimmed.length
-			}
-		];
-	}
-
-	const chunks: EmbeddingChunk[] = [];
-	const step = windowSize - overlap;
-	let position = 0;
-	let index = 0;
-
-	while (position < trimmed.length) {
-		let end = Math.min(position + windowSize, trimmed.length);
-
-		if (respectBoundaries && end < trimmed.length) {
-			const boundary = findSentenceBoundary(trimmed, position, end, windowSize);
-			if (boundary > position) {
-				end = boundary;
-			}
-		}
-
-		const chunkText = trimmed.slice(position, end).trim();
-		if (chunkText) {
-			chunks.push({
-				text: chunkText,
-				index,
-				startOffset: position + trimOffset,
-				endOffset: end + trimOffset
-			});
-			index++;
-		}
-
-		if (end >= trimmed.length) break;
-		const nextPosition = end - overlap;
-		position = nextPosition > position ? nextPosition : position + step;
-	}
-
-	return chunks;
 }
 
 function snapToWordStart(text: string, position: number, floor: number): number {

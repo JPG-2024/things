@@ -434,14 +434,6 @@
 			hotkey="E"
 		/>
 		<ToolbarDivider />
-		<button type="button" class="settings-trigger" aria-label="Toggle embeddings generation">
-			<ToggleIcon
-				name="FileDigit"
-				bind:checked={viewState.embeddingsEnabled}
-				tooltipProps={{ content: 'generate embeddings' }}
-			/>
-		</button>
-		<ToolbarDivider />
 		<button
 			type="button"
 			class="settings-trigger"

@@ -117,9 +117,8 @@ export interface ArticleCategoryResolution {
  *
  * The profile ids are always applied. A classifier failure is **not fatal** —
  * the ids before it are already persisted by then, so the article is tagged
- * with them and the error is reported (never rethrown): the same treatment the
- * embeddings step gets. Only a failure to persist anything throws, because
- * that leaves the article untagged for real.
+ * with them and the error is reported (never rethrown). Only a failure to
+ * persist anything throws, because that leaves the article untagged for real.
  */
 export async function resolveArticleCategories(params: {
 	url: string;

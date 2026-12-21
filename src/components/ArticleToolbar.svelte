@@ -14,7 +14,6 @@
 	import { navigateBack } from '@/stores/navigationHistory.svelte';
 	import { articleCacheStore } from '@/stores/articleCacheStore.svelte';
 	import { articleManager } from '@/runners/articleManager.svelte';
-	import { embedAnalysis } from '@/lib/utils/embeddingAnalysis';
 	import { errorStore } from '@/stores/errorStore.svelte';
 	import FavoriteButton from './FavoriteButton.svelte';
 
@@ -36,25 +35,6 @@
 	function handleRefresh() {
 		if (!article.url) return;
 		articleManager.refresh(article.url);
-	}
-
-	async function handleGenerateEmbeddings() {
-		const url = article.url;
-		if (!url || !article.analysis?.windows.length) return;
-
-		await embedAnalysis({
-			url,
-			windows: article.analysis.windows,
-			categories: article.categories,
-			// Re-indexing must keep the owner bucket (channel or domain), or the
-			// chunks drop out of the chat retrieval scoped to a profile.
-			profileId: article.profile ?? article.domain ?? undefined
-		});
-
-		viewState.embeddingsProcessed = true;
-		setTimeout(() => {
-			viewState.embeddingsProcessed = false;
-		}, 1200);
 	}
 
 	/**
@@ -124,12 +104,6 @@
 		{/if}
 
 		<Icon name="RefreshCcw" onClick={handleRefresh} tooltipProps={{ content: 'refresh article' }} />
-
-		<Icon
-			name="FileDigit"
-			onClick={handleGenerateEmbeddings}
-			tooltipProps={{ content: 'generate embeddings' }}
-		/>
 
 		{#if article.url}
 			<Icon

@@ -1,8 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
-import { createEmbeddings } from '@/lib/utils/inference/llama-completions';
-import { EMBEDDING_MODEL } from '@/lib/utils/inference/constants';
-import { mergeSearchResults } from '@/lib/utils/embeddingSearch';
-import { errorStore } from '@/stores/errorStore.svelte';
+// Vector retrieval UI stays wired, but no vector backend is connected yet:
+// the chunk store commands are gone, so every query resolves to no results.
 
 export interface ChunkInput {
 	articleUrl: string;
@@ -45,27 +42,31 @@ export interface SearchChunksParams {
 }
 
 export async function indexChunks(table: string, chunks: ChunkInput[]): Promise<number> {
-	console.log('[embeddings] indexChunks', {
-		table,
-		chunks
-	});
-	return invoke('index_chunks', { table, chunks });
+	void table;
+	void chunks;
+	return 0;
 }
 
 export async function searchChunks(params: SearchChunksParams): Promise<SearchChunkResult[]> {
-	return invoke('search_similar_chunks', { ...params });
+	void params;
+	return [];
 }
 
 export async function deleteChunksByArticle(table: string, articleUrl: string): Promise<boolean> {
-	return invoke('delete_chunks_by_article', { table, articleUrl });
+	void table;
+	void articleUrl;
+	return false;
 }
 
 export async function deleteChunk(table: string, id: string): Promise<boolean> {
-	return invoke('delete_chunk', { table, id });
+	void table;
+	void id;
+	return false;
 }
 
 export async function deleteArticleEmbeddings(articleUrl: string): Promise<boolean> {
-	return invoke('delete_article_embeddings', { articleUrl });
+	void articleUrl;
+	return false;
 }
 
 export interface FindSimilarChunksOptions {
@@ -84,64 +85,13 @@ export interface FindSimilarChunksOptions {
 
 /**
  * Find chunks similar to the supplied query chunks within an embedding table.
- *
- * Embeds the query chunks (batched), runs a nearest-neighbour search per query
- * against the table, then merges, dedupes, optionally excludes the current
- * article, and returns the closest matches capped by `maxResults`.
- *
- * A table that was never indexed resolves to an empty result set, so callers
- * should treat an empty result as "no embeddings indexed".
+ * No vector backend is connected, so this always resolves to an empty list.
  */
 export async function findSimilarChunks(
 	options: FindSimilarChunksOptions
 ): Promise<SearchChunkResult[]> {
-	const {
-		table,
-		queryChunks,
-		model = EMBEDDING_MODEL,
-		limit = 5,
-		maxResults = 15,
-		excludeArticleUrl,
-		maxDistance,
-		profileId,
-		category,
-		maxQueryChunks = 20
-	} = options;
-
-	if (queryChunks.length === 0) return [];
-	const capped = queryChunks.slice(0, maxQueryChunks);
-
-	const response = await createEmbeddings({ model, input: capped });
-	const ordered = [...response.data].sort((a, b) => a.index - b.index);
-	const embeddings = ordered.map((entry) => entry.embedding);
-
-	const searches = embeddings.map((embedding) =>
-		searchChunks({
-			table,
-			embedding,
-			limit,
-			profileId,
-			category: category ? [category] : undefined
-		}).catch(() => [] as SearchChunkResult[])
-	);
-
-	const perQuery = await Promise.all(searches);
-
-	const seen = new Set<string>();
-	const merged: SearchChunkResult[] = [];
-	for (const results of perQuery) {
-		for (const result of results) {
-			if (excludeArticleUrl && result.articleUrl === excludeArticleUrl) continue;
-			if (result.id && seen.has(result.id)) continue;
-			if (result.id) seen.add(result.id);
-			merged.push(result);
-		}
-	}
-
-	merged.sort((a, b) => a.distance - b.distance);
-	const filtered = maxDistance != null ? merged.filter((r) => r.distance <= maxDistance) : merged;
-
-	return filtered.slice(0, maxResults);
+	void options;
+	return [];
 }
 
 export interface RetrieveContextChunksOptions {
@@ -166,68 +116,13 @@ export interface RetrieveContextChunksOptions {
 
 /**
  * Retrieve chunks similar to a free-form query across multiple tables.
- *
- * One `createEmbeddings` call produces the query vector; each table is then
- * searched in parallel with that same vector. `articleUrl`, `profileId` and
- * `category` narrow the search inside LanceDB (pre-filtered before the vector
- * search), so a scoped retrieval never leaks chunks from another article or
- * profile. Tables that don't exist resolve to empty results, so a missing table
- * is harmless. Failures to embed (service down, request error) return `[]` —
- * callers should treat retrieval as best-effort context, never a hard
- * dependency.
+ * No vector backend is connected, so this always resolves to an empty list.
  */
 export async function retrieveContextChunks(
 	options: RetrieveContextChunksOptions
 ): Promise<SearchChunkResult[]> {
-	const {
-		tables,
-		query,
-		model = EMBEDDING_MODEL,
-		limit = 10,
-		maxDistance,
-		maxResults,
-		excludeArticleUrl,
-		articleUrl,
-		profileId,
-		category
-	} = options;
-
-	console.log(options);
-
-	const trimmedTables = tables.map((t) => t.trim()).filter(Boolean);
-	const trimmedQuery = query.trim();
-	if (trimmedTables.length === 0 || !trimmedQuery) return [];
-
-	let response;
-	try {
-		response = await createEmbeddings({ model, input: [trimmedQuery] });
-	} catch (error) {
-		// The chat still answers, just without embedding context: the user
-		// should know why retrieval went quiet.
-		errorStore.report(error, {
-			feature: 'inference',
-			userMessage: 'Chat context retrieval failed — answering without embeddings'
-		});
-		return [];
-	}
-
-	const embedding = [...response.data].sort((a, b) => a.index - b.index)[0]?.embedding;
-	if (!embedding) return [];
-
-	const searches = trimmedTables.map((table) =>
-		searchChunks({
-			table,
-			embedding,
-			limit,
-			articleUrl,
-			profileId,
-			category: category ? [category] : undefined
-		}).catch(() => [] as SearchChunkResult[])
-	);
-
-	const groups = await Promise.all(searches);
-
-	return mergeSearchResults(groups, { excludeArticleUrl, maxDistance, maxResults });
+	void options;
+	return [];
 }
 
 /**

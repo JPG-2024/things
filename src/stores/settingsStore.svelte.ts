@@ -115,8 +115,6 @@ function serializeView() {
 		categoryTopN: viewState.categoryTopN,
 		categoryMinSimilarity: viewState.categoryMinSimilarity,
 		categoryMargin: viewState.categoryMargin,
-		embeddingFields: $state.snapshot(viewState.embeddingFields),
-		embeddingStoreChunkText: viewState.embeddingStoreChunkText,
 		chatSearchEnabled: viewState.chatSearchEnabled,
 		chatSearchTables: viewState.chatSearchTables,
 		chatSearchMaxResults: viewState.chatSearchMaxResults,
@@ -136,7 +134,6 @@ function serializeView() {
 			forceLanguageEnabled: viewState.forceLanguageEnabled,
 			clipboardTtsEnabled: viewState.clipboardTtsEnabled,
 			globalShortcutConsented: viewState.globalShortcutConsented,
-			embeddingsEnabled: viewState.embeddingsEnabled,
 			captureOnlyOnPaste: viewState.captureOnlyOnPaste,
 			captureHotkeyFocusWindow: viewState.captureHotkeyFocusWindow,
 			groupArticlesByProfile: viewState.groupArticlesByProfile
@@ -226,18 +223,6 @@ function applyView(raw: unknown): void {
 	if (typeof raw.chatSearchEnabled === 'boolean') {
 		viewState.chatSearchEnabled = raw.chatSearchEnabled;
 	}
-	if (Array.isArray(raw.embeddingFields)) {
-		const fields = raw.embeddingFields
-			.filter((field): field is string => typeof field === 'string')
-			.map((field) => field.trim())
-			.filter(Boolean);
-		if (fields.length > 0) {
-			viewState.embeddingFields = fields;
-		}
-	}
-	if (typeof raw.embeddingStoreChunkText === 'boolean') {
-		viewState.embeddingStoreChunkText = raw.embeddingStoreChunkText;
-	}
 	if (typeof raw.chatSearchTables === 'string') {
 		viewState.chatSearchTables = raw.chatSearchTables;
 	}
@@ -287,9 +272,6 @@ function applyView(raw: unknown): void {
 	}
 	if (typeof toggles.globalShortcutConsented === 'boolean') {
 		viewState.globalShortcutConsented = toggles.globalShortcutConsented;
-	}
-	if (typeof toggles.embeddingsEnabled === 'boolean') {
-		viewState.embeddingsEnabled = toggles.embeddingsEnabled;
 	}
 	if (typeof toggles.captureOnlyOnPaste === 'boolean') {
 		viewState.captureOnlyOnPaste = toggles.captureOnlyOnPaste;

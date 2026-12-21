@@ -590,7 +590,6 @@
 	class="container"
 	class:blur-active={blurActive}
 	class:flashy
-	class:embeddings-processed={viewState.embeddingsProcessed}
 >
 	<!-- Root render boundary: a crashed view is replaced by the failed snippet
 	  (and reported), while everything around it — modals, players, the error
@@ -924,36 +923,8 @@
 		content: '';
 	}
 
-	main.embeddings-processed::after {
-		position: fixed;
-		transform: translateY(-120%);
-		z-index: 9999;
-		mix-blend-mode: screen;
-		animation: sweep-overlay 1s ease-in-out forwards;
-		inset: 0;
-		background: linear-gradient(
-			0deg,
-			rgba(0, 255, 128, 0) 0%,
-			rgba(0, 255, 128, 0) 20%,
-			var(--bg-color) 30%,
-			rgba(0, 255, 128, 0) 70%,
-			rgba(0, 255, 128, 0) 100%
-		);
-		pointer-events: none;
-		content: '';
-	}
-
 	.flashy {
 		animation: flashy 2s ease-in-out infinite;
-	}
-
-	@keyframes sweep-overlay {
-		from {
-			transform: translateY(-100%);
-		}
-		to {
-			transform: translateY(100%);
-		}
 	}
 
 	@keyframes gradient {

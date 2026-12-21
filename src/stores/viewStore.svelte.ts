@@ -256,14 +256,6 @@ class ViewState {
 	globalShortcutConsented = $state(false);
 	forceLanguageEnabled = $state(false);
 	thumbnailReductionMagnitud = $state(2);
-	embeddingsEnabled = $state(false);
-	embeddingsProcessed = $state(false);
-	embeddingsLoading = $state(false);
-	// Indexing defaults (Settings → Embeddings). Every field of the analysis
-	// payload is indexed in a table with the same name, so `summary` keeps the
-	// window summaries.
-	embeddingFields = $state<string[]>(['summary']);
-	embeddingStoreChunkText = $state(true);
 	embeddingsServiceUp = $state(false);
 	inferenceServiceUp = $state(false);
 	/** Model ids discovered from each llama-server's `/v1/models`. */
@@ -299,9 +291,9 @@ class ViewState {
 	// Bring the window forward when the OS-global capture shortcut fires. The
 	// shortcut itself always captures; this only controls the focus side effect.
 	captureHotkeyFocusWindow = $state(false);
-	// Chat retrieval over the LanceDB embedding tables. `tables` is
-	// a comma-separated list of task ids; a table that was never indexed is
-	// simply skipped by the search.
+	// Chat retrieval wiring. No vector backend is connected yet, so searches
+	// resolve to no results until a store is plugged in. `tables` is a
+	// comma-separated list of table ids.
 	chatSearchEnabled = $state(false);
 	// `summary` matches the user's message against the window summaries.
 	chatSearchTables = $state('summary');

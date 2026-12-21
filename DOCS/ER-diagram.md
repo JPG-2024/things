@@ -35,7 +35,6 @@ erDiagram
         TEXT media_directory
         TEXT main_color
         TEXT profile FK
-        TEXT embedding_source_text
         INTEGER updated_at "NOT NULL"
         INTEGER viewed "NOT NULL DEFAULT 0"
         TEXT date

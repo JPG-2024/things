@@ -126,7 +126,6 @@ export type WebStoreArticleRecord = {
 	mainColor: string | null;
 	primaryColor: string | null;
 	updatedAt: number;
-	embeddingSourceText?: string | null;
 	profilePicture: string | null;
 	viewed: boolean;
 	date: string | null;
@@ -191,7 +190,6 @@ type UpsertWebStoreArticleInput = {
 	directory: string | null;
 	mainColor: string | null;
 	profile: string | null;
-	embeddingSourceText: string | null;
 	date: string | null;
 	chapters: YouTubeChapter[] | null;
 	/** `full` | `metadata`. */
@@ -278,11 +276,6 @@ function buildUpsertInput(params: {
 				: null
 			: (existing?.chapters ?? null);
 
-	// The embedding source text is the text the category classifier compares
-	// against, so it is kept in sync with the title and the summary.
-	const existingSummary = typeof existing?.summary === 'string' ? existing.summary : null;
-	const embeddingSourceText = firstNormalizedString(title, existingSummary);
-
 	return {
 		url: params.url,
 		title,
@@ -290,7 +283,6 @@ function buildUpsertInput(params: {
 		directory,
 		mainColor,
 		profile,
-		embeddingSourceText,
 		date,
 		chapters,
 		mode
@@ -923,9 +915,9 @@ export async function saveArticle(
 
 /**
  * Batch article deletion (IPC-6): one IPC that deletes article rows, task rows,
- * embeddings, raw content files and thumbnails server-side, and rebuilds the
- * domains table once. Returns the number of articles actually deleted; missing
- * urls are tolerated. Errors propagate to the caller.
+ * raw content files and thumbnails server-side, and rebuilds the domains table
+ * once. Returns the number of articles actually deleted; missing urls are
+ * tolerated. Errors propagate to the caller.
  */
 export async function deleteArticlesByUrls(urls: string[]): Promise<number> {
 	return await invoke<number>('delete_web_store_articles_by_urls', { urls });

@@ -67,7 +67,6 @@ pub struct WebStoreArticleRecord {
     pub domain: Option<String>,
     pub primary_color: Option<String>,
     pub updated_at: i64,
-    pub embedding_source_text: Option<String>,
     pub viewed: bool,
     pub date: Option<String>,
     pub profile_picture: Option<String>,
@@ -233,7 +232,6 @@ pub struct UpsertWebStoreArticleInput {
     pub directory: Option<String>,
     pub main_color: Option<String>,
     pub profile: Option<String>,
-    pub embedding_source_text: Option<String>,
     pub date: Option<String>,
     /// YouTube chapter markers as JSON, or `NULL` when the video has none.
     pub chapters: Option<Value>,
@@ -352,7 +350,6 @@ pub fn init_schema(conn: &Connection) -> Result<(), String> {
             media_directory TEXT,
             main_color TEXT,
             profile TEXT,
-            embedding_source_text TEXT,
             updated_at INTEGER NOT NULL,
             viewed INTEGER NOT NULL DEFAULT 0,
             date TEXT,
@@ -891,9 +888,9 @@ fn migrate_legacy_tables(conn: &Connection) -> Result<(), String> {
 
     conn.execute_batch(
         "INSERT OR IGNORE INTO web_articles (id, url, created_at, title, thumbnail, content, 
-                media_directory, main_color, profile, embedding_source_text, updated_at)
+                media_directory, main_color, profile, updated_at)
          SELECT id, url, created_at, title, thumbnail, content, 
-                media_directory, main_color, profile, embedding_source_text, updated_at
+                media_directory, main_color, profile, updated_at
          FROM old_articles;",
     )
     .map_err(|error| error.to_string())?;
@@ -1120,7 +1117,6 @@ fn row_to_stored_article(
     let chapters: Option<Value> = body_column_or_none(row, "chapters")
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
     let content: Option<String> = body_column_or_none(row, "content");
-    let embedding_source_text: Option<String> = body_column_or_none(row, "embedding_source_text");
 
     Ok(WebStoreArticleRecord {
         id,
@@ -1136,7 +1132,6 @@ fn row_to_stored_article(
         domain,
         primary_color: main_color,
         updated_at,
-        embedding_source_text,
         viewed: viewed_int != 0,
         date,
         profile_picture,
@@ -1157,7 +1152,7 @@ fn body_column_or_none(row: &rusqlite::Row<'_>, name: &str) -> Option<String> {
 }
 
 const ARTICLE_COLUMNS: &str = "a.id, a.url, a.created_at, a.title, a.thumbnail, a.content,
-        a.media_directory, a.main_color, a.profile, a.embedding_source_text, a.updated_at,
+        a.media_directory, a.main_color, a.profile, a.updated_at,
         a.viewed, a.date, a.domain, a.profile_rank, a.favorited_at, a.error_message,
         (SELECT COALESCE(
             (SELECT p.profile_picture FROM web_profiles p WHERE LOWER(p.id) = LOWER(a.profile)),
@@ -1995,7 +1990,6 @@ fn upsert_web_store_article_row(
     input.directory = normalize_optional_string(input.directory);
     input.main_color = normalize_optional_string(input.main_color);
     input.profile = normalize_optional_string(input.profile).map(|p| p.to_lowercase());
-    input.embedding_source_text = normalize_optional_string(input.embedding_source_text);
     input.date = normalize_optional_string(input.date);
     input.chapters = input.chapters.and_then(|value| match &value {
         Value::Null => None,
@@ -2032,9 +2026,9 @@ fn upsert_web_store_article_row(
             "UPDATE web_articles SET
                 title = ?1, thumbnail = ?2, content = ?3, media_directory = ?4,
                 main_color = ?5, profile = ?6, domain = ?7,
-                embedding_source_text = ?8, date = ?9, chapters = ?10,
-                mode = COALESCE(?11, mode), updated_at = ?12
-             WHERE url = ?13 COLLATE NOCASE",
+                date = ?8, chapters = ?9,
+                mode = COALESCE(?10, mode), updated_at = ?11
+             WHERE url = ?12 COLLATE NOCASE",
             params![
                 input.title,
                 input.thumbnail,
@@ -2043,7 +2037,6 @@ fn upsert_web_store_article_row(
                 input.main_color,
                 input.profile,
                 domain,
-                input.embedding_source_text,
                 input.date,
                 chapters.as_deref(),
                 input.mode,
@@ -2085,9 +2078,9 @@ fn upsert_web_store_article_row(
             "UPDATE web_articles SET
                 url = ?1, title = ?2, thumbnail = ?3, content = ?4, media_directory = ?5,
                 main_color = ?6, profile = ?7, domain = ?8,
-                embedding_source_text = ?9, date = ?10, chapters = ?11,
-                mode = COALESCE(?12, mode), updated_at = ?13
-             WHERE id = ?14",
+                date = ?9, chapters = ?10,
+                mode = COALESCE(?11, mode), updated_at = ?12
+             WHERE id = ?13",
             params![
                 input.url,
                 input.title,
@@ -2097,7 +2090,6 @@ fn upsert_web_store_article_row(
                 input.main_color,
                 input.profile,
                 domain,
-                input.embedding_source_text,
                 input.date,
                 chapters.as_deref(),
                 input.mode,
@@ -2117,8 +2109,8 @@ fn upsert_web_store_article_row(
     conn.execute(
         "INSERT INTO web_articles (id, url, domain, created_at, title, thumbnail, content,
                                media_directory, main_color, profile,
-                               embedding_source_text, date, chapters, mode, updated_at, viewed)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0)",
+                               date, chapters, mode, updated_at, viewed)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 0)",
         params![
             article_id,
             input.url,
@@ -2130,7 +2122,6 @@ fn upsert_web_store_article_row(
             input.directory,
             input.main_color,
             input.profile,
-            input.embedding_source_text,
             input.date,
             chapters.as_deref(),
             input.mode,
@@ -2188,10 +2179,6 @@ pub async fn delete_web_store_articles_by_urls(
     }
 
     let deleted_count = delete_bucket_rows(&conn, &urls, &urls)?;
-
-    // Best-effort: rows are already gone; embeddings cleanup must not fail the
-    // operation (the client-side flow swallowed these errors too).
-    let _ = crate::embedding_store::delete_article_embeddings_batch(&app, &urls).await;
 
     for url in &urls {
         delete_raw_content_file(&app, url);
@@ -2655,10 +2642,6 @@ async fn delete_articles_for_bucket(
     // delete_web_store_article_by_url, each reopening a connection and running
     // rebuild_domains_from_articles (O(N) over all articles) per item.
     let deleted_count = delete_bucket_rows(&conn, &task_urls, &article_urls)?;
-
-    // Best-effort: rows are already gone; vector cleanup must not fail the
-    // operation (mirrors `delete_web_store_articles_by_urls`).
-    let _ = crate::embedding_store::delete_article_embeddings_batch(app, &article_urls).await;
 
     // File cleanup after the commit: raw content per deleted url, then media.
     for url in &task_urls {
@@ -4417,8 +4400,8 @@ mod tests {
         conn.execute(
             "INSERT INTO web_articles
                 (id, url, created_at, title, thumbnail, content, media_directory,
-                 main_color, profile, embedding_source_text, updated_at, viewed, date)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, ?6, NULL, ?3, 0, ?7)",
+                 main_color, profile, updated_at, viewed, date)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, NULL, NULL, ?6, ?3, 0, ?7)",
             params![
                 id,
                 id,
@@ -4469,20 +4452,19 @@ mod tests {
 
     /// List queries must not drag the article body through IPC: the frontend
     /// renders bodies from task data (`raw_content` files), so the `content`
-    /// and `embedding_source_text` columns stay reserved for the detail path.
+    /// column stays reserved for the detail path.
     #[test]
     fn list_columns_omit_content_and_detail_columns_include_it() {
         let conn = build_in_memory_db();
         conn.execute(
             "INSERT INTO web_articles
-                (id, url, created_at, title, content, embedding_source_text, updated_at, viewed)
-             VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?2, 0)",
+                (id, url, created_at, title, content, updated_at, viewed)
+             VALUES (?1, ?1, ?2, ?3, ?4, ?2, 0)",
             params![
                 "https://example.com/article",
                 1_000_000_000_000i64,
                 "title",
-                "FULL BODY",
-                "EMBEDDING SOURCE"
+                "FULL BODY"
             ],
         )
         .expect("insert article with body");
@@ -4497,18 +4479,10 @@ mod tests {
             listed[0].content.is_none(),
             "list queries must not select the article body"
         );
-        assert!(
-            listed[0].embedding_source_text.is_none(),
-            "list queries must not select the embedding source text"
-        );
 
         let detail = query_articles_sql(&conn, ARTICLE_COLUMNS, body, &[]).expect("detail query");
         assert_eq!(detail.len(), 1);
         assert_eq!(detail[0].content.as_deref(), Some("FULL BODY"));
-        assert_eq!(
-            detail[0].embedding_source_text.as_deref(),
-            Some("EMBEDDING SOURCE")
-        );
     }
 
     #[test]
@@ -5029,10 +5003,10 @@ mod tests {
         conn.execute(
             "INSERT INTO web_articles
                 (id, url, created_at, title, thumbnail, content, media_directory,
-                 main_color, profile, embedding_source_text, updated_at, viewed, date)
+                 main_color, profile, updated_at, viewed, date)
              VALUES ('Vaksg4xJqm0',
                      'https://www.youtube.com/watch?v=Vaksg4xJqm0&pp=ugUHEgVlcy1NWA%3D%3D',
-                     100, 'legacy title', NULL, NULL, NULL, NULL, 'chan', NULL, 100, 0, NULL)",
+                     100, 'legacy title', NULL, NULL, NULL, NULL, 'chan', 100, 0, NULL)",
             [],
         )
         .expect("insert legacy row");
@@ -5048,7 +5022,6 @@ mod tests {
                 directory: None,
                 main_color: None,
                 profile: Some("AndreaTrega".to_string()),
-                embedding_source_text: None,
                 date: None,
                 chapters: None,
                 mode: Some("metadata".to_string()),
@@ -5089,7 +5062,6 @@ mod tests {
                 directory: None,
                 main_color: None,
                 profile: None,
-                embedding_source_text: None,
                 date: None,
                 chapters: None,
                 mode: Some("metadata".to_string()),
@@ -5125,7 +5097,6 @@ mod tests {
             directory: None,
             main_color: None,
             profile: None,
-            embedding_source_text: None,
             date: None,
             chapters,
             mode: Some("full".to_string()),
@@ -6482,8 +6453,8 @@ mod tests {
         conn.execute(
             "INSERT INTO web_articles
                 (id, url, created_at, title, thumbnail, content, media_directory,
-                 main_color, profile, domain, embedding_source_text, updated_at, viewed, date)
-             VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, NULL, ?5, ?6, NULL, ?3, 0, NULL)",
+                 main_color, profile, domain, updated_at, viewed, date)
+             VALUES (?1, ?2, ?3, ?4, NULL, NULL, NULL, NULL, ?5, ?6, ?3, 0, NULL)",
             params![id, id, created_at, format!("title-{}", id), profile, domain],
         )
         .expect("insert article with domain");

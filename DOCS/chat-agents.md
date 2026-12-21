@@ -421,7 +421,7 @@ flowchart TD
 Ciclo de escritura (existente): `startSettingsPersistence` monta un
 `$effect.root` cuyo `$effect` serializa `serializeView()` en cada cambio de
 `viewState`. `chatAgents` se pasa por `$state.snapshot` para guardar un plain
-object, igual que `cardLayout`/`embeddingFields`.
+object, igual que `cardLayout`/`chatSearchTables`.
 
 ```mermaid
 flowchart LR

@@ -17,7 +17,6 @@ pub const ACTIVE_FILE: &str = "active.json";
 pub const DEFAULT_WORKSPACE: &str = "default";
 pub const DB_FILE: &str = "things.db";
 pub const RAW_CONTENT_DIR: &str = "raw_content";
-pub const EMBEDDINGS_DIR: &str = "embeddings";
 pub const MEDIA_DIR: &str = "media";
 pub const LOGS_DIR: &str = "logs";
 pub const BROWSER_PROFILE_DIR: &str = "browser_profile";
@@ -144,12 +143,6 @@ pub fn raw_content_dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub fn embeddings_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = active_workspace_dir(app)?.join(EMBEDDINGS_DIR);
-    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    Ok(dir)
-}
-
 pub fn media_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = active_workspace_dir(app)?.join(MEDIA_DIR);
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
@@ -203,7 +196,7 @@ fn restrict_profile_permissions(_dir: &Path) -> Result<(), String> {
 
 fn workspace_layout_dirs(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let dir = workspace_dir(app, name)?;
-    for subdir in [RAW_CONTENT_DIR, EMBEDDINGS_DIR, MEDIA_DIR] {
+    for subdir in [RAW_CONTENT_DIR, MEDIA_DIR] {
         fs::create_dir_all(dir.join(subdir)).map_err(|error| error.to_string())?;
     }
     Ok(dir)
@@ -266,7 +259,7 @@ pub fn migrate_legacy_layout(app: &AppHandle) -> Result<(), String> {
         for filename in [DB_FILE, "things.db-wal", "things.db-shm"] {
             move_path(&data.join(filename), &target.join(filename))?;
         }
-        for dirname in [RAW_CONTENT_DIR, EMBEDDINGS_DIR, MEDIA_DIR] {
+        for dirname in [RAW_CONTENT_DIR, MEDIA_DIR] {
             move_path(&data.join(dirname), &target.join(dirname))?;
         }
 

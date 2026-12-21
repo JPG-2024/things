@@ -6,7 +6,7 @@ The Article Runner is the **only** orchestrator of the app. It runs one
 linear pipeline per article:
 
 ```
-source → raw → article → analysis → title → category → embeddings
+source → raw → article → analysis → title → category
 ```
 
 There is no task graph, no workflow stack and no template system: an article
@@ -29,8 +29,7 @@ is either analysed or it is not, and the analysis is persisted in two places
 
 ### Split of responsibilities
 
-- **`viewState`** holds preferences and flags (window level, embedding
-  fields, toggles).
+- **`viewState`** holds preferences and flags (window level, toggles).
 - **`articleStore`** holds the data and the progress of the open article.
 - The body of an article is **never** in a store: it lives in
   `raw_content/<sha256(url)>.txt` and is read on demand.
@@ -159,13 +158,6 @@ profile fallback (never on the open path).
 The step only runs when the article **has no** categories. The refresh icon in
 the `CategoryEditor` forces a recalculation with the same order.
 
-### 7. EMBEDDINGS
-
-Only when `viewState.embeddingsEnabled`. Every field of the analysis payload
-is embedded in **one call** and indexed into the LanceDB table that carries
-the same name (`summary` by default), so the vectors that already exist stay
-addressable.
-
 ---
 
 ## The manager (the queue)
@@ -209,7 +201,7 @@ manager that imports the runner).
 - `forget()` marks the url and removes its queue entry.
 - `runArticle` / `rerunArticleAnalysis` call `throwIfRunCancelled(url)` before
   **every** persistence point (raw body, article row, analysis, title,
-  category, embeddings, and the decorated card written in the `finally`), so a
+  category, and the decorated card written in the `finally`), so a
   deleted article is never stored again.
 - The abort surfaces as a `RunCancelledError`; the manager swallows it (no log,
   no `error` status, no per-entry card repaint) and moves on to the next entry.
@@ -267,7 +259,7 @@ Settings → Analysis → **Exclude auto analysis** holds a comma-separated list
 category ids (the id is shown next to the name on each category page). When the
 article's profile — channel or domain — carries one of those categories, the
 runner stops after step 3 and stores the row as `mode: 'metadata'`: no windows,
-title, classifier or embeddings are generated. The raw body is still written,
+title or classifier is generated. The raw body is still written,
 so the analysis panel's rerun (and the window-level control) remains the
 explicit opt-in. The list starts empty; a built-in `music` category can seed it
 later. A failed category read falls back to analysing, so the exclusion never

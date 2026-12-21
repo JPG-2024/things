@@ -29,8 +29,8 @@ Do not add comments that explain obvious code. Use comments only to capture non-
 ## DEV MODE
 
 - This project runs in DEV MODE: local data (`workspaces/`, `things.db`,
-  `raw_content/`, `media/`, `embeddings/`) is throwaway test data. It can be
-  wiped or recaptured at any time.
+  `raw_content/`, `media/`) is throwaway test data. It can be wiped or
+  recaptured at any time.
 - Never write data migrations or repair code for existing rows. Fix the write
   path instead, so new data is born correct.
 - Do not preserve legacy persisted shapes "just in case": if a stored row no
@@ -48,7 +48,7 @@ Do not add comments that explain obvious code. Use comments only to capture non-
 ## Article Runner (the only orchestrator)
 
 The app runs **one linear pipeline per article**:
-`source → raw → article → analysis → title → category → embeddings`.
+`source → raw → article → analysis → title → category`.
 
 - There is **no** task model, workflow stack or template system. Do not
   reintroduce one: the whole point of the MVP runner is that an article is
@@ -129,9 +129,9 @@ inventory goes stale the moment a test is added. Discover them with a glob
 
 ## Database Workspaces
 
-- Runtime data lives under `app_data_dir()/workspaces/<name>/`: `things.db`, `raw_content/`, `embeddings/` (LanceDB) and `media/`. `app_data_dir()/active.json` points at the active workspace.
+- Runtime data lives under `app_data_dir()/workspaces/<name>/`: `things.db`, `raw_content/` and `media/`. `app_data_dir()/active.json` points at the active workspace.
 - `src-tauri/src/db_manager.rs` owns path resolution, the one-time legacy migration (root-level `things.db` + friends move into `workspaces/default`), the `db_*` Tauri commands and ZIP export/import.
-- New code that needs a database, media, raw-content or embeddings path must call the `db_manager` helpers instead of joining `app_data_dir()` directly.
+- New code that needs a database, media or raw-content path must call the `db_manager` helpers instead of joining `app_data_dir()` directly.
 - Switching databases (`dbState.switchTo`) reloads the webview on purpose so every in-memory store/cache is dropped.
 - `db_manager::tests` covers name validation, archive root detection and export/import round-trips (including exporting inside the workspace).
 

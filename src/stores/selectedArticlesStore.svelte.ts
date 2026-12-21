@@ -46,8 +46,8 @@ class SelectedArticlesStore {
 			// after the delete and the card reappears on the next repaint.
 			articleManager.forget(urlsToDelete);
 			try {
-				// Single batched IPC: rows, embeddings, raw content and thumbnails
-				// are all cleaned up server-side (IPC-6).
+				// Single batched IPC: rows, raw content and thumbnails are all
+				// cleaned up server-side (IPC-6).
 				await deleteArticlesByUrls(urlsToDelete);
 			} catch (error) {
 				// The delete failed: the selection is KEPT (with a reported

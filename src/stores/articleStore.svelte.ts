@@ -12,14 +12,7 @@ import type { YouTubeChapter } from '@/types/youtube.types';
 export type ArticleStatus = 'idle' | 'loading' | 'running' | 'done' | 'error';
 
 /** Steps of the pipeline, in execution order. */
-export type ArticleStep =
-	| 'source'
-	| 'raw'
-	| 'article'
-	| 'analysis'
-	| 'title'
-	| 'category'
-	| 'embeddings';
+export type ArticleStep = 'source' | 'raw' | 'article' | 'analysis' | 'title' | 'category';
 
 export interface ArticleProgress {
 	done: number;

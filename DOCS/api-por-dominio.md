@@ -2,14 +2,14 @@ El research terminó. Aquí está la síntesis agrupada por dominio:
 
 # APIs del repo por dominio
 
-**Alcance**: 97 comandos Tauri registrados (`src-tauri/src/lib.rs:228-326`), 1 endpoint SvelteKit (`/api/chunk`), 2 servidores propios, 6 servicios HTTP externos.
+**Alcance**: 94 comandos Tauri registrados (`src-tauri/src/lib.rs:228-326`), 1 endpoint SvelteKit (`/api/chunk`), 2 servidores propios, 6 servicios HTTP externos.
 
 ### 1. Inferencia / LLM
 | Superficie | Definición | Consumidor |
 |---|---|---|
 | `llama-server` (2 servidores manuales: `127.0.0.1:8080` inferencia, `0.0.0.0:8083` embeddings) | configuración en `src/stores/viewStore.svelte.ts` | `src/lib/utils/llamaHealth.ts:73-123` (health + `/v1/models`) |
 | `POST /v1/chat/completions` (local) | `src/lib/utils/inference/llama-completions.ts:398-403` | `chat-completions-provider.ts:199` |
-| `POST /v1/embeddings` (local) | `llama-completions.ts:579-584` | `embeddingStore.ts:174`, `embeddingAnalysis.ts:93`, `categoryEmbeddings.ts:108` |
+| `POST /v1/embeddings` (local) | `llama-completions.ts:579-584` | `semanticEmbeddings.ts` (category/profile samples) |
 | Facade de proveedor (opencode / openrouter / llama) | `chat-completions-provider.ts:155-199` | chatStore, taskFactories, windowSummary, reasoningTitle… |
 | OpenRouter `https://openrouter.ai/api/v1` | `chat-completions-provider.ts:113-152` | vía facade |
 | OpenCode `https://opencode.ai/inference/openai/v1` | `opencode-completions.ts:20,30-70` | vía facade |
@@ -36,7 +36,7 @@ El research terminó. Aquí está la síntesis agrupada por dominio:
 ### 4. Artículos / Runner
 | Superficie | Definición | Consumidor |
 |---|---|---|
-| `runArticle` — pipeline `source → raw → article → analysis → title → category → embeddings` | `articleRunner.ts:242` | `articleManager:452` |
+| `runArticle` — pipeline `source → raw → article → analysis → title → category` | `articleRunner.ts:242` | `articleManager:452` |
 | Cola secuencial (`open/refresh/enqueue/rerun/forget`) | `articleManager.svelte.ts:584` | urlRouter, clipboard, scrapStore, UI |
 | `articleSources` (3 extractores) | `articleSources.ts:105,174,369` | solo `articleRunner` |
 | `taskFactories` (título, categorías) | `taskFactories.ts:31-229` | `articleRunner:40-46` |
@@ -45,7 +45,7 @@ El research terminó. Aquí está la síntesis agrupada por dominio:
 | **`webStore` — fachada de 46 comandos** | `src/stores/webStore.ts` | toda la app |
 
 ### 5. Embeddings / Búsqueda
-LanceDB: `index_chunks`, `search_similar_chunks`, deletes, exemplars → `embedding_store.rs:165-903` → `embeddingStore.ts:52-125`. El frontend calcula vectores; Rust solo almacena/busca. Búsqueda literal con `grep::regex` en `web_store.rs:3209`.
+sqlite-vec en `things.db` para la autocategorización (`category_embedding_*`, `profile_embedding_*`) → `semantic_store.rs` → `semanticEmbeddings.ts`. El frontend calcula los vectores; Rust almacena/busca. Búsqueda literal con `grep::regex` en `web_store.rs:3209`. El cableado de retrieval del chat (`embeddingStore.ts`) devuelve vacío hasta conectar otro store.
 
 ### 6. DB / Workspaces
 `db_list|create|switch|rename|delete|export|import` → `db_manager.rs:390-552` → `dbManager.ts` → `dbState.svelte.ts:121`. Punto único de paths (`database_path:136`, `media_dir:152`…).
@@ -65,7 +65,6 @@ LanceDB: `index_chunks`, `search_similar_chunks`, deletes, exemplars → `embedd
 
 **(a) Duplicadas/solapadas**
 - `download_media copy.rs` — entero comentado, no compila, no declarado.
-- `chromadb.rs` — vector store legacy (asume `localhost:8000`, crates inexistentes); el vivo es LanceDB.
 - `LEGACY/` duplica `llama-completions.ts` e invoca comandos inexistentes.
 - `ttsService` vs `libraService` — auth, errores y `POST /tts/mp3` duplicados.
 - `files.ts` vs `media.ts` — dos wrappers del mismo `download_and_save_image`.

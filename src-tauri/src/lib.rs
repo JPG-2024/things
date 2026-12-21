@@ -73,12 +73,7 @@ pub use crate::phonon_tts::{
     tts_validate_checkpoint, PhononState,
 };
 
-mod embedding_store;
 mod track_download;
-pub use crate::embedding_store::{
-    delete_article_embeddings, delete_chunk, delete_chunks_by_article, index_chunks,
-    search_similar_chunks,
-};
 pub use crate::track_download::download_track;
 mod global_shortcut;
 use std::collections::HashMap;
@@ -311,11 +306,6 @@ pub fn run() {
             probe_capture_only_shortcut,
             register_capture_only_shortcut,
             focus_main_window,
-            index_chunks,
-            search_similar_chunks,
-            delete_chunks_by_article,
-            delete_article_embeddings,
-            delete_chunk,
             download_track,
             start_system_audio_recording,
             stop_system_audio_recording,

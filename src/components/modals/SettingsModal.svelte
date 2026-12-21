@@ -333,20 +333,8 @@
 		value: String(index)
 	}));
 
-	// The raw text of the field: the store keeps the parsed list, but the
-	// input needs the text the user is typing (a trailing comma included).
-	let embeddingFieldsText = $state(viewState.embeddingFields.join(', '));
-
-	function handleEmbeddingFields(value: string): void {
-		embeddingFieldsText = value;
-		viewState.embeddingFields = value
-			.split(',')
-			.map((field) => field.trim())
-			.filter(Boolean);
-	}
-
-	// Same raw-text pattern as the embedding fields: keep what the user typed
-	// (a trailing comma included) while the store holds the parsed id list.
+	// Keep what the user typed (a trailing comma included) while the store
+	// holds the parsed id list.
 	let autoAnalysisExcludedText = $state(viewState.autoAnalysisExcludedCategoryIds.join(', '));
 
 	function handleAutoAnalysisExcluded(value: string): void {
@@ -575,21 +563,6 @@
 			/>
 		</div>
 	</Spacer>
-	<Spacer title="Embeddings" icon="FileDigit">
-		<div class="inference-section">
-			<TextField
-				label="Embedding fields"
-				tooltip="Comma-separated list of analysis fields to index. Each field is embedded in its own LanceDB table, named after the field."
-				value={embeddingFieldsText}
-				onChange={handleEmbeddingFields}
-			/>
-			<CheckboxField
-				label="Store chunk text"
-				tooltip="Store the embedded text next to each vector so search results can show it without reading the raw content."
-				bind:checked={viewState.embeddingStoreChunkText}
-			/>
-		</div>
-	</Spacer>
 	<Spacer title="Chat context" icon="FileDigit">
 		<div class="inference-section">
 			<FieldsRow columns={2}>
@@ -600,7 +573,7 @@
 				/>
 				<TextField
 					label="Embedding tables"
-					tooltip="Comma-separated LanceDB tables (task ids) the chat searches. A table that was never indexed is skipped."
+					tooltip="Comma-separated tables (task ids) the chat searches. A table that was never indexed is skipped."
 					bind:value={viewState.chatSearchTables}
 				/>
 			</FieldsRow>

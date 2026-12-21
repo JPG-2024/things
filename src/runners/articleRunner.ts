@@ -3,7 +3,7 @@
  *
  * One linear pipeline per article:
  *
- *   source → raw → article → analysis → title → category → embeddings
+ *   source → raw → article → analysis → title → category
  *
  * Every step asks "do I already have this?" before spending it (D24): an
  * existing raw file is not re-fetched, an existing thumbnail is not
@@ -49,7 +49,6 @@ import { isAutoAnalysisExcluded, isMusicAnalysisSkipped } from '@/runners/shared
 import { normalizeTitle, resolveArticleTitle } from '@/runners/shared/articleTitle';
 import { shouldScrapeVideoInfo } from '@/runners/shared/videoInfoScrape';
 import { findMusicCategoryId } from '@/lib/utils/categoryIds';
-import { embedAnalysis } from '@/lib/utils/embeddingAnalysis';
 import { errorStore } from '@/stores/errorStore.svelte';
 import type { AnalysisEntity, ArticleMode, ArticleWindow } from '@/types/articleAnalysis.types';
 
@@ -699,33 +698,6 @@ export async function runArticle(
 				if (articleState.isCurrent(url)) {
 					articleState.setCategories(resolution.categoryIds);
 				}
-			}
-		}
-
-		// --- 7. EMBEDDINGS -----------------------------------------------
-		if (viewState.embeddingsEnabled) {
-			throwIfRunCancelled(url);
-			if (articleState.isCurrent(url)) {
-				articleState.setStep('embeddings');
-			}
-			try {
-				// `profile_id` is the bucket the profile page uses: the channel for
-				// a video, the domain for a web article. Storing only the channel
-				// would drop every web article out of a domain-scoped retrieval.
-				await embedAnalysis({
-					url,
-					windows,
-					categories,
-					profileId: profile ?? source.domain ?? existing?.domain ?? undefined
-				});
-			} catch (error) {
-				// Non-fatal: the article keeps its analysis (and its `done`), it
-				// just has no vectors. Reported so the gap is not console-only.
-				errorStore.report(error, {
-					feature: 'inference',
-					userMessage: 'Embedding indexing failed — the article was saved without vectors',
-					context: { url }
-				});
 			}
 		}
 
